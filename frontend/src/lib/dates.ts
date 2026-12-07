@@ -1,0 +1,183 @@
+import type { TaskDto } from "@contracts/api";
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+export function toDateTimeLocalValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+export function fromDateTimeLocalValue(value: string): string | null {
+  if (!value.trim()) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
+export function toDateInputValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+export function fromDateInputEndOfDay(value: string): string | null {
+  if (!value.trim()) return null;
+  const [y, m, day] = value.split("-").map(Number);
+  if (!y || !m || !day) return null;
+  const d = new Date(y, m - 1, day, 23, 59, 0, 0);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
+export function getEndOfDayIso(daysFromToday: number): string {
+  const now = new Date();
+  const target = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + daysFromToday,
+    23,
+    59,
+    0,
+    0,
+  );
+  return target.toISOString();
+}
+
+export function getTodayEndOfDayIso(): string {
+  return getEndOfDayIso(0);
+}
+
+export function getTomorrowEndOfDayIso(): string {
+  return getEndOfDayIso(1);
+}
+
+export function getNextWeekEndOfDayIso(): string {
+  return getEndOfDayIso(7);
+}
+
+export function getReminderPresetIso(
+  preset: "in15m" | "in1h" | "tomorrow9am" | "nextWeek9am",
+): string {
+  const now = new Date();
+  if (preset === "in15m") {
+    return new Date(now.getTime() + 15 * 60_000).toISOString();
+  }
+  if (preset === "in1h") {
+    return new Date(now.getTime() + 60 * 60_000).toISOString();
+  }
+  if (preset === "tomorrow9am") {
+    return new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+      9,
+      0,
+      0,
+      0,
+    ).toISOString();
+  }
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 7,
+    9,
+    0,
+    0,
+    0,
+  ).toISOString();
+}
+
+/** Minutes from now until tomorrow 09:00 local time, clamped to contract range 1..43200. */
+export function getMinutesUntilTomorrow9am(): number {
+  const now = new Date();
+  const target = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    9,
+    0,
+    0,
+    0,
+  );
+  const diffMin = Math.round((target.getTime() - now.getTime()) / 60_000);
+  return Math.max(1, Math.min(43200, diffMin));
+}
+
+export function isTaskOverdue(
+  task: Pick<TaskDto, "dueAt" | "status">,
+  now: Date = new Date(),
+): boolean {
+  if (!task.dueAt || task.status === "done") return false;
+  const due = new Date(task.dueAt);
+  if (Number.isNaN(due.getTime())) return false;
+  return due.getTime() < now.getTime();
+}
+
+export function formatDueDate(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  );
+  const startOfTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const dayDiff = Math.round(
+    (startOfTarget.getTime() - startOfToday.getTime()) / 86_400_000,
+  );
+
+  const hasSpecificTime =
+    !(d.getHours() === 23 && d.getMinutes() === 59) &&
+    !(d.getHours() === 0 && d.getMinutes() === 0);
+
+  const timeSuffix = hasSpecificTime
+    ? ` ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+    : "";
+
+  if (dayDiff === 0) return `Today${timeSuffix}`;
+  if (dayDiff === 1) return `Tomorrow${timeSuffix}`;
+  if (dayDiff === -1) return `Yesterday${timeSuffix}`;
+
+  const sameYear = d.getFullYear() === now.getFullYear();
+  const datePart = d.toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+
+  return `${datePart}${timeSuffix}`;
+}
+
+export function formatDateTimeShort(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function formatRelativeTime(
+  iso: string,
+  now: Date = new Date(),
+): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const diffSec = Math.floor((now.getTime() - d.getTime()) / 1000);
+  if (diffSec < 45) return "Just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}

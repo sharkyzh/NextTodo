@@ -1,0 +1,305 @@
+import type {
+  AuthResponse,
+  CreateProjectRequest,
+  CreateSubtaskRequest,
+  CreateTagRequest,
+  CreateTaskRequest,
+  CreateWorkspaceRequest,
+  HealthResponse,
+  JoinWorkspaceRequest,
+  ListResponse,
+  LoginRequest,
+  NotificationDto,
+  NotificationListResponse,
+  ProjectDto,
+  RegenerateInviteCodeResponse,
+  RegisterRequest,
+  ReorderSubtasksRequest,
+  ReorderTasksRequest,
+  ReorderTasksResponse,
+  SnoozeTaskRequest,
+  SubtaskDto,
+  TagDto,
+  TaskDto,
+  TaskMutationResponse,
+  TaskQueryParams,
+  UpdateMemberRoleRequest,
+  UpdateProjectRequest,
+  UpdateSubtaskRequest,
+  UpdateTagRequest,
+  UpdateTaskRequest,
+  UpdateWorkspaceRequest,
+  WorkspaceMemberDto,
+  WorkspaceSummaryCountsDto,
+  WorkspaceSummaryDto,
+} from "@contracts/api";
+import { apiRequest, getTzOffsetMinutes } from "./client";
+
+export const api = {
+  health: {
+    check: () => apiRequest<HealthResponse>("/health", { skipAuthExpired: true }),
+  },
+
+  auth: {
+    register: (body: RegisterRequest) =>
+      apiRequest<AuthResponse>("/auth/register", {
+        method: "POST",
+        body,
+        skipAuthExpired: true,
+      }),
+    login: (body: LoginRequest) =>
+      apiRequest<AuthResponse>("/auth/login", {
+        method: "POST",
+        body,
+        skipAuthExpired: true,
+      }),
+    logout: () =>
+      apiRequest<void>("/auth/logout", {
+        method: "POST",
+        skipAuthExpired: true,
+      }),
+    me: () =>
+      apiRequest<AuthResponse>("/auth/me", {
+        skipAuthExpired: true,
+      }),
+  },
+
+  workspaces: {
+    list: (signal?: AbortSignal) =>
+      apiRequest<ListResponse<WorkspaceSummaryDto>>("/workspaces", { signal }),
+    create: (body: CreateWorkspaceRequest) =>
+      apiRequest<WorkspaceSummaryDto>("/workspaces", {
+        method: "POST",
+        body,
+      }),
+    update: (workspaceId: string, body: UpdateWorkspaceRequest) =>
+      apiRequest<WorkspaceSummaryDto>(`/workspaces/${workspaceId}`, {
+        method: "PATCH",
+        body,
+      }),
+    join: (body: JoinWorkspaceRequest) =>
+      apiRequest<WorkspaceSummaryDto>("/workspaces/join", {
+        method: "POST",
+        body,
+      }),
+    regenerateInviteCode: (workspaceId: string) =>
+      apiRequest<RegenerateInviteCodeResponse>(
+        `/workspaces/${workspaceId}/invite-code/regenerate`,
+        {
+          method: "POST",
+        },
+      ),
+  },
+
+  members: {
+    list: (workspaceId: string, signal?: AbortSignal) =>
+      apiRequest<ListResponse<WorkspaceMemberDto>>(
+        `/workspaces/${workspaceId}/members`,
+        { signal },
+      ),
+    updateRole: (
+      workspaceId: string,
+      userId: string,
+      body: UpdateMemberRoleRequest,
+    ) =>
+      apiRequest<WorkspaceMemberDto>(
+        `/workspaces/${workspaceId}/members/${userId}`,
+        {
+          method: "PATCH",
+          body,
+        },
+      ),
+    remove: (workspaceId: string, userId: string) =>
+      apiRequest<void>(`/workspaces/${workspaceId}/members/${userId}`, {
+        method: "DELETE",
+      }),
+  },
+
+  projects: {
+    list: (workspaceId: string, signal?: AbortSignal) =>
+      apiRequest<ListResponse<ProjectDto>>(
+        `/workspaces/${workspaceId}/projects`,
+        { signal },
+      ),
+    create: (workspaceId: string, body: CreateProjectRequest) =>
+      apiRequest<ProjectDto>(`/workspaces/${workspaceId}/projects`, {
+        method: "POST",
+        body,
+      }),
+    update: (
+      workspaceId: string,
+      projectId: string,
+      body: UpdateProjectRequest,
+    ) =>
+      apiRequest<ProjectDto>(
+        `/workspaces/${workspaceId}/projects/${projectId}`,
+        {
+          method: "PATCH",
+          body,
+        },
+      ),
+    delete: (workspaceId: string, projectId: string) =>
+      apiRequest<void>(`/workspaces/${workspaceId}/projects/${projectId}`, {
+        method: "DELETE",
+      }),
+  },
+
+  tags: {
+    list: (workspaceId: string, signal?: AbortSignal) =>
+      apiRequest<ListResponse<TagDto>>(`/workspaces/${workspaceId}/tags`, {
+        signal,
+      }),
+    create: (workspaceId: string, body: CreateTagRequest) =>
+      apiRequest<TagDto>(`/workspaces/${workspaceId}/tags`, {
+        method: "POST",
+        body,
+      }),
+    update: (workspaceId: string, tagId: string, body: UpdateTagRequest) =>
+      apiRequest<TagDto>(`/workspaces/${workspaceId}/tags/${tagId}`, {
+        method: "PATCH",
+        body,
+      }),
+    delete: (workspaceId: string, tagId: string) =>
+      apiRequest<void>(`/workspaces/${workspaceId}/tags/${tagId}`, {
+        method: "DELETE",
+      }),
+  },
+
+  summary: {
+    get: (
+      workspaceId: string,
+      tzOffsetMinutes = getTzOffsetMinutes(),
+      signal?: AbortSignal,
+    ) =>
+      apiRequest<WorkspaceSummaryCountsDto>(
+        `/workspaces/${workspaceId}/summary`,
+        {
+          query: { tzOffsetMinutes },
+          signal,
+        },
+      ),
+  },
+
+  tasks: {
+    list: (
+      workspaceId: string,
+      params: TaskQueryParams = {},
+      signal?: AbortSignal,
+    ) =>
+      apiRequest<ListResponse<TaskDto>>(`/workspaces/${workspaceId}/tasks`, {
+        query: {
+          view: params.view,
+          projectId: params.projectId,
+          tagId: params.tagId,
+          assigneeId: params.assigneeId,
+          status: params.status,
+          priority: params.priority,
+          q: params.q,
+          tzOffsetMinutes: params.tzOffsetMinutes ?? getTzOffsetMinutes(),
+          includeCompleted: params.includeCompleted ? "true" : undefined,
+        },
+        signal,
+      }),
+    get: (workspaceId: string, taskId: string) =>
+      apiRequest<TaskDto>(`/workspaces/${workspaceId}/tasks/${taskId}`),
+    create: (workspaceId: string, body: CreateTaskRequest) =>
+      apiRequest<TaskDto>(`/workspaces/${workspaceId}/tasks`, {
+        method: "POST",
+        body,
+      }),
+    update: (workspaceId: string, taskId: string, patch: UpdateTaskRequest) =>
+      apiRequest<TaskMutationResponse>(
+        `/workspaces/${workspaceId}/tasks/${taskId}`,
+        {
+          method: "PATCH",
+          body: patch,
+        },
+      ),
+    reorder: (workspaceId: string, body: ReorderTasksRequest) =>
+      apiRequest<ReorderTasksResponse>(
+        `/workspaces/${workspaceId}/tasks/reorder`,
+        {
+          method: "POST",
+          body,
+        },
+      ),
+    snooze: (workspaceId: string, taskId: string, body: SnoozeTaskRequest) =>
+      apiRequest<TaskDto>(`/workspaces/${workspaceId}/tasks/${taskId}/snooze`, {
+        method: "POST",
+        body,
+      }),
+    delete: (workspaceId: string, taskId: string) =>
+      apiRequest<void>(`/workspaces/${workspaceId}/tasks/${taskId}`, {
+        method: "DELETE",
+      }),
+  },
+
+  subtasks: {
+    create: (workspaceId: string, taskId: string, body: CreateSubtaskRequest) =>
+      apiRequest<SubtaskDto>(
+        `/workspaces/${workspaceId}/tasks/${taskId}/subtasks`,
+        {
+          method: "POST",
+          body,
+        },
+      ),
+    update: (
+      workspaceId: string,
+      taskId: string,
+      subtaskId: string,
+      body: UpdateSubtaskRequest,
+    ) =>
+      apiRequest<SubtaskDto>(
+        `/workspaces/${workspaceId}/tasks/${taskId}/subtasks/${subtaskId}`,
+        {
+          method: "PATCH",
+          body,
+        },
+      ),
+    reorder: (
+      workspaceId: string,
+      taskId: string,
+      body: ReorderSubtasksRequest,
+    ) =>
+      apiRequest<ListResponse<SubtaskDto>>(
+        `/workspaces/${workspaceId}/tasks/${taskId}/subtasks/reorder`,
+        {
+          method: "POST",
+          body,
+        },
+      ),
+    delete: (workspaceId: string, taskId: string, subtaskId: string) =>
+      apiRequest<void>(
+        `/workspaces/${workspaceId}/tasks/${taskId}/subtasks/${subtaskId}`,
+        {
+          method: "DELETE",
+        },
+      ),
+  },
+
+  notifications: {
+    list: (
+      workspaceId: string,
+      unreadOnly?: boolean,
+      signal?: AbortSignal,
+    ) =>
+      apiRequest<NotificationListResponse>(
+        `/workspaces/${workspaceId}/notifications`,
+        {
+          query: unreadOnly ? { unreadOnly: "true" } : undefined,
+          signal,
+        },
+      ),
+    markRead: (workspaceId: string, notificationId: string) =>
+      apiRequest<NotificationDto>(
+        `/workspaces/${workspaceId}/notifications/${notificationId}/read`,
+        {
+          method: "POST",
+        },
+      ),
+    markAllRead: (workspaceId: string) =>
+      apiRequest<void>(`/workspaces/${workspaceId}/notifications/read-all`, {
+        method: "POST",
+      }),
+  },
+};

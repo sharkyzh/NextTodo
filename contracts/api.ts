@@ -1,0 +1,318 @@
+/**
+ * NextTodo Shared API Contract (Stage 1 Locked)
+ * Single source of truth between backend/ (ASP.NET Core .NET 11) and frontend/ (React + Vite).
+ * Protected shared file: parallel Stage 2 workers must NOT edit this file directly.
+ */
+
+export const API_BASE_PATH = "/api";
+export const API_CSRF_HEADER = "X-Requested-With";
+export const API_CSRF_HEADER_VALUE = "NextTodo";
+
+export type WorkspaceRole = "admin" | "member";
+export type TaskStatus = "todo" | "in_progress" | "done";
+export type TaskPriority = "none" | "low" | "medium" | "high" | "urgent";
+export type RecurrenceRule = "none" | "daily" | "weekly" | "monthly";
+export type SmartView = "inbox" | "today" | "upcoming" | "all" | "completed";
+export type NotificationType = "reminder_due" | "task_assigned";
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+  details?: Record<string, string[]>;
+}
+
+export interface ApiErrorResponse {
+  error: ApiErrorBody;
+}
+
+export interface ListResponse<T> {
+  items: T[];
+}
+
+export interface HealthResponse {
+  status: "ok";
+  timestamp: string;
+}
+
+// ============================================================================
+// Auth & Users
+// ============================================================================
+
+export interface UserDto {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarColor: string;
+  createdAt: string;
+}
+
+export interface WorkspaceSummaryDto {
+  id: string;
+  name: string;
+  /** Non-null only for workspace admins; null for members. */
+  inviteCode: string | null;
+  role: WorkspaceRole;
+  memberCount: number;
+  createdAt: string;
+}
+
+export interface AuthResponse {
+  user: UserDto;
+  workspaces: WorkspaceSummaryDto[];
+}
+
+export interface RegisterRequest {
+  email: string;
+  password: string;
+  displayName: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+// ============================================================================
+// Workspaces & Members
+// ============================================================================
+
+export interface CreateWorkspaceRequest {
+  name: string;
+}
+
+export interface UpdateWorkspaceRequest {
+  name: string;
+}
+
+export interface JoinWorkspaceRequest {
+  inviteCode: string;
+}
+
+export interface RegenerateInviteCodeResponse {
+  inviteCode: string;
+}
+
+export interface WorkspaceMemberDto {
+  userId: string;
+  email: string;
+  displayName: string;
+  avatarColor: string;
+  role: WorkspaceRole;
+  joinedAt: string;
+}
+
+export interface UpdateMemberRoleRequest {
+  role: WorkspaceRole;
+}
+
+// ============================================================================
+// Projects & Tags
+// ============================================================================
+
+export interface ProjectDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  color: string;
+  description: string | null;
+  sortOrder: number;
+  isArchived: boolean;
+  openTaskCount: number;
+  createdAt: string;
+}
+
+export interface CreateProjectRequest {
+  name: string;
+  color: string;
+  description?: string | null;
+}
+
+export interface UpdateProjectRequest {
+  name?: string;
+  color?: string;
+  description?: string | null;
+  isArchived?: boolean;
+  sortOrder?: number;
+}
+
+export interface TagDto {
+  id: string;
+  workspaceId: string;
+  name: string;
+  color: string;
+  createdAt: string;
+}
+
+export interface CreateTagRequest {
+  name: string;
+  color: string;
+}
+
+export interface UpdateTagRequest {
+  name?: string;
+  color?: string;
+}
+
+// ============================================================================
+// Summary, Tasks & Subtasks
+// ============================================================================
+
+export interface WorkspaceSummaryCountsDto {
+  inboxCount: number;
+  todayCount: number;
+  upcomingCount: number;
+  allOpenCount: number;
+  completedCount: number;
+  overdueCount: number;
+  unreadNotificationCount: number;
+}
+
+export interface SubtaskDto {
+  id: string;
+  taskId: string;
+  title: string;
+  isCompleted: boolean;
+  position: number;
+  createdAt: string;
+}
+
+export interface TaskAssigneeDto {
+  userId: string;
+  displayName: string;
+  avatarColor: string;
+  email: string;
+}
+
+export interface TaskDto {
+  id: string;
+  workspaceId: string;
+  projectId: string | null;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  position: number;
+  dueAt: string | null;
+  remindAt: string | null;
+  reminderSentAt: string | null;
+  recurrenceRule: RecurrenceRule;
+  recurrenceInterval: number;
+  recurrenceEndAt: string | null;
+  recurrenceSpawnedTaskId: string | null;
+  assigneeId: string | null;
+  assignee: TaskAssigneeDto | null;
+  createdByUserId: string;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  tags: TagDto[];
+  subtasks: SubtaskDto[];
+}
+
+export interface TaskQueryParams {
+  view?: SmartView;
+  projectId?: string;
+  tagId?: string;
+  /** Member UUID, "me", or "unassigned" */
+  assigneeId?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  q?: string;
+  /** Signed minutes EAST of UTC (e.g. +480 for UTC+8 = -new Date().getTimezoneOffset()). */
+  tzOffsetMinutes?: number;
+  /** When true, includes done tasks alongside open tasks (used by Kanban Board view). */
+  includeCompleted?: boolean;
+}
+
+export interface CreateTaskRequest {
+  title: string;
+  description?: string;
+  projectId?: string | null;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  dueAt?: string | null;
+  remindAt?: string | null;
+  recurrenceRule?: RecurrenceRule;
+  recurrenceInterval?: number;
+  recurrenceEndAt?: string | null;
+  assigneeId?: string | null;
+  tagIds?: string[];
+}
+
+/**
+ * Strict JSON PATCH semantics:
+ * - Omitted key: field remains unchanged.
+ * - Explicit `null` on a nullable key: clears the field.
+ */
+export interface UpdateTaskRequest {
+  title?: string;
+  description?: string;
+  projectId?: string | null;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  dueAt?: string | null;
+  remindAt?: string | null;
+  recurrenceRule?: RecurrenceRule;
+  recurrenceInterval?: number;
+  recurrenceEndAt?: string | null;
+  assigneeId?: string | null;
+  tagIds?: string[];
+}
+
+export interface TaskMutationResponse {
+  task: TaskDto;
+  spawnedRecurringTask: TaskDto | null;
+}
+
+export interface ReorderTasksRequest {
+  status: TaskStatus;
+  orderedTaskIds: string[];
+  movedTaskId?: string | null;
+  hasTargetProjectId?: boolean;
+  targetProjectId?: string | null;
+}
+
+export interface ReorderTasksResponse {
+  items: TaskDto[];
+  spawnedRecurringTask: TaskDto | null;
+}
+
+export interface SnoozeTaskRequest {
+  /** Minutes to snooze from now (1..43200). */
+  minutes: number;
+}
+
+export interface CreateSubtaskRequest {
+  title: string;
+}
+
+export interface UpdateSubtaskRequest {
+  title?: string;
+  isCompleted?: boolean;
+}
+
+export interface ReorderSubtasksRequest {
+  orderedSubtaskIds: string[];
+}
+
+// ============================================================================
+// Notifications
+// ============================================================================
+
+export interface NotificationDto {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  taskId: string | null;
+  type: NotificationType;
+  title: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export interface NotificationListResponse {
+  items: NotificationDto[];
+  unreadCount: number;
+}

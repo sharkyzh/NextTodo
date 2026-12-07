@@ -1,0 +1,196 @@
+import {
+  API_BASE_PATH,
+  API_CSRF_HEADER,
+  API_CSRF_HEADER_VALUE,
+  type ApiErrorBody,
+  type ApiErrorResponse,
+} from "@contracts/api";
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+  public readonly details?: Record<string, string[]>;
+
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: Record<string, string[]>,
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+type UnauthorizedHandler = () => void;
+
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export interface RequestOptions {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: unknown;
+  query?: Record<string, string | number | boolean | undefined | null>;
+  signal?: AbortSignal;
+  /** Skip triggering the global auth-expired callback on 401 (used for login/register/me). */
+  skipAuthExpired?: boolean;
+}
+
+/**
+ * Signed minutes EAST of UTC (e.g., +480 for UTC+8 = -new Date().getTimezoneOffset()),
+ * clamped to [-840, 840] per spec C5.
+ */
+export function getTzOffsetMinutes(): number {
+  const raw = -new Date().getTimezoneOffset();
+  const clamped = Math.max(-840, Math.min(840, raw));
+  return clamped === 0 ? 0 : clamped;
+}
+
+function buildUrl(
+  path: string,
+  query?: Record<string, string | number | boolean | undefined | null>,
+): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  const base = `${API_BASE_PATH}${normalized}`;
+  if (!query) return base;
+
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && value !== "") {
+      params.set(key, String(value));
+    }
+  }
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+
+function isApiErrorBody(value: unknown): value is ApiErrorBody {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.code === "string" && typeof candidate.message === "string"
+  );
+}
+
+export function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException || err instanceof Error) &&
+    err.name === "AbortError"
+  );
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  const method = options.method ?? "GET";
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+
+  if (MUTATING_METHODS.has(method)) {
+    headers[API_CSRF_HEADER] = API_CSRF_HEADER_VALUE;
+  }
+
+  let bodyString: string | undefined;
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    bodyString = JSON.stringify(options.body);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(path, options.query), {
+      method,
+      headers,
+      body: bodyString,
+      credentials: "include",
+      signal: options.signal,
+    });
+  } catch (err) {
+    if (isAbortError(err)) {
+      throw err;
+    }
+    throw new ApiError(
+      0,
+      "NETWORK_ERROR",
+      "Unable to reach the server. Check your connection and try again.",
+    );
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  let parsed: unknown = null;
+  if (contentType.includes("application/json")) {
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+  } else {
+    try {
+      const text = await response.text();
+      if (text) {
+        parsed = JSON.parse(text);
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!response.ok) {
+    if (response.status === 401 && !options.skipAuthExpired) {
+      unauthorizedHandler?.();
+    }
+
+    const errorPayload = parsed as Partial<ApiErrorResponse> | null;
+    if (errorPayload && isApiErrorBody(errorPayload.error)) {
+      throw new ApiError(
+        response.status,
+        errorPayload.error.code,
+        errorPayload.error.message,
+        errorPayload.error.details,
+      );
+    }
+
+    throw new ApiError(
+      response.status,
+      `HTTP_${response.status}`,
+      response.statusText || "Request failed",
+    );
+  }
+
+  return parsed as T;
+}
+
+export function getErrorMessage(
+  err: unknown,
+  fallback = "Something went wrong. Please try again.",
+): string {
+  if (err instanceof ApiError) {
+    if (err.details) {
+      const firstFieldErrors = Object.values(err.details).find(
+        (list) => Array.isArray(list) && list.length > 0,
+      );
+      if (firstFieldErrors && firstFieldErrors[0]) {
+        return firstFieldErrors[0];
+      }
+    }
+    return err.message || fallback;
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return fallback;
+}

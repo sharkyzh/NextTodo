@@ -1,0 +1,611 @@
+import { createRef } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type {
+  ProjectDto,
+  TagDto,
+  TaskDto,
+  UserDto,
+  WorkspaceMemberDto,
+  WorkspaceSummaryCountsDto,
+  WorkspaceSummaryDto,
+} from "@contracts/api";
+import { ThemeProvider } from "@/lib/theme";
+import { ToastProvider } from "@/components/ui/ToastProvider";
+import {
+  EMPTY_TASK_FILTERS,
+  WorkspaceHeader,
+} from "@/components/tasks/WorkspaceHeader";
+import {
+  TaskListView,
+  computeSameStatusListReorder,
+} from "@/components/tasks/TaskListView";
+import { TaskInspector } from "@/components/tasks/TaskInspector";
+import { QuickAddBar } from "@/components/tasks/QuickAddBar";
+import { KanbanBoardView } from "@/components/tasks/KanbanBoardView";
+import { CommandPalette } from "@/components/overlays/CommandPalette";
+import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
+
+const ADMIN_USER: UserDto = {
+  id: "u-admin",
+  email: "alex@nexttodo.dev",
+  displayName: "Alex Rivera",
+  avatarColor: "#4F46E5",
+  createdAt: "2026-01-01T00:00:00Z",
+};
+
+const MEMBER_USER: UserDto = {
+  id: "u-member",
+  email: "maya@nexttodo.dev",
+  displayName: "Maya Lin",
+  avatarColor: "#059669",
+  createdAt: "2026-01-01T00:00:00Z",
+};
+
+const WORKSPACE: WorkspaceSummaryDto = {
+  id: "w-1",
+  name: "NextTodo Team",
+  inviteCode: "NEXTTODO99",
+  role: "admin",
+  memberCount: 2,
+  createdAt: "2026-01-01T00:00:00Z",
+};
+
+const MEMBERS: WorkspaceMemberDto[] = [
+  {
+    userId: ADMIN_USER.id,
+    email: ADMIN_USER.email,
+    displayName: ADMIN_USER.displayName,
+    avatarColor: ADMIN_USER.avatarColor,
+    role: "admin",
+    joinedAt: "2026-01-01T00:00:00Z",
+  },
+  {
+    userId: MEMBER_USER.id,
+    email: MEMBER_USER.email,
+    displayName: MEMBER_USER.displayName,
+    avatarColor: MEMBER_USER.avatarColor,
+    role: "member",
+    joinedAt: "2026-01-02T00:00:00Z",
+  },
+];
+
+const ACTIVE_PROJECT: ProjectDto = {
+  id: "p-1",
+  workspaceId: "w-1",
+  name: "Product Launch",
+  color: "#4F46E5",
+  description: null,
+  sortOrder: 0,
+  isArchived: false,
+  openTaskCount: 2,
+  createdAt: "2026-01-01T00:00:00Z",
+};
+
+const ARCHIVED_PROJECT: ProjectDto = {
+  id: "p-arch",
+  workspaceId: "w-1",
+  name: "Legacy Archive",
+  color: "#64748B",
+  description: null,
+  sortOrder: 1,
+  isArchived: true,
+  openTaskCount: 1,
+  createdAt: "2026-01-01T00:00:00Z",
+};
+
+const TAGS: TagDto[] = [
+  {
+    id: "tag-1",
+    workspaceId: "w-1",
+    name: "release",
+    color: "#DC2626",
+    createdAt: "2026-01-01T00:00:00Z",
+  },
+];
+
+const SUMMARY: WorkspaceSummaryCountsDto = {
+  inboxCount: 1,
+  todayCount: 2,
+  upcomingCount: 1,
+  allOpenCount: 3,
+  completedCount: 1,
+  overdueCount: 0,
+  unreadNotificationCount: 0,
+};
+
+function makeTask(overrides: Partial<TaskDto> = {}): TaskDto {
+  return {
+    id: "t-1",
+    workspaceId: "w-1",
+    projectId: "p-1",
+    title: "Draft launch notes",
+    description: "",
+    status: "todo",
+    priority: "medium",
+    position: 0,
+    dueAt: null,
+    remindAt: null,
+    reminderSentAt: null,
+    recurrenceRule: "none",
+    recurrenceInterval: 1,
+    recurrenceEndAt: null,
+    recurrenceSpawnedTaskId: null,
+    assigneeId: null,
+    assignee: null,
+    createdByUserId: ADMIN_USER.id,
+    completedAt: null,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-02T00:00:00Z",
+    tags: [],
+    subtasks: [],
+    ...overrides,
+  };
+}
+
+function okJson(data: unknown): Response {
+  return new Response(JSON.stringify(data), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("Stage 4 frontend fixes", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders status facet filter in WorkspaceHeader with board-only Done option, hidden in Completed, and counts in Clear button", async () => {
+    const user = userEvent.setup();
+    const onChangeFilters = vi.fn();
+
+    const { rerender } = render(
+      <WorkspaceHeader
+        navigation={{ kind: "view", view: "today" }}
+        activeProject={null}
+        displayMode="list"
+        filters={{ ...EMPTY_TASK_FILTERS, status: "in_progress", priority: "high" }}
+        members={MEMBERS}
+        tags={TAGS}
+        taskCount={2}
+        sidebarCollapsedDesktop={false}
+        onExpandDesktopSidebar={vi.fn()}
+        onChangeDisplayMode={vi.fn()}
+        onChangeFilters={onChangeFilters}
+        onNewTaskClick={vi.fn()}
+        onOpenMobileSidebar={vi.fn()}
+      />,
+    );
+
+    const statusSelect = screen.getByLabelText("Filter by status");
+    expect(statusSelect).toHaveValue("in_progress");
+    expect(within(statusSelect).getByRole("option", { name: "All statuses" })).toBeInTheDocument();
+    expect(within(statusSelect).getByRole("option", { name: "Todo" })).toBeInTheDocument();
+    expect(within(statusSelect).getByRole("option", { name: "In Progress" })).toBeInTheDocument();
+    expect(within(statusSelect).queryByRole("option", { name: "Done" })).not.toBeInTheDocument();
+
+    const clearButton = screen.getByRole("button", { name: /Clear \(2\)/i });
+    await user.click(clearButton);
+    expect(onChangeFilters).toHaveBeenCalledWith(EMPTY_TASK_FILTERS);
+
+    // Board view adds Done option
+    rerender(
+      <WorkspaceHeader
+        navigation={{ kind: "view", view: "today" }}
+        activeProject={null}
+        displayMode="board"
+        filters={EMPTY_TASK_FILTERS}
+        members={MEMBERS}
+        tags={TAGS}
+        taskCount={2}
+        sidebarCollapsedDesktop={false}
+        onExpandDesktopSidebar={vi.fn()}
+        onChangeDisplayMode={vi.fn()}
+        onChangeFilters={onChangeFilters}
+        onNewTaskClick={vi.fn()}
+        onOpenMobileSidebar={vi.fn()}
+      />,
+    );
+    expect(
+      within(screen.getByLabelText("Filter by status")).getByRole("option", {
+        name: "Done",
+      }),
+    ).toBeInTheDocument();
+
+    // Completed view hides the status filter completely
+    rerender(
+      <WorkspaceHeader
+        navigation={{ kind: "view", view: "completed" }}
+        activeProject={null}
+        displayMode="list"
+        filters={EMPTY_TASK_FILTERS}
+        members={MEMBERS}
+        tags={TAGS}
+        taskCount={1}
+        sidebarCollapsedDesktop={false}
+        onExpandDesktopSidebar={vi.fn()}
+        onChangeDisplayMode={vi.fn()}
+        onChangeFilters={onChangeFilters}
+        onNewTaskClick={vi.fn()}
+        onOpenMobileSidebar={vi.fn()}
+      />,
+    );
+    expect(screen.queryByLabelText("Filter by status")).not.toBeInTheDocument();
+  });
+
+  it("disables DnD completely in completed TaskListView and enforces same-status-only reordering in open views", () => {
+    const tInProg1 = makeTask({ id: "t-ip-1", title: "Build UI", status: "in_progress", position: 0 });
+    const tInProg2 = makeTask({ id: "t-ip-2", title: "Fix DnD", status: "in_progress", position: 1 });
+    const tTodo1 = makeTask({ id: "t-todo-1", title: "Write tests", status: "todo", position: 0 });
+    const tTodo2 = makeTask({ id: "t-todo-2", title: "Ship release", status: "todo", position: 1 });
+    const tDone1 = makeTask({ id: "t-done-1", title: "Done task", status: "done", completedAt: "2026-01-03T00:00:00Z" });
+    const projectsById = new Map([[ACTIVE_PROJECT.id, ACTIVE_PROJECT]]);
+
+    // Completed view -> no drag handles at all
+    const { rerender } = render(
+      <TaskListView
+        tasks={[tDone1]}
+        projectsById={projectsById}
+        navigation={{ kind: "view", view: "completed" }}
+        selectedTaskId={null}
+        hasActiveFilters={false}
+        loading={false}
+        onSelectTask={vi.fn()}
+        onToggleComplete={vi.fn()}
+        onReorderTasks={vi.fn()}
+        onResetFilters={vi.fn()}
+      />,
+    );
+    expect(screen.queryAllByRole("button", { name: /^Reorder /i })).toHaveLength(0);
+
+    // Open view with both In Progress and Todo -> subtle status group headers + drag handles
+    const openTasks = [tInProg1, tInProg2, tTodo1, tTodo2];
+    rerender(
+      <TaskListView
+        tasks={openTasks}
+        projectsById={projectsById}
+        navigation={{ kind: "view", view: "today" }}
+        selectedTaskId={null}
+        hasActiveFilters={false}
+        loading={false}
+        onSelectTask={vi.fn()}
+        onToggleComplete={vi.fn()}
+        onReorderTasks={vi.fn()}
+        onResetFilters={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "In Progress" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Todo" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^Reorder /i })).toHaveLength(4);
+
+    // Pure reorder helper checks:
+    // 1. Disabled in completed view
+    expect(computeSameStatusListReorder([tDone1], tDone1.id, tDone1.id, true)).toBeNull();
+    // 2. Cross-status drag is strictly rejected (never silently changes status)
+    expect(computeSameStatusListReorder(openTasks, tInProg1.id, tTodo1.id, false)).toBeNull();
+    expect(computeSameStatusListReorder(openTasks, tTodo1.id, tInProg2.id, false)).toBeNull();
+    // 3. Same-status drag reorders ONLY that status group and sends only that status's orderedTaskIds
+    const sameStatusResult = computeSameStatusListReorder(
+      openTasks,
+      tTodo1.id,
+      tTodo2.id,
+      false,
+    );
+    expect(sameStatusResult).not.toBeNull();
+    expect(sameStatusResult?.request).toEqual({
+      status: "todo",
+      orderedTaskIds: [tTodo2.id, tTodo1.id],
+      movedTaskId: tTodo1.id,
+    });
+    expect(sameStatusResult?.optimisticTasks.map((t) => `${t.id}:${t.status}`)).toEqual([
+      "t-ip-1:in_progress",
+      "t-ip-2:in_progress",
+      "t-todo-2:todo",
+      "t-todo-1:todo",
+    ]);
+  });
+
+  it("isolates TaskInspector drafts on task switch, buffers interval/date edits, opens Markdown links safely, and stops Escape propagation on subtask rename", async () => {
+    const user = userEvent.setup();
+    const onPatchTask = vi.fn().mockResolvedValue(undefined);
+    const windowEscapeSpy = vi.fn();
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") windowEscapeSpy();
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+
+    try {
+      const taskWithMarkdown = makeTask({
+        id: "t-a",
+        title: "Task A",
+        description: "Check [NextTodo Docs](https://example.com/docs)",
+        recurrenceRule: "weekly",
+        recurrenceInterval: 2,
+        subtasks: [
+          {
+            id: "st-1",
+            taskId: "t-a",
+            title: "Original subtask",
+            isCompleted: false,
+            position: 0,
+            createdAt: "2026-01-01T00:00:00Z",
+          },
+        ],
+      });
+      const taskEmptyDesc = makeTask({
+        id: "t-b",
+        title: "Task B",
+        description: "",
+      });
+
+      const { rerender } = render(
+        <TaskInspector
+          key={taskWithMarkdown.id}
+          task={taskWithMarkdown}
+          user={ADMIN_USER}
+          workspaceRole="admin"
+          projects={[ACTIVE_PROJECT]}
+          tags={TAGS}
+          members={MEMBERS}
+          onClose={vi.fn()}
+          onPatchTask={onPatchTask}
+          onSnoozeTask={vi.fn().mockResolvedValue(undefined)}
+          onDeleteTask={vi.fn().mockResolvedValue(undefined)}
+          onCreateSubtask={vi.fn().mockResolvedValue(undefined)}
+          onUpdateSubtask={vi.fn().mockResolvedValue(undefined)}
+          onReorderSubtasks={vi.fn().mockResolvedValue(undefined)}
+          onDeleteSubtask={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+
+      // Markdown preview opens links in new tab and does not switch to Write mode
+      const mdLink = screen.getByRole("link", { name: "NextTodo Docs" });
+      expect(mdLink).toHaveAttribute("target", "_blank");
+      expect(mdLink).toHaveAttribute("rel", "noopener noreferrer");
+      fireEvent.click(mdLink);
+      expect(screen.queryByLabelText("Task notes")).not.toBeInTheDocument();
+
+      // Buffered recurrence interval: allows empty while typing, commits clamped 1..3650 on blur
+      const intervalInput = screen.getByLabelText("Recurrence interval");
+      await user.clear(intervalInput);
+      expect(intervalInput).toHaveValue(null);
+      expect(onPatchTask).not.toHaveBeenCalled();
+
+      await user.type(intervalInput, "9999");
+      expect(onPatchTask).not.toHaveBeenCalled();
+      fireEvent.blur(intervalInput);
+      expect(onPatchTask).toHaveBeenCalledWith("t-a", {
+        recurrenceInterval: 3650,
+      });
+
+      // Buffered dueAt: onChange alone does not patch until blur
+      onPatchTask.mockClear();
+      const dueInput = screen.getByLabelText("Due Date");
+      fireEvent.change(dueInput, { target: { value: "2026-06-15T14:30" } });
+      expect(onPatchTask).not.toHaveBeenCalled();
+      fireEvent.blur(dueInput);
+      expect(onPatchTask).toHaveBeenCalledTimes(1);
+      expect(onPatchTask.mock.calls[0][0]).toBe("t-a");
+      expect(onPatchTask.mock.calls[0][1].dueAt).toMatch(/^2026-06-15T/);
+
+      // Nested Escape on subtask rename does NOT bubble to window
+      await user.click(screen.getByRole("button", { name: "Original subtask" }));
+      const renameInput = screen.getByDisplayValue("Original subtask");
+      expect(renameInput).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByDisplayValue("Original subtask")).not.toBeInTheDocument();
+      expect(windowEscapeSpy).not.toHaveBeenCalled();
+
+      // Type a draft subtask, then switch tasks via key -> drafts & notesTab reset cleanly
+      const newSubtaskInput = screen.getByPlaceholderText("Add a subtask...");
+      await user.type(newSubtaskInput, "Unsaved subtask draft");
+      expect(newSubtaskInput).toHaveValue("Unsaved subtask draft");
+
+      rerender(
+        <TaskInspector
+          key={taskEmptyDesc.id}
+          task={taskEmptyDesc}
+          user={ADMIN_USER}
+          workspaceRole="admin"
+          projects={[ACTIVE_PROJECT]}
+          tags={TAGS}
+          members={MEMBERS}
+          onClose={vi.fn()}
+          onPatchTask={onPatchTask}
+          onSnoozeTask={vi.fn().mockResolvedValue(undefined)}
+          onDeleteTask={vi.fn().mockResolvedValue(undefined)}
+          onCreateSubtask={vi.fn().mockResolvedValue(undefined)}
+          onUpdateSubtask={vi.fn().mockResolvedValue(undefined)}
+          onReorderSubtasks={vi.fn().mockResolvedValue(undefined)}
+          onDeleteSubtask={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+
+      expect(screen.getByPlaceholderText("Add a subtask...")).toHaveValue("");
+      // Empty description starts in Write tab
+      expect(screen.getByLabelText("Task notes")).toBeInTheDocument();
+    } finally {
+      window.removeEventListener("keydown", onWindowKeyDown);
+    }
+  });
+
+  it("defaults QuickAddBar to tomorrow in Upcoming view, includes selected archived project, and preserves draft on failure", async () => {
+    const user = userEvent.setup();
+    const inputRef = createRef<HTMLInputElement>();
+    const onCreateTask = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Server error"))
+      .mockResolvedValueOnce(undefined);
+
+    const { rerender } = render(
+      <QuickAddBar
+        inputRef={inputRef}
+        navigation={{ kind: "view", view: "upcoming" }}
+        projects={[ACTIVE_PROJECT, ARCHIVED_PROJECT]}
+        members={MEMBERS}
+        onCreateTask={onCreateTask}
+      />,
+    );
+
+    const input = screen.getByPlaceholderText(/Add an upcoming task/i);
+    await user.type(input, "Prepare quarterly roadmap");
+    expect(screen.getByLabelText("Quick add due date")).toHaveValue("tomorrow");
+
+    // Failed submit preserves user's draft text without unhandled rejection
+    await user.click(screen.getByRole("button", { name: /^Add$/i }));
+    await waitFor(() => expect(onCreateTask).toHaveBeenCalledTimes(1));
+    expect(input).toHaveValue("Prepare quarterly roadmap");
+    expect(onCreateTask.mock.calls[0][0].dueAt).toBeTruthy();
+
+    // Navigating to an archived project includes it in the project select
+    rerender(
+      <QuickAddBar
+        inputRef={inputRef}
+        navigation={{ kind: "project", projectId: ARCHIVED_PROJECT.id }}
+        projects={[ACTIVE_PROJECT, ARCHIVED_PROJECT]}
+        members={MEMBERS}
+        onCreateTask={onCreateTask}
+      />,
+    );
+    expect(screen.getByLabelText("Quick add project")).toHaveValue(
+      ARCHIVED_PROJECT.id,
+    );
+    expect(
+      within(screen.getByLabelText("Quick add project")).getByRole("option", {
+        name: /Legacy Archive \(Archived\)/i,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides + Add task on Todo/In Progress columns in Completed board view and avoids nested interactive controls on Kanban cards", () => {
+    const tDone = makeTask({ id: "t-d", title: "Shipped feature", status: "done" });
+    const projectsById = new Map([[ACTIVE_PROJECT.id, ACTIVE_PROJECT]]);
+
+    render(
+      <KanbanBoardView
+        tasks={[tDone]}
+        projectsById={projectsById}
+        navigation={{ kind: "view", view: "completed" }}
+        selectedTaskId={null}
+        loading={false}
+        onSelectTask={vi.fn()}
+        onToggleComplete={vi.fn()}
+        onCreateTask={vi.fn().mockResolvedValue(undefined)}
+        onReorderTasks={vi.fn()}
+      />,
+    );
+
+    const todoCol = screen.getByRole("region", { name: "Todo column" });
+    const inProgCol = screen.getByRole("region", { name: "In Progress column" });
+    const doneCol = screen.getByRole("region", { name: "Done column" });
+
+    expect(within(todoCol).queryByRole("button", { name: /Add task/i })).not.toBeInTheDocument();
+    expect(within(inProgCol).queryByRole("button", { name: /Add task/i })).not.toBeInTheDocument();
+    expect(within(doneCol).getByRole("button", { name: /Add task to Done/i })).toBeInTheDocument();
+
+    // Drag handle has touch-none and is NOT an ancestor of checkbox or title button
+    const dragHandle = within(doneCol).getByRole("button", {
+      name: "Move Shipped feature",
+    });
+    const checkbox = within(doneCol).getByRole("checkbox", {
+      name: "Toggle Shipped feature",
+    });
+    const titleBtn = within(doneCol).getByRole("button", {
+      name: "Shipped feature",
+    });
+
+    expect(dragHandle.className).toContain("touch-none");
+    expect(dragHandle.contains(checkbox)).toBe(false);
+    expect(dragHandle.contains(titleBtn)).toBe(false);
+    expect(titleBtn.contains(checkbox)).toBe(false);
+  });
+
+  it("shows 'Searching...' in CommandPalette while debounced query is pending", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      () => new Promise(() => {}),
+    );
+
+    render(
+      <CommandPalette
+        open
+        workspaceId="w-1"
+        projects={[ACTIVE_PROJECT]}
+        displayMode="list"
+        onClose={vi.fn()}
+        onSelectTask={vi.fn()}
+        onSelectNavigation={vi.fn()}
+        onQuickAdd={vi.fn()}
+        onToggleDisplayMode={vi.fn()}
+        onCycleTheme={vi.fn()}
+        onOpenTeamSettings={vi.fn()}
+        onOpenNotifications={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByPlaceholderText(/Search tasks/i);
+    await user.type(input, "zzzz-nonexistent-query");
+
+    expect(screen.getByText("Searching...")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/No matching tasks or commands/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("passes status filter in WorkspaceShell GET /tasks and aborts in-flight task fetch on unmount", async () => {
+    const user = userEvent.setup();
+    const taskRequests: { url: string; signal?: AbortSignal | null }[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/summary")) return okJson(SUMMARY);
+      if (url.includes("/projects")) return okJson({ items: [ACTIVE_PROJECT] });
+      if (url.includes("/tags")) return okJson({ items: TAGS });
+      if (url.includes("/members")) return okJson({ items: MEMBERS });
+      if (url.includes("/notifications"))
+        return okJson({ items: [], unreadCount: 0 });
+      if (url.includes("/tasks")) {
+        taskRequests.push({ url, signal: init?.signal });
+        return okJson({ items: [] });
+      }
+      return okJson({});
+    });
+
+    const { unmount } = render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceShell
+            user={ADMIN_USER}
+            workspaces={[WORKSPACE]}
+            activeWorkspace={WORKSPACE}
+            onSelectWorkspace={vi.fn()}
+            onWorkspaceUpdated={vi.fn()}
+            onWorkspaceCreatedOrJoined={vi.fn()}
+            onLeftWorkspace={vi.fn()}
+            onRefreshWorkspaces={vi.fn().mockResolvedValue(undefined)}
+            onLogout={vi.fn()}
+          />
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => expect(taskRequests.length).toBeGreaterThan(0));
+    expect(taskRequests[0].signal).toBeInstanceOf(AbortSignal);
+
+    await user.selectOptions(
+      screen.getByLabelText("Filter by status"),
+      "in_progress",
+    );
+
+    await waitFor(() => {
+      expect(
+        taskRequests.some((r) => r.url.includes("status=in_progress")),
+      ).toBe(true);
+    });
+
+    const latestSignal = taskRequests[taskRequests.length - 1].signal;
+    unmount();
+    expect(latestSignal?.aborted).toBe(true);
+  });
+});

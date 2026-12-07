@@ -1,0 +1,112 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace NextTodo.Api.Tests;
+
+public sealed class FakeTimeProvider(DateTimeOffset initialUtcNow) : TimeProvider
+{
+    private DateTimeOffset _utcNow = initialUtcNow.ToUniversalTime();
+
+    public override DateTimeOffset GetUtcNow() => _utcNow;
+
+    public void SetUtcNow(DateTimeOffset utcNow) => _utcNow = utcNow.ToUniversalTime();
+
+    public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
+}
+
+public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
+{
+    private readonly string _dbPath = Path.Combine(
+        Path.GetTempPath(),
+        $"nexttodo-test-{Guid.NewGuid():N}.db");
+
+    private readonly bool _enableDemoSeed;
+    private readonly TimeProvider? _customTimeProvider;
+
+    public TestWebApplicationFactory(
+        bool enableDemoSeed = false,
+        TimeProvider? customTimeProvider = null)
+    {
+        _enableDemoSeed = enableDemoSeed;
+        _customTimeProvider = customTimeProvider;
+    }
+
+    public string DatabasePath => _dbPath;
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Development");
+
+        builder.ConfigureAppConfiguration((_, config) =>
+        {
+            config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Default"] = $"Data Source={_dbPath}",
+                ["Jwt:SigningKey"] = "test-suite-jwt-signing-key-with-more-than-32-bytes-0123456789",
+                ["Reminders:EnableBackgroundScanner"] = "false",
+                ["Seed:EnableDemoData"] = _enableDemoSeed ? "true" : "false",
+                ["Cors:AllowedOrigins:0"] = "http://localhost:5173"
+            });
+        });
+
+        if (_customTimeProvider is not null)
+        {
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton(_customTimeProvider);
+            });
+        }
+    }
+
+    public TestApiClient CreateApiClient(bool includeCsrfHeader = true)
+    {
+        var httpClient = CreateClient(new WebApplicationFactoryClientOptions
+        {
+            HandleCookies = true,
+            AllowAutoRedirect = false
+        });
+
+        return new TestApiClient(httpClient, includeCsrfHeader);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        CleanupDbFiles();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            CleanupDbFiles();
+        }
+    }
+
+    private void CleanupDbFiles()
+    {
+        SqliteConnection.ClearAllPools();
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        {
+            var path = _dbPath + suffix;
+            if (File.Exists(path))
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch
+                {
+                    // Best-effort cleanup of temporary test SQLite files.
+                }
+            }
+        }
+    }
+}

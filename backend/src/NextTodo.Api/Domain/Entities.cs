@@ -1,0 +1,140 @@
+namespace NextTodo.Api.Domain;
+
+public sealed class User
+{
+    public Guid Id { get; set; }
+    public string Email { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string AvatarColor { get; set; } = "#4F46E5";
+    public string PasswordHash { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; }
+
+    public ICollection<WorkspaceMember> Memberships { get; set; } = [];
+}
+
+public sealed class Workspace
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string InviteCode { get; set; } = string.Empty;
+    public Guid CreatedByUserId { get; set; }
+    public DateTime CreatedAt { get; set; }
+
+    public User? CreatedByUser { get; set; }
+    public ICollection<WorkspaceMember> Members { get; set; } = [];
+    public ICollection<Project> Projects { get; set; } = [];
+    public ICollection<Tag> Tags { get; set; } = [];
+    public ICollection<TodoTask> Tasks { get; set; } = [];
+    public ICollection<Notification> Notifications { get; set; } = [];
+}
+
+public sealed class WorkspaceMember
+{
+    public Guid WorkspaceId { get; set; }
+    public Guid UserId { get; set; }
+    public WorkspaceRole Role { get; set; }
+    public DateTime JoinedAt { get; set; }
+
+    public Workspace Workspace { get; set; } = null!;
+    public User User { get; set; } = null!;
+}
+
+public sealed class Project
+{
+    public Guid Id { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Color { get; set; } = "#4F46E5";
+    public string? Description { get; set; }
+    public int SortOrder { get; set; }
+    public bool IsArchived { get; set; }
+    public Guid CreatedByUserId { get; set; }
+    public DateTime CreatedAt { get; set; }
+
+    public Workspace Workspace { get; set; } = null!;
+    public User? CreatedByUser { get; set; }
+    public ICollection<TodoTask> Tasks { get; set; } = [];
+}
+
+public sealed class Tag
+{
+    public Guid Id { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string NormalizedName { get; set; } = string.Empty;
+    public string Color { get; set; } = "#6366F1";
+    public DateTime CreatedAt { get; set; }
+
+    public Workspace Workspace { get; set; } = null!;
+    public ICollection<TaskTag> TaskTags { get; set; } = [];
+}
+
+public sealed class TodoTask
+{
+    public Guid Id { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public Guid? ProjectId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public TodoTaskStatus Status { get; set; } = TodoTaskStatus.Todo;
+    public TaskPriority Priority { get; set; } = TaskPriority.None;
+    public int Position { get; set; }
+    public DateTime? DueAt { get; set; }
+    public DateTime? RemindAt { get; set; }
+    public DateTime? ReminderSentAt { get; set; }
+    public RecurrenceRule RecurrenceRule { get; set; } = RecurrenceRule.None;
+    public int RecurrenceInterval { get; set; } = 1;
+    public DateTime? RecurrenceEndAt { get; set; }
+    public Guid? RecurrenceSpawnedTaskId { get; set; }
+    public Guid? AssigneeId { get; set; }
+    public Guid CreatedByUserId { get; set; }
+    public DateTime? CompletedAt { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+
+    public Workspace Workspace { get; set; } = null!;
+    public Project? Project { get; set; }
+    public User? Assignee { get; set; }
+    public User? CreatedByUser { get; set; }
+    public ICollection<Subtask> Subtasks { get; set; } = [];
+    public ICollection<TaskTag> TaskTags { get; set; } = [];
+}
+
+public sealed class Subtask
+{
+    public Guid Id { get; set; }
+    public Guid TaskId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public bool IsCompleted { get; set; }
+    public int Position { get; set; }
+    public DateTime CreatedAt { get; set; }
+
+    public TodoTask Task { get; set; } = null!;
+}
+
+public sealed class TaskTag
+{
+    public Guid TaskId { get; set; }
+    public Guid TagId { get; set; }
+
+    public TodoTask Task { get; set; } = null!;
+    public Tag Tag { get; set; } = null!;
+}
+
+public sealed class Notification
+{
+    public Guid Id { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public Guid UserId { get; set; }
+    public Guid? TaskId { get; set; }
+    public NotificationType Type { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public bool IsRead { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? ReadAt { get; set; }
+
+    public Workspace Workspace { get; set; } = null!;
+    public User User { get; set; } = null!;
+    public TodoTask? Task { get; set; }
+}
