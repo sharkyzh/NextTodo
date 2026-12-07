@@ -1,4 +1,31 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  pointerWithin,
+  useSensor,
+  useSensors,
+  type DndContextProps,
+  type DragEndEvent,
+  type UniqueIdentifier,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import ReactMarkdown from "react-markdown";
 import type {
   ProjectDto,
@@ -22,6 +49,7 @@ import {
   Check,
   Eye,
   FileEdit,
+  GripVertical,
   Hash,
   ListChecks,
   Loader2,
@@ -46,8 +74,18 @@ import {
 import { useI18n } from "@/lib/i18n";
 import { getPriorityOptions, getStatusOptions } from "@/lib/taskMeta";
 
+export type TaskDetailsPlacement = "center" | "right";
+export type TaskDetailsWidth = "standard" | "wide";
+
+const TASK_DETAILS_MAX_WIDTH = {
+  center: { standard: "max-w-xl", wide: "max-w-3xl" },
+  right: { standard: "max-w-lg", wide: "max-w-2xl" },
+} as const;
+
 interface TaskInspectorProps {
   task: TaskDto;
+  placement?: TaskDetailsPlacement;
+  width?: TaskDetailsWidth;
   user: UserDto;
   workspaceRole: WorkspaceRole;
   projects: ProjectDto[];
@@ -70,8 +108,60 @@ interface TaskInspectorProps {
   onDeleteSubtask: (taskId: string, subtaskId: string) => Promise<void>;
 }
 
+function SortableSubtaskRow({
+  subtask,
+  showDragHandle,
+  isSavingOrder,
+  children,
+}: {
+  subtask: SubtaskDto;
+  showDragHandle: boolean;
+  isSavingOrder: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const {
+    attributes,
+    listeners,
+    setActivatorNodeRef,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: subtask.id, disabled: !showDragHandle || isSavingOrder });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={`group flex items-center gap-2 rounded-lg border px-2 py-1.5 ${
+        isDragging
+          ? "relative z-10 border-[var(--accent)] bg-[var(--bg-elevated)] shadow-[var(--shadow-md)]"
+          : "border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)]"
+      }`}
+    >
+      {showDragHandle && (
+        <button
+          ref={setActivatorNodeRef}
+          type="button"
+          {...attributes}
+          {...listeners}
+          aria-label={t("inspector.reorderSubtaskAria", { title: subtask.title })}
+          aria-roledescription={t("dnd.sortableRoleDescription")}
+          className="flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:cursor-grabbing aria-disabled:cursor-default aria-disabled:opacity-50 pointer-coarse:size-8"
+        >
+          <GripVertical aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      )}
+      {children}
+    </div>
+  );
+}
+
 export function TaskInspector({
   task,
+  placement = "center",
+  width = "wide",
   user,
   workspaceRole,
   projects,
@@ -89,6 +179,10 @@ export function TaskInspector({
   const { locale, t } = useI18n();
   const priorityOptions = getPriorityOptions(locale);
   const statusOptions = getStatusOptions(locale);
+  const subtaskSensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [descDraft, setDescDraft] = useState(task.description);
   const [notesTab, setNotesTab] = useState<"write" | "preview">(
@@ -109,15 +203,28 @@ export function TaskInspector({
   const [newSubtaskTitle, setNewSubtaskTitle] = useState("");
   const [editingSubtaskId, setEditingSubtaskId] = useState<string | null>(null);
   const [editingSubtaskTitle, setEditingSubtaskTitle] = useState("");
+  const [isSavingSubtaskOrder, setIsSavingSubtaskOrder] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const draggingSubtaskRef = useRef(false);
   const newSubtaskComposingRef = useRef(false);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   const activeProjects = projects.filter(
     (p) => !p.isArchived || p.id === task.projectId,
   );
   const canDelete =
     workspaceRole === "admin" || task.createdByUserId === user.id;
+
+  useEffect(() => {
+    const opener = document.activeElement;
+    closeButtonRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, []);
 
   // Reset per-task drafts cleanly if task.id changes without remounting
   useEffect(() => {
@@ -157,6 +264,32 @@ export function TaskInspector({
   const sortedSubtasks = [...task.subtasks].sort(
     (a, b) => a.position - b.position,
   );
+  const subtaskIds = sortedSubtasks.map((subtask) => subtask.id);
+  const subtaskTitle = (id: UniqueIdentifier) =>
+    sortedSubtasks.find((subtask) => subtask.id === id)?.title ?? String(id);
+  const subtaskDragAccessibility: DndContextProps["accessibility"] = {
+    screenReaderInstructions: { draggable: t("dnd.screenReaderDraggable") },
+    announcements: {
+      onDragStart: ({ active }) =>
+        t("dnd.dragStart", { title: subtaskTitle(active.id) }),
+      onDragOver: ({ active, over }) =>
+        over
+          ? t("dnd.dragOver", {
+              title: subtaskTitle(active.id),
+              target: subtaskTitle(over.id),
+            })
+          : t("dnd.dragOverNone", { title: subtaskTitle(active.id) }),
+      onDragEnd: ({ active, over }) =>
+        over
+          ? t("dnd.dragEnd", {
+              title: subtaskTitle(active.id),
+              target: subtaskTitle(over.id),
+            })
+          : t("dnd.dragEndNone", { title: subtaskTitle(active.id) }),
+      onDragCancel: ({ active }) =>
+        t("dnd.dragCancel", { title: subtaskTitle(active.id) }),
+    },
+  };
   const completedSubtaskCount = sortedSubtasks.filter(
     (s) => s.isCompleted,
   ).length;
@@ -294,13 +427,33 @@ export function TaskInspector({
     await onUpdateSubtask(task.id, subtask.id, { title: trimmed });
   };
 
-  const handleMoveSubtask = async (index: number, direction: -1 | 1) => {
-    const nextIndex = index + direction;
-    if (nextIndex < 0 || nextIndex >= sortedSubtasks.length) return;
-    const ids = sortedSubtasks.map((s) => s.id);
-    const [moved] = ids.splice(index, 1);
-    ids.splice(nextIndex, 0, moved);
-    await onReorderSubtasks(task.id, ids);
+  const handleMoveSubtask = async (index: number, nextIndex: number) => {
+    if (
+      isSavingSubtaskOrder ||
+      index === nextIndex ||
+      index < 0 ||
+      nextIndex < 0 ||
+      nextIndex >= subtaskIds.length
+    ) {
+      return;
+    }
+
+    setIsSavingSubtaskOrder(true);
+    try {
+      await onReorderSubtasks(task.id, arrayMove(subtaskIds, index, nextIndex));
+    } finally {
+      setIsSavingSubtaskOrder(false);
+    }
+  };
+
+  const handleSubtaskDragEnd = ({ active, over }: DragEndEvent) => {
+    draggingSubtaskRef.current = false;
+    if (!over) return;
+
+    void handleMoveSubtask(
+      subtaskIds.indexOf(String(active.id)),
+      subtaskIds.indexOf(String(over.id)),
+    );
   };
 
   const handleSnooze = async (minutes: number, key: string) => {
@@ -353,13 +506,41 @@ export function TaskInspector({
             )
           : "";
 
-  return (
-    <aside
-      aria-label={t("inspector.asideAria")}
-      className="animate-slide-in-right fixed inset-0 z-40 flex flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:static lg:z-auto lg:h-full lg:w-[420px] lg:shrink-0"
+  const handleDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape" && draggingSubtaskRef.current) {
+      // The drag sensor still receives Escape, and the workspace leaves the dialog open.
+      event.preventDefault();
+    }
+    if (event.key !== "Tab" || event.defaultPrevented) return;
+
+    const controls = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>(
+        "button, input, select, textarea, a[href]",
+      ),
+    ).filter((control) => control.tabIndex >= 0 && !control.matches(":disabled"));
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    const boundary = event.shiftKey ? first : last;
+    const next = event.shiftKey ? last : first;
+    if (next && event.target === boundary) {
+      event.preventDefault();
+      next.focus();
+    }
+  };
+
+  const opensFromRight = placement === "right";
+  const content = (
+    <div
+      className={`relative flex max-h-full min-h-0 w-full flex-col overflow-hidden border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-lg)] ${
+        TASK_DETAILS_MAX_WIDTH[placement][width]
+      } ${
+        opensFromRight
+          ? "animate-slide-in-right rounded-l-2xl border-l"
+          : "rounded-2xl border"
+      }`}
     >
       {/* Inspector Header */}
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+      <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
         <button
           type="button"
           onClick={() =>
@@ -376,6 +557,7 @@ export function TaskInspector({
         </button>
 
         <button
+          ref={closeButtonRef}
           type="button"
           onClick={onClose}
           title={t("inspector.closeTitle")}
@@ -387,7 +569,7 @@ export function TaskInspector({
       </div>
 
       {/* Scrollable body */}
-      <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
         {/* Editable Title */}
         <div>
           <input
@@ -923,105 +1105,129 @@ export function TaskInspector({
             </div>
           )}
 
-          <div className="space-y-1">
-            {sortedSubtasks.map((subtask, index) => (
-              <div
-                key={subtask.id}
-                className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1.5 hover:border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)]"
-              >
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={subtask.isCompleted}
-                  aria-label={t("inspector.toggleSubtaskAria", {
-                    title: subtask.title,
-                  })}
-                  onClick={() =>
-                    void onUpdateSubtask(task.id, subtask.id, {
-                      isCompleted: !subtask.isCompleted,
-                    })
-                  }
-                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                    subtask.isCompleted
-                      ? "border-[var(--accent)] bg-[var(--accent)] text-white"
-                      : "border-[var(--border-strong)] hover:border-[var(--accent)]"
-                  }`}
-                >
-                  {subtask.isCompleted && (
-                    <Check className="h-2.5 w-2.5 stroke-[3]" />
-                  )}
-                </button>
-
-                {editingSubtaskId === subtask.id ? (
-                  <input
-                    type="text"
-                    autoFocus
-                    value={editingSubtaskTitle}
-                    onChange={(e) => setEditingSubtaskTitle(e.target.value)}
-                    onBlur={() => void handleSaveSubtaskRename(subtask)}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void handleSaveSubtaskRename(subtask);
-                      } else if (e.key === "Escape") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setEditingSubtaskId(null);
+          <DndContext
+            sensors={subtaskSensors}
+            collisionDetection={(args) =>
+              args.pointerCoordinates ? pointerWithin(args) : closestCenter(args)
+            }
+            accessibility={subtaskDragAccessibility}
+            onDragStart={() => {
+              draggingSubtaskRef.current = true;
+            }}
+            onDragEnd={handleSubtaskDragEnd}
+            onDragCancel={() => {
+              draggingSubtaskRef.current = false;
+            }}
+          >
+            <SortableContext
+              items={subtaskIds}
+              strategy={verticalListSortingStrategy}
+            >
+              <div className="space-y-1">
+                {sortedSubtasks.map((subtask, index) => (
+                  <SortableSubtaskRow
+                    key={subtask.id}
+                    subtask={subtask}
+                    showDragHandle={subtaskIds.length > 1}
+                    isSavingOrder={isSavingSubtaskOrder}
+                  >
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={subtask.isCompleted}
+                      aria-label={t("inspector.toggleSubtaskAria", {
+                        title: subtask.title,
+                      })}
+                      onClick={() =>
+                        void onUpdateSubtask(task.id, subtask.id, {
+                          isCompleted: !subtask.isCompleted,
+                        })
                       }
-                    }}
-                    className="min-w-0 flex-1 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-xs text-[var(--text-primary)] ring-1 ring-[var(--accent)] focus:outline-none"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingSubtaskId(subtask.id);
-                      setEditingSubtaskTitle(subtask.title);
-                    }}
-                    className={`min-w-0 flex-1 truncate text-left text-xs ${
-                      subtask.isCompleted
-                        ? "text-[var(--text-muted)] line-through"
-                        : "text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {subtask.title}
-                  </button>
-                )}
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                        subtask.isCompleted
+                          ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                          : "border-[var(--border-strong)] hover:border-[var(--accent)]"
+                      }`}
+                    >
+                      {subtask.isCompleted && (
+                        <Check className="h-2.5 w-2.5 stroke-[3]" />
+                      )}
+                    </button>
 
-                <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                  <button
-                    type="button"
-                    disabled={index === 0}
-                    aria-label={t("inspector.moveSubtaskUpAria")}
-                    onClick={() => void handleMoveSubtask(index, -1)}
-                    className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                  >
-                    <ArrowUp className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={index === sortedSubtasks.length - 1}
-                    aria-label={t("inspector.moveSubtaskDownAria")}
-                    onClick={() => void handleMoveSubtask(index, 1)}
-                    className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                  >
-                    <ArrowDown className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t("inspector.deleteSubtaskAria", {
-                      title: subtask.title,
-                    })}
-                    onClick={() => void onDeleteSubtask(task.id, subtask.id)}
-                    className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </div>
+                    {editingSubtaskId === subtask.id ? (
+                      <input
+                        type="text"
+                        autoFocus
+                        value={editingSubtaskTitle}
+                        onChange={(e) => setEditingSubtaskTitle(e.target.value)}
+                        onBlur={() => void handleSaveSubtaskRename(subtask)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleSaveSubtaskRename(subtask);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditingSubtaskId(null);
+                          }
+                        }}
+                        className="min-w-0 flex-1 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-xs text-[var(--text-primary)] ring-1 ring-[var(--accent)] focus:outline-none"
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSubtaskId(subtask.id);
+                          setEditingSubtaskTitle(subtask.title);
+                        }}
+                        className={`min-w-0 flex-1 truncate text-left text-xs ${
+                          subtask.isCompleted
+                            ? "text-[var(--text-muted)] line-through"
+                            : "text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {subtask.title}
+                      </button>
+                    )}
+
+                    <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      <button
+                        type="button"
+                        disabled={isSavingSubtaskOrder || index === 0}
+                        aria-label={t("inspector.moveSubtaskUpAria")}
+                        onClick={() => void handleMoveSubtask(index, index - 1)}
+                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          isSavingSubtaskOrder || index === subtaskIds.length - 1
+                        }
+                        aria-label={t("inspector.moveSubtaskDownAria")}
+                        onClick={() => void handleMoveSubtask(index, index + 1)}
+                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t("inspector.deleteSubtaskAria", {
+                          title: subtask.title,
+                        })}
+                        onClick={() => void onDeleteSubtask(task.id, subtask.id)}
+                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </SortableSubtaskRow>
+                ))}
               </div>
-            ))}
-          </div>
+            </SortableContext>
+          </DndContext>
 
           <form onSubmit={handleAddSubtask} className="mt-2 flex gap-1.5">
             <input
@@ -1062,7 +1268,7 @@ export function TaskInspector({
       </div>
 
       {/* Footer: timestamps & role-aware delete */}
-      <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-5 py-3">
+      <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-5 py-3">
         <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
           <span className="tabular-nums">
             {t("inspector.updatedAt", {
@@ -1114,6 +1320,29 @@ export function TaskInspector({
           )}
         </div>
       </div>
-    </aside>
+    </div>
+  );
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("inspector.asideAria")}
+      className={`fixed inset-0 z-50 flex overflow-hidden ${
+        opensFromRight
+          ? "justify-end pl-6 sm:pl-0"
+          : "items-center justify-center p-3 sm:p-6"
+      }`}
+      onKeyDown={handleDialogKeyDown}
+    >
+      <div
+        aria-hidden="true"
+        className={`absolute inset-0 ${
+          opensFromRight ? "bg-black/25" : "bg-black/45 backdrop-blur-[2px]"
+        }`}
+        onClick={onClose}
+      />
+      {content}
+    </div>
   );
 }

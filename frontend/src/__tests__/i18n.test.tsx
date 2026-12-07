@@ -1235,6 +1235,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
             onToggleTagFilter={vi.fn()}
             onOpenCommandPalette={vi.fn()}
             onOpenNotifications={vi.fn()}
+            onOpenSettings={vi.fn()}
             onOpenTeamModal={vi.fn()}
             onCreateProject={vi.fn()}
             onEditProject={vi.fn()}

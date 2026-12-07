@@ -29,6 +29,7 @@ import {
   Plus,
   Search,
   Settings,
+  SlidersHorizontal,
   Sun,
   Trash2,
   UserPlus,
@@ -57,6 +58,7 @@ interface SidebarProps {
   unreadNotifications: number;
   isCollapsedDesktop: boolean;
   isOpenMobile: boolean;
+  settingsPageOpen?: boolean;
   onToggleCollapseDesktop: () => void;
   onCloseMobile: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
@@ -64,6 +66,7 @@ interface SidebarProps {
   onToggleTagFilter: (tagId: string) => void;
   onOpenCommandPalette: () => void;
   onOpenNotifications: () => void;
+  onOpenSettings: () => void;
   onOpenTeamModal: (tab: TeamModalTab) => void;
   onCreateProject: () => void;
   onEditProject: (project: ProjectDto) => void;
@@ -101,6 +104,7 @@ export function Sidebar({
   unreadNotifications,
   isCollapsedDesktop,
   isOpenMobile,
+  settingsPageOpen = false,
   onToggleCollapseDesktop,
   onCloseMobile,
   onSelectWorkspace,
@@ -108,6 +112,7 @@ export function Sidebar({
   onToggleTagFilter,
   onOpenCommandPalette,
   onOpenNotifications,
+  onOpenSettings,
   onOpenTeamModal,
   onCreateProject,
   onEditProject,
@@ -345,7 +350,9 @@ export function Sidebar({
             const Icon = item.icon;
             const meta = getSmartViewMeta(item.id, locale);
             const isSelected =
-              navigation.kind === "view" && navigation.view === item.id;
+              !settingsPageOpen &&
+              navigation.kind === "view" &&
+              navigation.view === item.id;
             const count = getCountForView(item.id);
             const overdueCount =
               item.id === "today" ? (summary?.overdueCount ?? 0) : 0;
@@ -421,6 +428,7 @@ export function Sidebar({
             <div className="space-y-0.5">
               {activeProjects.map((project) => {
                 const isSelected =
+                  !settingsPageOpen &&
                   navigation.kind === "project" &&
                   navigation.projectId === project.id;
                 const menuOpen = openProjectMenuId === project.id;
@@ -730,6 +738,21 @@ export function Sidebar({
               className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <ThemeIcon className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title={t("settings.title")}
+              aria-label={t("settings.title")}
+              aria-current={settingsPageOpen ? "page" : undefined}
+              className={`rounded-lg p-1.5 transition-colors ${
+                settingsPageOpen
+                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
             </button>
 
             <button

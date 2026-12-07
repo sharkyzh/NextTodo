@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   ProjectDto,
@@ -11,6 +11,7 @@ import type {
   WorkspaceSummaryCountsDto,
   WorkspaceSummaryDto,
 } from "@contracts/api";
+import { I18nProvider } from "@/lib/i18n";
 import { ThemeProvider } from "@/lib/theme";
 import { ToastProvider } from "@/components/ui/ToastProvider";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
@@ -158,9 +159,404 @@ function okJson(data: unknown): Response {
   });
 }
 
+describe("Workspace desktop reminders", () => {
+  beforeEach(() => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).includes("/summary")
+        ? okJson(SUMMARY)
+        : okJson({ items: [], unreadCount: 0 }),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function openNotifications() {
+    const user = userEvent.setup();
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceShell
+            user={ADMIN_USER}
+            workspaces={[ADMIN_WORKSPACE]}
+            activeWorkspace={ADMIN_WORKSPACE}
+            onSelectWorkspace={vi.fn()}
+            onWorkspaceUpdated={vi.fn()}
+            onWorkspaceCreatedOrJoined={vi.fn()}
+            onLeftWorkspace={vi.fn()}
+            onLogout={vi.fn()}
+          />
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "打开通知中心" }));
+    const center = within(screen.getByRole("dialog", { name: "通知中心" }));
+    return { user, center };
+  }
+
+  it("updates after a denial and can enable reminders after the site permission changes", async () => {
+    let permission: NotificationPermission = "default";
+    const requestPermission = vi.fn(async () => (permission = "denied"));
+    vi.stubGlobal("Notification", {
+      get permission() {
+        return permission;
+      },
+      requestPermission,
+    });
+
+    const { user, center } = await openNotifications();
+    await user.click(center.getByRole("button", { name: "开启" }));
+
+    expect(
+      await center.findByText("请在浏览器的网站设置中允许通知"),
+    ).toBeVisible();
+    expect(center.queryByRole("button", { name: "开启" })).toBeNull();
+    expect(localStorage.getItem("nexttodo_desktop_notifications")).toBeNull();
+
+    permission = "granted";
+    fireEvent.focus(window);
+    await user.click(await center.findByRole("button", { name: "开启" }));
+
+    const enabled = await center.findByRole("button", { name: "已开启" });
+    expect(localStorage.getItem("nexttodo_desktop_notifications")).toBe("true");
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+
+    await user.click(enabled);
+    expect(center.getByRole("button", { name: "开启" })).toBeVisible();
+    expect(localStorage.getItem("nexttodo_desktop_notifications")).toBe("false");
+  });
+
+  it.each(["dismissed", "rejected"])(
+    "can retry when the browser permission request is %s",
+    async (outcome) => {
+      let permission: NotificationPermission = "default";
+      const requestPermission = vi.fn(
+        async (): Promise<NotificationPermission> => {
+          permission = "granted";
+          return permission;
+        },
+      );
+      if (outcome === "dismissed") {
+        requestPermission.mockResolvedValueOnce("default");
+      } else {
+        requestPermission.mockRejectedValueOnce(
+          new Error("Permission request failed"),
+        );
+      }
+      vi.stubGlobal("Notification", {
+        get permission() {
+          return permission;
+        },
+        requestPermission,
+      });
+
+      const { user, center } = await openNotifications();
+      await user.click(center.getByRole("button", { name: "开启" }));
+
+      expect(await screen.findByText("请允许本站发送通知")).toBeVisible();
+      expect(localStorage.getItem("nexttodo_desktop_notifications")).toBeNull();
+
+      await user.click(center.getByRole("button", { name: "开启" }));
+      expect(await center.findByRole("button", { name: "已开启" })).toBeVisible();
+      expect(requestPermission).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("shows how to open a secure page before attempting to request permission", async () => {
+    const requestPermission = vi.fn();
+    vi.stubGlobal("isSecureContext", false);
+    vi.stubGlobal("Notification", { permission: "default", requestPermission });
+
+    const { center } = await openNotifications();
+
+    expect(
+      center.getByText("请通过 HTTPS 或 localhost 打开此页面"),
+    ).toBeVisible();
+    expect(center.queryByRole("button", { name: "开启" })).toBeNull();
+    expect(requestPermission).not.toHaveBeenCalled();
+  });
+});
+
 describe("Workspace task list, recurrence toast, and RBAC", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    const { pathname, search } = window.location;
+    window.history.replaceState(null, "", `${pathname}${search}`);
+  });
+
+  it("restores the last display mode for each workspace after remounting", async () => {
+    const user = userEvent.setup();
+    const otherWorkspace = { ...ADMIN_WORKSPACE, id: "w-2" };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/summary")) return okJson(SUMMARY);
+      if (url.includes("/tasks")) return okJson({ items: [RECURRING_TASK] });
+      return okJson({ items: [], unreadCount: 0 });
+    });
+
+    const workspace = (activeWorkspace: WorkspaceSummaryDto) => (
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceShell
+            user={ADMIN_USER}
+            workspaces={[ADMIN_WORKSPACE, otherWorkspace]}
+            activeWorkspace={activeWorkspace}
+            onSelectWorkspace={vi.fn()}
+            onWorkspaceUpdated={vi.fn()}
+            onWorkspaceCreatedOrJoined={vi.fn()}
+            onLeftWorkspace={vi.fn()}
+            onLogout={vi.fn()}
+          />
+        </ToastProvider>
+      </ThemeProvider>
+    );
+
+    const original = render(workspace(ADMIN_WORKSPACE));
+    expect(
+      screen.getByRole("button", { name: "列表", pressed: true }),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "看板" }));
+    original.unmount();
+
+    const reloaded = render(workspace(ADMIN_WORKSPACE));
+    expect(
+      screen.getByRole("button", { name: "看板", pressed: true }),
+    ).toBeVisible();
+
+    reloaded.rerender(workspace(otherWorkspace));
+    expect(
+      screen.getByRole("button", { name: "列表", pressed: true }),
+    ).toBeVisible();
+    reloaded.rerender(workspace(ADMIN_WORKSPACE));
+    expect(
+      screen.getByRole("button", { name: "看板", pressed: true }),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "列表" }));
+    reloaded.unmount();
+
+    render(workspace(ADMIN_WORKSPACE));
+    expect(
+      screen.getByRole("button", { name: "列表", pressed: true }),
+    ).toBeVisible();
+    expect(
+      await screen.findByTestId(`task-row-${RECURRING_TASK.id}`),
+    ).toBeVisible();
+  });
+
+  it.each(["列表", "看板"])(
+    "opens task details in a modal from %s and restores focus on close",
+    async (view) => {
+      const user = userEvent.setup();
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("/summary")) return okJson(SUMMARY);
+        if (url.includes("/tasks")) return okJson({ items: [RECURRING_TASK] });
+        return okJson({ items: [], unreadCount: 0 });
+      });
+
+      render(
+        <ThemeProvider>
+          <ToastProvider>
+            <WorkspaceShell
+              user={ADMIN_USER}
+              workspaces={[ADMIN_WORKSPACE]}
+              activeWorkspace={ADMIN_WORKSPACE}
+              onSelectWorkspace={vi.fn()}
+              onWorkspaceUpdated={vi.fn()}
+              onWorkspaceCreatedOrJoined={vi.fn()}
+              onLeftWorkspace={vi.fn()}
+              onLogout={vi.fn()}
+            />
+          </ToastProvider>
+        </ThemeProvider>,
+      );
+
+      await user.click(screen.getByRole("button", { name: view }));
+      const task = await screen.findByRole("button", { name: /^Weekly metrics sync/ });
+      await user.click(task);
+
+      const dialog = screen.getByRole("dialog", { name: "任务详情面板" });
+      expect(dialog).toHaveAttribute("aria-modal", "true");
+      const details = within(dialog);
+      const close = details.getByRole("button", { name: "关闭详情面板" });
+      expect(close).toHaveFocus();
+      expect(details.getByRole("textbox", { name: "任务标题" })).toHaveValue(
+        RECURRING_TASK.title,
+      );
+
+      const complete = details.getByRole("button", { name: "标记完成" });
+      complete.focus();
+      await user.tab({ shift: true });
+      expect(details.getByTestId("delete-task-button")).toHaveFocus();
+      await user.tab();
+      expect(complete).toHaveFocus();
+
+      await user.keyboard("v{Control>}k{/Control}");
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      await user.keyboard("{Escape}");
+      expect(dialog).not.toBeInTheDocument();
+      expect(task).toHaveFocus();
+      expect(screen.getByRole("button", { name: view, pressed: true })).toBeVisible();
+
+      await user.click(task);
+      await user.click(screen.getByRole("button", { name: "关闭详情面板" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(task).toHaveFocus();
+    },
+  );
+
+  it("saves the displayed subtask order after a keyboard drop", async () => {
+    const user = userEvent.setup();
+    const onReorderSubtasks = vi.fn().mockResolvedValue(undefined);
+    const [first, second] = RECURRING_TASK.subtasks;
+    const task = {
+      ...RECURRING_TASK,
+      subtasks: [{ ...second, position: 20 }, { ...first, position: 10 }],
+    };
+    const asyncNoop = vi.fn().mockResolvedValue(undefined);
+    render(
+      <TaskInspector
+        task={task}
+        user={ADMIN_USER}
+        workspaceRole="admin"
+        projects={PROJECTS}
+        tags={TAGS}
+        members={MEMBERS}
+        onClose={vi.fn()}
+        onPatchTask={asyncNoop}
+        onSnoozeTask={asyncNoop}
+        onDeleteTask={asyncNoop}
+        onCreateSubtask={asyncNoop}
+        onUpdateSubtask={asyncNoop}
+        onReorderSubtasks={onReorderSubtasks}
+        onDeleteSubtask={asyncNoop}
+      />,
+    );
+
+    const firstHandle = screen.getByRole("button", {
+      name: `拖拽排序子任务「${first.title}」`,
+    });
+    const secondHandle = screen.getByRole("button", {
+      name: `拖拽排序子任务「${second.title}」`,
+    });
+    // jsdom lacks layout, so give the sortable rows distinct vertical positions.
+    vi.spyOn(firstHandle.parentElement!, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 240, 36));
+    vi.spyOn(secondHandle.parentElement!, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 40, 240, 36));
+
+    firstHandle.focus();
+    await user.keyboard("[Space]{ArrowDown}");
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(`已移至「${second.title}」上方`),
+    );
+    expect(onReorderSubtasks).not.toHaveBeenCalled();
+    await user.keyboard("[Space]");
+    expect(onReorderSubtasks).toHaveBeenCalledExactlyOnceWith(task.id, [second.id, first.id]);
+  });
+
+  it("applies settings across workspaces and returns to the current task view", async () => {
+    const user = userEvent.setup();
+    const otherWorkspace = { ...ADMIN_WORKSPACE, id: "w-2" };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/summary")) return okJson(SUMMARY);
+      if (url.includes("/tasks")) return okJson({ items: [RECURRING_TASK] });
+      return okJson({ items: [], unreadCount: 0 });
+    });
+
+    const workspace = (activeWorkspace: WorkspaceSummaryDto) => (
+      <I18nProvider>
+        <ThemeProvider>
+          <ToastProvider>
+            <WorkspaceShell
+              user={ADMIN_USER}
+              workspaces={[ADMIN_WORKSPACE, otherWorkspace]}
+              activeWorkspace={activeWorkspace}
+              onSelectWorkspace={vi.fn()}
+              onWorkspaceUpdated={vi.fn()}
+              onWorkspaceCreatedOrJoined={vi.fn()}
+              onLeftWorkspace={vi.fn()}
+              onLogout={vi.fn()}
+            />
+          </ToastProvider>
+        </ThemeProvider>
+      </I18nProvider>
+    );
+
+    async function openSettings() {
+      await user.click(screen.getByRole("button", { name: "设置" }));
+      return within(screen.getByRole("main", { name: "设置" }));
+    }
+
+    async function openTaskDetails() {
+      await user.click(
+        await screen.findByRole("button", { name: /^Weekly metrics sync/ }),
+      );
+      return screen.getByRole("dialog", { name: "任务详情面板" });
+    }
+
+    const first = render(workspace(ADMIN_WORKSPACE));
+    await user.click(screen.getByRole("button", { name: "看板" }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "按优先级筛选" }),
+      "high",
+    );
+
+    const settings = await openSettings();
+    expect(window.location.hash).toBe("#/settings");
+    expect(settings.getByRole("heading", { name: "设置" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "看板" })).not.toBeInTheDocument();
+    expect(settings.getByRole("radio", { name: "居中弹窗" })).toBeChecked();
+    const widthSettings = within(settings.getByRole("group", { name: "任务详情宽度" }));
+    expect(widthSettings.getByRole("radio", { name: "加宽" })).toBeChecked();
+    await user.click(widthSettings.getByRole("radio", { name: "标准" }));
+    await user.click(settings.getByRole("radio", { name: "右侧滑入" }));
+    await user.click(settings.getByRole("radio", { name: "深色" }));
+    expect(document.documentElement).toHaveClass("dark");
+    await user.click(settings.getByRole("radio", { name: "English" }));
+    const englishSettings = within(screen.getByRole("main", { name: "Settings" }));
+    expect(englishSettings.getByRole("radio", { name: "Dark" })).toBeChecked();
+    expect(englishSettings.getByRole("radio", { name: "Standard" })).toBeChecked();
+    await user.click(englishSettings.getByRole("radio", { name: "简体中文" }));
+
+    await user.click(settings.getByRole("button", { name: "返回任务" }));
+    expect(
+      await screen.findByRole("button", { name: "看板", pressed: true }),
+    ).toBeVisible();
+    expect(window.location.hash).toBe("");
+    expect(screen.getByRole("combobox", { name: "按优先级筛选" })).toHaveValue("high");
+    expect(screen.getByRole("button", { name: "设置" })).toHaveFocus();
+    const standardDialog = await openTaskDetails();
+    expect(standardDialog).toHaveClass("justify-end");
+    expect(standardDialog.lastElementChild).toHaveClass("max-w-lg");
+    first.unmount();
+
+    window.history.replaceState(null, "", "#/settings");
+    const second = render(workspace(otherWorkspace));
+    const directSettings = within(screen.getByRole("main", { name: "设置" }));
+    expect(directSettings.getByRole("radio", { name: "右侧滑入" })).toBeChecked();
+    expect(directSettings.getByRole("radio", { name: "标准" })).toBeChecked();
+    expect(directSettings.getByRole("radio", { name: "深色" })).toBeChecked();
+    await user.click(directSettings.getByRole("button", { name: "返回任务" }));
+    expect(window.location.hash).toBe("");
+    expect(await openTaskDetails()).toHaveClass("justify-end");
+    await user.keyboard("{Escape}");
+    const reopenedSettings = await openSettings();
+    await user.click(reopenedSettings.getByRole("radio", { name: "居中弹窗" }));
+    await user.click(reopenedSettings.getByRole("radio", { name: "加宽" }));
+    await user.click(reopenedSettings.getByRole("button", { name: "返回任务" }));
+    expect(await screen.findByRole("button", { name: "列表" })).toBeVisible();
+    second.unmount();
+
+    render(workspace(ADMIN_WORKSPACE));
+    const wideDialog = await openTaskDetails();
+    expect(wideDialog).toHaveClass("justify-center");
+    expect(wideDialog.lastElementChild).toHaveClass("max-w-3xl");
   });
 
   it("renders tasks, toggles completion, shows recurrence spawn toast, and queries includeCompleted=true in Board view", async () => {

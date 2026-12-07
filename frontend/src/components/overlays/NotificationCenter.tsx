@@ -18,7 +18,7 @@ interface NotificationCenterProps {
   unreadCount: number;
   desktopEnabled: boolean;
   desktopSupported: boolean;
-  desktopPermission: NotificationPermission | "unsupported";
+  desktopPermission: NotificationPermission | "insecure" | "unsupported";
   onClose: () => void;
   onToggleDesktop: () => Promise<void>;
   onMarkRead: (notificationId: string) => Promise<void>;
@@ -97,8 +97,8 @@ export function NotificationCenter({
         </div>
 
         {/* Desktop notifications bar */}
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2 text-xs">
-          <div className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2 text-xs">
+          <div className="flex shrink-0 items-center gap-1.5 text-[var(--text-secondary)]">
             {desktopEnabled && desktopPermission === "granted" ? (
               <BellRing className="h-3.5 w-3.5 text-[var(--accent)]" />
             ) : (
@@ -108,11 +108,15 @@ export function NotificationCenter({
           </div>
 
           {!desktopSupported ? (
-            <span className="text-[11px] text-[var(--text-muted)]">
-              {t("notifications.unsupported")}
+            <span className="text-right text-[11px] text-[var(--text-muted)]">
+              {t(
+                desktopPermission === "insecure"
+                  ? "notifications.secureContextRequired"
+                  : "notifications.unsupported",
+              )}
             </span>
           ) : desktopPermission === "denied" ? (
-            <span className="text-[11px] text-[var(--danger)]">
+            <span className="text-right text-[11px] text-[var(--danger)]">
               {t("notifications.blockedInBrowser")}
             </span>
           ) : (

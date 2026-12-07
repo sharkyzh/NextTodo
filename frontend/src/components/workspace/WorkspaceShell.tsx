@@ -41,7 +41,12 @@ import {
 import { QuickAddBar } from "@/components/tasks/QuickAddBar";
 import { TaskListView } from "@/components/tasks/TaskListView";
 import { KanbanBoardView } from "@/components/tasks/KanbanBoardView";
-import { TaskInspector } from "@/components/tasks/TaskInspector";
+import {
+  TaskInspector,
+  type TaskDetailsPlacement,
+  type TaskDetailsWidth,
+} from "@/components/tasks/TaskInspector";
+import { SettingsPage } from "@/components/settings/SettingsPage";
 import {
   TeamSettingsModal,
   type TeamModalTab,
@@ -52,6 +57,28 @@ import { CommandPalette } from "@/components/overlays/CommandPalette";
 import { NotificationCenter } from "@/components/overlays/NotificationCenter";
 
 const DESKTOP_NOTIF_KEY = "nexttodo_desktop_notifications";
+const TASK_DETAILS_PLACEMENT_KEY = "nexttodo_task_details_placement";
+const TASK_DETAILS_WIDTH_KEY = "nexttodo_task_details_width";
+const SETTINGS_PAGE_HASH = "#/settings";
+
+function readStoredDisplayMode(storageKey: string): DisplayMode {
+  try {
+    return window.localStorage.getItem(storageKey) === "board" ? "board" : "list";
+  } catch {
+    return "list";
+  }
+}
+
+function getDesktopPermission():
+  | NotificationPermission
+  | "insecure"
+  | "unsupported" {
+  if (typeof window === "undefined") return "unsupported";
+  if (window.isSecureContext === false) return "insecure";
+  return typeof window.Notification?.requestPermission === "function"
+    ? window.Notification.permission
+    : "unsupported";
+}
 
 interface WorkspaceShellProps {
   user: UserDto;
@@ -109,13 +136,36 @@ export function WorkspaceShell({
   }, [onToggleLocale, onChangeLocale, locale, toggleLocale]);
 
   const workspaceId = activeWorkspace.id;
+  const displayModeStorageKey = `nexttodo_display_mode_${workspaceId}`;
 
   // Navigation & View state
   const [navigation, setNavigation] = useState<NavigationSelection>({
     kind: "view",
     view: "today",
   });
-  const [displayMode, setDisplayMode] = useState<DisplayMode>("list");
+  const [settingsPageOpen, setSettingsPageOpen] = useState(
+    () => window.location.hash === SETTINGS_PAGE_HASH,
+  );
+  const [displayMode, setDisplayMode] = useState(() =>
+    readStoredDisplayMode(displayModeStorageKey),
+  );
+  const [taskDetailsPlacement, setTaskDetailsPlacement] =
+    useState<TaskDetailsPlacement>(() => {
+      try {
+        const stored = window.localStorage.getItem(TASK_DETAILS_PLACEMENT_KEY);
+        return stored === "right" ? "right" : "center";
+      } catch {
+        return "center";
+      }
+    });
+  const [taskDetailsWidth, setTaskDetailsWidth] = useState<TaskDetailsWidth>(() => {
+    try {
+      const stored = window.localStorage.getItem(TASK_DETAILS_WIDTH_KEY);
+      return stored === "standard" ? "standard" : "wide";
+    } catch {
+      return "wide";
+    }
+  });
   const [filters, setFilters] = useState<TaskFilters>({
     ...EMPTY_TASK_FILTERS,
   });
@@ -138,6 +188,8 @@ export function WorkspaceShell({
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [desktopPermission, setDesktopPermission] =
+    useState(getDesktopPermission);
   const [desktopNotifEnabled, setDesktopNotifEnabled] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(DESKTOP_NOTIF_KEY) === "true";
@@ -220,6 +272,7 @@ export function WorkspaceShell({
     }
     return null;
   }, [selectedTaskId, tasks, detachedSelectedTask]);
+  const taskDetailsOpen = !settingsPageOpen && selectedTask !== null;
 
   const isCompletedView =
     navigation.kind === "view" && navigation.view === "completed";
@@ -238,14 +291,82 @@ export function WorkspaceShell({
     }
   }, []);
 
-  const handleChangeDisplayMode = useCallback((mode: DisplayMode) => {
-    setDisplayMode(mode);
-    if (mode === "list") {
-      setFilters((prev) =>
-        prev.status === "done" ? { ...prev, status: "" } : prev,
-      );
-    }
+  useEffect(() => {
+    const syncPage = () => {
+      setSettingsPageOpen(window.location.hash === SETTINGS_PAGE_HASH);
+      setMobileSidebarOpen(false);
+    };
+    window.addEventListener("popstate", syncPage);
+    window.addEventListener("hashchange", syncPage);
+    return () => {
+      window.removeEventListener("popstate", syncPage);
+      window.removeEventListener("hashchange", syncPage);
+    };
   }, []);
+
+  const showTaskPage = useCallback(() => {
+    if (window.location.hash !== SETTINGS_PAGE_HASH) return;
+    const { pathname, search } = window.location;
+    window.history.replaceState(null, "", `${pathname}${search}`);
+    setSettingsPageOpen(false);
+    setMobileSidebarOpen(false);
+  }, []);
+
+  const openSettingsPage = () => {
+    if (window.location.hash !== SETTINGS_PAGE_HASH) {
+      window.history.pushState({ nexttodoFromTasks: true }, "", SETTINGS_PAGE_HASH);
+      setSettingsPageOpen(true);
+    }
+    setMobileSidebarOpen(false);
+  };
+
+  const returnToTasks = () => {
+    if (window.history.state?.nexttodoFromTasks === true) {
+      window.history.back();
+    } else {
+      showTaskPage();
+    }
+  };
+
+  const navigateToTasks = (nextNav: NavigationSelection) => {
+    showTaskPage();
+    handleSelectNavigation(nextNav);
+  };
+
+  const handleChangeDisplayMode = useCallback(
+    (mode: DisplayMode) => {
+      setDisplayMode(mode);
+      try {
+        window.localStorage.setItem(displayModeStorageKey, mode);
+      } catch {
+        // ignore storage errors
+      }
+      if (mode === "list") {
+        setFilters((prev) =>
+          prev.status === "done" ? { ...prev, status: "" } : prev,
+        );
+      }
+    },
+    [displayModeStorageKey],
+  );
+
+  const handleTaskDetailsPlacementChange = (placement: TaskDetailsPlacement) => {
+    setTaskDetailsPlacement(placement);
+    try {
+      window.localStorage.setItem(TASK_DETAILS_PLACEMENT_KEY, placement);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleTaskDetailsWidthChange = (width: TaskDetailsWidth) => {
+    setTaskDetailsWidth(width);
+    try {
+      window.localStorage.setItem(TASK_DETAILS_WIDTH_KEY, width);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Reset per-workspace state if workspaceId ever changes without remounting
   useEffect(() => {
@@ -256,13 +377,14 @@ export function WorkspaceShell({
     countsAbortRef.current?.abort();
     notificationsAbortRef.current?.abort();
     setNavigation({ kind: "view", view: "today" });
+    setDisplayMode(readStoredDisplayMode(displayModeStorageKey));
     setFilters({ ...EMPTY_TASK_FILTERS });
     setSelectedTaskId(null);
     setDetachedSelectedTask(null);
     seenReminderIdsRef.current = new Set();
     notificationsInitializedRef.current = false;
     markingReadIdsRef.current.clear();
-  }, [workspaceId]);
+  }, [workspaceId, displayModeStorageKey]);
 
   const refreshMetadata = useCallback(async () => {
     metadataAbortRef.current?.abort();
@@ -404,6 +526,7 @@ export function WorkspaceShell({
   );
 
   const pollNotifications = useCallback(async () => {
+    setDesktopPermission(getDesktopPermission());
     notificationsAbortRef.current?.abort();
     const controller = new AbortController();
     notificationsAbortRef.current = controller;
@@ -426,10 +549,7 @@ export function WorkspaceShell({
       setUnreadCount(res.unreadCount);
 
       const canFireDesktop =
-        desktopNotifEnabled &&
-        typeof window !== "undefined" &&
-        "Notification" in window &&
-        window.Notification.permission === "granted";
+        desktopNotifEnabled && getDesktopPermission() === "granted";
 
       if (!notificationsInitializedRef.current) {
         // Seed initial seen IDs so page load does not spam old unread reminders
@@ -505,7 +625,7 @@ export function WorkspaceShell({
 
       if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setCommandPaletteOpen((prev) => !prev);
+        if (!taskDetailsOpen) setCommandPaletteOpen((prev) => !prev);
         return;
       }
 
@@ -537,7 +657,7 @@ export function WorkspaceShell({
           setMobileSidebarOpen(false);
           return;
         }
-        if (selectedTaskId) {
+        if (!settingsPageOpen && selectedTaskId) {
           setSelectedTaskId(null);
           return;
         }
@@ -549,6 +669,8 @@ export function WorkspaceShell({
 
       // Ignore single-key shortcuts when any modal, drawer, or overlay is open
       if (
+        taskDetailsOpen ||
+        settingsPageOpen ||
         commandPaletteOpen ||
         notificationsOpen ||
         mobileSidebarOpen ||
@@ -594,12 +716,14 @@ export function WorkspaceShell({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     commandPaletteOpen,
+    settingsPageOpen,
     notificationsOpen,
     mobileSidebarOpen,
     teamModal.open,
     projectModal.open,
     tagModal.open,
     selectedTaskId,
+    taskDetailsOpen,
     displayMode,
     handleChangeDisplayMode,
     handleSelectNavigation,
@@ -621,13 +745,14 @@ export function WorkspaceShell({
         action: {
           label: tRef.current("workspace.viewNext"),
           onClick: () => {
+            showTaskPage();
             setDetachedSelectedTask(spawned);
             setSelectedTaskId(spawned.id);
           },
         },
       });
     },
-    [pushToast],
+    [pushToast, showTaskPage],
   );
 
   const syncUpdatedTaskLocally = useCallback((updated: TaskDto) => {
@@ -1190,45 +1315,42 @@ export function WorkspaceShell({
   );
 
   // Notification center handlers
-  const desktopSupported =
-    typeof window !== "undefined" && "Notification" in window;
-  const desktopPermission: NotificationPermission | "unsupported" =
-    desktopSupported ? window.Notification.permission : "unsupported";
-
   const handleToggleDesktopNotifications = useCallback(async () => {
-    if (!desktopSupported) return;
-    if (desktopNotifEnabled && window.Notification.permission === "granted") {
-      setDesktopNotifEnabled(false);
-      try {
-        window.localStorage.setItem(DESKTOP_NOTIF_KEY, "false");
-      } catch {
-        // ignore
+    const enable = !desktopNotifEnabled || desktopPermission !== "granted";
+    if (enable) {
+      let permission = getDesktopPermission();
+      if (permission === "default") {
+        try {
+          permission = await window.Notification.requestPermission();
+        } catch {
+          permission = getDesktopPermission();
+        }
+        if (!isMountedRef.current) return;
       }
-      return;
+      setDesktopPermission(permission);
+      if (permission === "default") {
+        pushToast({
+          title: tRef.current("workspace.desktopPermissionNeeded"),
+          description: tRef.current("workspace.desktopPermissionHelp"),
+          tone: "info",
+        });
+      }
+      if (permission !== "granted") return;
     }
 
-    const perm =
-      window.Notification.permission === "granted"
-        ? "granted"
-        : await window.Notification.requestPermission();
-    if (perm === "granted") {
-      setDesktopNotifEnabled(true);
-      try {
-        window.localStorage.setItem(DESKTOP_NOTIF_KEY, "true");
-      } catch {
-        // ignore
-      }
+    setDesktopNotifEnabled(enable);
+    try {
+      window.localStorage.setItem(DESKTOP_NOTIF_KEY, String(enable));
+    } catch {
+      // ignore
+    }
+    if (enable) {
       pushToast({
         title: tRef.current("workspace.desktopEnabled"),
         tone: "success",
       });
-    } else {
-      pushToast({
-        title: tRef.current("workspace.desktopPermissionDenied"),
-        tone: "info",
-      });
     }
-  }, [desktopSupported, desktopNotifEnabled, pushToast]);
+  }, [desktopNotifEnabled, desktopPermission, pushToast]);
 
   const handleMarkNotificationRead = useCallback(
     async (notificationId: string) => {
@@ -1299,6 +1421,7 @@ export function WorkspaceShell({
         (t) => t.id === notification.taskId,
       );
       if (inCurrentList) {
+        showTaskPage();
         setSelectedTaskId(inCurrentList.id);
         return;
       }
@@ -1306,6 +1429,7 @@ export function WorkspaceShell({
       try {
         const fullTask = await api.tasks.get(workspaceId, notification.taskId);
         if (!isMountedRef.current) return;
+        showTaskPage();
         setDetachedSelectedTask(fullTask);
         setSelectedTaskId(fullTask.id);
       } catch (err) {
@@ -1318,12 +1442,13 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, handleMarkNotificationRead, pushToast],
+    [workspaceId, handleMarkNotificationRead, pushToast, showTaskPage],
   );
 
   const focusNewTask = () => {
-    if (displayMode !== "list") {
-      handleChangeDisplayMode("list");
+    if (settingsPageOpen || displayMode !== "list") {
+      showTaskPage();
+      if (displayMode !== "list") handleChangeDisplayMode("list");
       window.setTimeout(() => quickAddRef.current?.focus(), 25);
     } else {
       quickAddRef.current?.focus();
@@ -1344,23 +1469,29 @@ export function WorkspaceShell({
         unreadNotifications={unreadCount}
         isCollapsedDesktop={desktopSidebarCollapsed}
         isOpenMobile={mobileSidebarOpen}
+        settingsPageOpen={settingsPageOpen}
         onToggleCollapseDesktop={() =>
           setDesktopSidebarCollapsed((prev) => !prev)
         }
         onCloseMobile={() => setMobileSidebarOpen(false)}
-        onSelectWorkspace={onSelectWorkspace}
-        onSelectNavigation={handleSelectNavigation}
-        onToggleTagFilter={(tagId) =>
+        onSelectWorkspace={(id) => {
+          showTaskPage();
+          onSelectWorkspace(id);
+        }}
+        onSelectNavigation={navigateToTasks}
+        onToggleTagFilter={(tagId) => {
+          showTaskPage();
           setFilters((prev) => ({
             ...prev,
             tagId: prev.tagId === tagId ? "" : tagId,
-          }))
-        }
+          }));
+        }}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onOpenNotifications={() => {
           setNotificationsOpen(true);
           void pollNotifications();
         }}
+        onOpenSettings={openSettingsPage}
         onOpenTeamModal={(tab) => setTeamModal({ open: true, tab })}
         onCreateProject={() => setProjectModal({ open: true, editing: null })}
         onEditProject={(project) =>
@@ -1377,7 +1508,12 @@ export function WorkspaceShell({
       />
 
       {/* Main Content Pane */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <main
+        hidden={settingsPageOpen}
+        className={
+          settingsPageOpen ? undefined : "flex min-w-0 flex-1 flex-col overflow-hidden"
+        }
+      >
         <WorkspaceHeader
           navigation={navigation}
           activeProject={activeProject}
@@ -1462,11 +1598,27 @@ export function WorkspaceShell({
         </div>
       </main>
 
-      {/* Right Task Detail Inspector */}
-      {selectedTask && (
+      {settingsPageOpen && (
+        <SettingsPage
+          taskDetailsPlacement={taskDetailsPlacement}
+          taskDetailsWidth={taskDetailsWidth}
+          sidebarCollapsedDesktop={desktopSidebarCollapsed}
+          onChangeTaskDetailsPlacement={handleTaskDetailsPlacementChange}
+          onChangeTaskDetailsWidth={handleTaskDetailsWidthChange}
+          onChangeLocale={handleLocaleChange}
+          onBack={returnToTasks}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+          onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
+        />
+      )}
+
+      {/* Task Detail Modal */}
+      {!settingsPageOpen && selectedTask && (
         <TaskInspector
           key={selectedTask.id}
           task={selectedTask}
+          placement={taskDetailsPlacement}
+          width={taskDetailsWidth}
           user={user}
           workspaceRole={activeWorkspace.role}
           projects={projects}
@@ -1491,14 +1643,16 @@ export function WorkspaceShell({
         displayMode={displayMode}
         onClose={() => setCommandPaletteOpen(false)}
         onSelectTask={(task) => {
+          showTaskPage();
           setDetachedSelectedTask(task);
           setSelectedTaskId(task.id);
         }}
-        onSelectNavigation={handleSelectNavigation}
+        onSelectNavigation={navigateToTasks}
         onQuickAdd={focusNewTask}
-        onToggleDisplayMode={() =>
-          handleChangeDisplayMode(displayMode === "list" ? "board" : "list")
-        }
+        onToggleDisplayMode={() => {
+          showTaskPage();
+          handleChangeDisplayMode(displayMode === "list" ? "board" : "list");
+        }}
         onCycleTheme={cycleTheme}
         onToggleLanguage={handleLocaleToggle}
         onOpenTeamSettings={() => setTeamModal({ open: true, tab: "general" })}
@@ -1513,7 +1667,9 @@ export function WorkspaceShell({
         notifications={notifications}
         unreadCount={unreadCount}
         desktopEnabled={desktopNotifEnabled}
-        desktopSupported={desktopSupported}
+        desktopSupported={
+          desktopPermission !== "unsupported" && desktopPermission !== "insecure"
+        }
         desktopPermission={desktopPermission}
         onClose={() => setNotificationsOpen(false)}
         onToggleDesktop={handleToggleDesktopNotifications}
@@ -1550,7 +1706,7 @@ export function WorkspaceShell({
               : prev.map((p) => (p.id === project.id ? project : p)),
           );
           if (isNew) {
-            handleSelectNavigation({ kind: "project", projectId: project.id });
+            navigateToTasks({ kind: "project", projectId: project.id });
           }
           pushToast({
             title: isNew
