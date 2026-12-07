@@ -15,6 +15,7 @@ afterEach(() => {
   if (typeof document !== "undefined") {
     document.documentElement.lang = DEFAULT_LOCALE;
     document.documentElement.classList.remove("dark");
+    delete document.documentElement.dataset.themePalette;
   }
 });
 

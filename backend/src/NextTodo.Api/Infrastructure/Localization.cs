@@ -147,7 +147,6 @@ public static class BackendMessages
     public static readonly BackendMessage MemberNotFound = new("未找到该工作区成员。", "Workspace member not found.");
     public static readonly BackendMessage CannotDemoteLastAdmin = new("无法更改工作区唯一管理员的角色。", "Cannot demote the last admin of a workspace.");
     public static readonly BackendMessage CannotRemoveLastAdmin = new("无法移除工作区唯一的管理员。", "Cannot remove the last admin of a workspace.");
-    public static readonly BackendMessage OnlyAdminsCanRemoveOthers = new("只有工作区管理员可以移除其他成员。", "Only workspace admins can remove other members.");
 
     public static readonly BackendMessage ProjectNotFound = new("未找到项目。", "Project not found.");
     public static readonly BackendMessage ProjectNameRequired = new("请输入项目名称，最多 100 个字符。", "Project name is required and must be at most 100 characters.");

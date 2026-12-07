@@ -511,7 +511,7 @@ function AppContent() {
   if (bootstrapping) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)] text-white shadow-[var(--shadow-sm)]">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--on-accent)] shadow-[var(--shadow-sm)]">
           <Check className="h-5 w-5 stroke-[2.75]" />
         </div>
         <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
@@ -583,7 +583,7 @@ function AppContent() {
             type="button"
             disabled={creatingStarter}
             onClick={() => void handleCreateStarterWorkspace()}
-            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
           >
             {creatingStarter ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

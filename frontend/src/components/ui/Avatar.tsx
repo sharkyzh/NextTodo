@@ -13,7 +13,17 @@ const SIZE_CLASSES: Record<"xs" | "sm" | "md", string> = {
   md: "h-8 w-8 text-xs",
 };
 
+const NAME_SEGMENTER =
+  typeof Intl.Segmenter === "function" ? new Intl.Segmenter() : undefined;
+
 export function Avatar({ name, color, size = "sm", title }: AvatarProps) {
+  const initials = getInitials(name);
+  const label =
+    size === "xs"
+      ? (NAME_SEGMENTER?.segment(name.trim().toUpperCase()).containing(0)?.segment ??
+        Array.from(initials)[0])
+      : initials;
+
   return (
     <span
       title={title ?? name}
@@ -21,7 +31,7 @@ export function Avatar({ name, color, size = "sm", title }: AvatarProps) {
       style={{ backgroundColor: color || "#4F46E5" }}
       className={`inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold text-white ring-1 ring-black/10 dark:ring-white/10 ${SIZE_CLASSES[size]}`}
     >
-      {getInitials(name)}
+      {label}
     </span>
   );
 }

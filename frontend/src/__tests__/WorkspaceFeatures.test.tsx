@@ -516,11 +516,18 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(widthSettings.getByRole("radio", { name: "加宽" })).toBeChecked();
     await user.click(widthSettings.getByRole("radio", { name: "标准" }));
     await user.click(settings.getByRole("radio", { name: "右侧滑入" }));
+    const palettes = within(settings.getByRole("group", { name: "主题配色" }));
+    expect(palettes.getByRole("radio", { name: "靛蓝" })).toBeChecked();
+    await user.click(palettes.getByRole("radio", { name: "松石" }));
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "teal");
+    expect(settings.getByRole("radio", { name: "跟随系统" })).toBeChecked();
     await user.click(settings.getByRole("radio", { name: "深色" }));
     expect(document.documentElement).toHaveClass("dark");
+    expect(palettes.getByRole("radio", { name: "松石" })).toBeChecked();
     await user.click(settings.getByRole("radio", { name: "English" }));
     const englishSettings = within(screen.getByRole("main", { name: "Settings" }));
     expect(englishSettings.getByRole("radio", { name: "Dark" })).toBeChecked();
+    expect(englishSettings.getByRole("radio", { name: "Teal" })).toBeChecked();
     expect(englishSettings.getByRole("radio", { name: "Standard" })).toBeChecked();
     await user.click(englishSettings.getByRole("radio", { name: "简体中文" }));
 
@@ -542,6 +549,8 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(directSettings.getByRole("radio", { name: "右侧滑入" })).toBeChecked();
     expect(directSettings.getByRole("radio", { name: "标准" })).toBeChecked();
     expect(directSettings.getByRole("radio", { name: "深色" })).toBeChecked();
+    expect(directSettings.getByRole("radio", { name: "松石" })).toBeChecked();
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "teal");
     await user.click(directSettings.getByRole("button", { name: "返回任务" }));
     expect(window.location.hash).toBe("");
     expect(await openTaskDetails()).toHaveClass("justify-end");
@@ -652,7 +661,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     });
   });
 
-  it("enforces role-based UI controls for Admin vs Member in TeamSettingsModal and TaskInspector", () => {
+  it("enforces role-based controls in workspace settings and the member list", () => {
     const noop = vi.fn();
     const asyncNoop = vi.fn().mockResolvedValue(undefined);
 
@@ -676,6 +685,12 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(screen.getByTestId("workspace-invite-code")).toHaveTextContent(
       "NEXTTODO99",
     );
+    expect(screen.getByRole("button", { name: "退出" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "成员 (2)" }));
+    expect(
+      screen.getByRole("button", { name: "移除 Alex Rivera" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "移除 Maya Lin" })).toBeEnabled();
 
     // Member does NOT see invite code
     rerender(
@@ -695,11 +710,64 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       </ToastProvider>,
     );
     expect(
+      screen.queryByRole("button", { name: /^移除 / }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "工作区" }));
+    expect(
       screen.queryByTestId("workspace-invite-code"),
     ).not.toBeInTheDocument();
     expect(
       screen.getByText(/邀请码仅对工作区管理员可见/i),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "退出" })).not.toBeInTheDocument();
+  });
+
+  it("waits for confirmation before removing a workspace member", async () => {
+    const user = userEvent.setup();
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(null, { status: 204 }),
+    );
+    const onMembersChanged = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ToastProvider>
+        <TeamSettingsModal
+          open
+          initialTab="members"
+          user={ADMIN_USER}
+          workspace={ADMIN_WORKSPACE}
+          members={MEMBERS}
+          onClose={vi.fn()}
+          onWorkspaceUpdated={vi.fn()}
+          onWorkspaceCreatedOrJoined={vi.fn()}
+          onLeftWorkspace={vi.fn()}
+          onMembersChanged={onMembersChanged}
+        />
+      </ToastProvider>,
+    );
+
+    const removeButton = screen.getByRole("button", { name: "移除 Maya Lin" });
+    await user.click(removeButton);
+    const confirmation = screen.getByRole("group", {
+      name: /将「Maya Lin」从当前团队移除/,
+    });
+    expect(confirmation).toBeVisible();
+    expect(request).not.toHaveBeenCalled();
+
+    const cancel = within(confirmation).getByRole("button", { name: "取消" });
+    expect(cancel).toHaveFocus();
+    await user.click(cancel);
+    expect(screen.queryByRole("button", { name: "确认移除" })).not.toBeInTheDocument();
+    expect(removeButton).toHaveFocus();
+    expect(request).not.toHaveBeenCalled();
+
+    await user.click(removeButton);
+    await user.click(screen.getByRole("button", { name: "确认移除" }));
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      `/api/workspaces/${ADMIN_WORKSPACE.id}/members/${MEMBER_USER.id}`,
+      expect.objectContaining({ method: "DELETE" }),
+    );
+    expect(onMembersChanged).toHaveBeenCalledExactlyOnceWith(MEMBER_USER.id);
   });
 
   it("restricts task deletion for non-creator Members, permits Admin & Creator, and renders safe Markdown", () => {

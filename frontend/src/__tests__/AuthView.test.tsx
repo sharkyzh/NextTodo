@@ -58,7 +58,7 @@ describe("AuthView", () => {
       </I18nProvider>,
     );
 
-    await user.click(screen.getByRole("button", { name: /Alex（管理员）/i }));
+    await user.click(screen.getByRole("button", { name: /^陈宇（管理员）/ }));
 
     expect(screen.getByLabelText(/^邮箱$/i)).toHaveValue("alex@nexttodo.dev");
     expect(screen.getByLabelText(/^密码$/i)).toHaveValue("Password123!");
@@ -115,10 +115,10 @@ describe("AuthView", () => {
 
     expect(screen.queryByText(/本地演示快捷填入/i)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Alex（管理员）/i }),
+      screen.queryByRole("button", { name: /^陈宇（管理员）/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Maya（成员）/i }),
+      screen.queryByRole("button", { name: /^林雅（成员）/ }),
     ).not.toBeInTheDocument();
   });
 });

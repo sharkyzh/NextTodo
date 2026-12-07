@@ -125,7 +125,7 @@ export function NotificationCenter({
               onClick={() => void onToggleDesktop()}
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                 desktopEnabled && desktopPermission === "granted"
-                  ? "bg-[var(--accent)] text-white"
+                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
                   : "border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
               }`}
             >

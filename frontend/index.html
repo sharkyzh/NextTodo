@@ -12,24 +12,27 @@
     />
     <script>
       (function () {
+        var root = document.documentElement;
+        var storedMode;
         try {
           var storedLocale = localStorage.getItem("nexttodo_locale");
           var resolvedLocale = storedLocale === "en" ? "en" : "zh-CN";
-          document.documentElement.lang = resolvedLocale;
+          root.lang = resolvedLocale;
           if (resolvedLocale === "en") {
             document.title = "NextTodo — Focused Team Tasks";
           }
-          var stored = localStorage.getItem("nexttodo_theme");
-          var prefersDark =
-            window.matchMedia &&
-            window.matchMedia("(prefers-color-scheme: dark)").matches;
-          var shouldDark =
-            stored === "dark" ||
-            ((stored === "system" || !stored) && prefersDark);
-          if (shouldDark) {
-            document.documentElement.classList.add("dark");
+          storedMode = localStorage.getItem("nexttodo_theme");
+          var storedPalette = localStorage.getItem("nexttodo_theme_palette");
+          if (storedPalette) {
+            root.dataset.themePalette = storedPalette;
           }
         } catch (e) {}
+        var prefersDark =
+          window.matchMedia &&
+          window.matchMedia("(prefers-color-scheme: dark)").matches;
+        if (storedMode === "dark" || (storedMode !== "light" && prefersDark)) {
+          root.classList.add("dark");
+        }
       })();
     </script>
   </head>

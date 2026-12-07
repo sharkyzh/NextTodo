@@ -63,9 +63,9 @@ export const en: TranslationDictionary = {
   "theme.light": "Light",
   "theme.dark": "Dark",
   "theme.system": "System",
-  "theme.title": "Theme: {theme}",
-  "theme.clickToSwitch": "Theme: {theme} (click to switch)",
-  "theme.switchAria": "Switch theme (current: {theme})",
+  "theme.title": "Display mode: {theme}",
+  "theme.clickToSwitch": "Display mode: {theme} (click to switch)",
+  "theme.switchAria": "Switch display mode (current: {theme})",
 
   // Roles
   "roles.admin": "Admin",
@@ -271,7 +271,13 @@ export const en: TranslationDictionary = {
   // SettingsPage
   "settings.title": "Settings",
   "settings.backToTasks": "Back to tasks",
-  "settings.theme": "Theme",
+  "settings.theme": "Display mode",
+  "settings.palette": "Color theme",
+  "settings.palette.indigo": "Indigo",
+  "settings.palette.teal": "Teal",
+  "settings.palette.amber": "Amber",
+  "settings.palette.rose": "Rose",
+  "settings.paletteScope": "Applies immediately and is saved in this browser.",
   "settings.taskDetailsPlacement": "Task details position",
   "settings.center": "Centered dialog",
   "settings.right": "Slide in from right",
@@ -321,6 +327,9 @@ export const en: TranslationDictionary = {
   "teamModal.makeAdmin": "Make admin",
   "teamModal.removeMemberTitle": "Remove member",
   "teamModal.removeMemberAria": "Remove {name}",
+  "teamModal.removeMemberPrompt":
+    "Remove {name} from this team? Their account will be kept and their tasks in this team will be unassigned.",
+  "teamModal.confirmRemoveMember": "Confirm removal",
   "teamModal.newTeamNameLabel": "New team workspace name",
   "teamModal.newTeamNamePlaceholder": "e.g. Design Systems, Product Ops",
   "teamModal.newTeamNameMinError":
@@ -353,7 +362,7 @@ export const en: TranslationDictionary = {
   "palette.switchToBoard": "Switch to Board View",
   "palette.switchToList": "Switch to List View",
   "palette.shortcutV": "Shortcut: V",
-  "palette.switchTheme": "Switch Theme (Light / Dark / System)",
+  "palette.switchTheme": "Switch display mode (Light / Dark / System)",
   "palette.switchLanguageToEn": "Switch language (English)",
   "palette.switchLanguageToZh": "Switch language (简体中文)",
   "palette.openNotifications": "Open Notifications",

@@ -106,7 +106,7 @@ export function computeSameStatusListReorder(
 
 function getCheckboxRingClass(priority: TaskPriority, done: boolean): string {
   if (done) {
-    return "border-[var(--accent)] bg-[var(--accent)] text-white";
+    return "border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]";
   }
   switch (priority) {
     case "urgent":

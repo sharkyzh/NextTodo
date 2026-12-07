@@ -51,6 +51,10 @@ public sealed class WorkspacesAndMembersTests
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PatchJsonAsync($"/api/workspaces/{ws.Id}/members/{memberAuth.User.Id}", new { role = "admin" })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.DeleteAsync($"/api/workspaces/{ws.Id}/members/{adminAuth.User.Id}")).StatusCode);
 
+        var removeSelfRes = await member.DeleteAsync($"/api/workspaces/{ws.Id}/members/{memberAuth.User.Id}");
+        Assert.Equal(HttpStatusCode.Forbidden, removeSelfRes.StatusCode);
+        Assert.Equal("ADMIN_REQUIRED", (await TestApiClient.ReadErrorAsync(removeSelfRes)).Error.Code);
+
         // Outsider cannot access workspace resources
         Assert.Equal(HttpStatusCode.Forbidden, (await outsider.GetAsync($"/api/workspaces/{ws.Id}/tasks")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await outsider.GetAsync($"/api/workspaces/{ws.Id}/members")).StatusCode);
@@ -121,8 +125,11 @@ public sealed class WorkspacesAndMembersTests
         Assert.Null(updatedTask.AssigneeId);
         Assert.Null(updatedTask.Assignee);
 
-        // Removed member can no longer access workspace
+        // Removed member loses access to this workspace and keeps their account and personal workspace
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync($"/api/workspaces/{ws.Id}/tasks")).StatusCode);
+        var me = await TestApiClient.ReadJsonAsync<AuthResponse>(await member.GetAsync("/api/auth/me"));
+        Assert.Equal(memberAuth.User.Id, me.User.Id);
+        Assert.Equal(memberAuth.Workspaces[0].Id, Assert.Single(me.Workspaces).Id);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using NextTodo.Api.Domain;
+using NextTodo.Api.Infrastructure;
 
 namespace NextTodo.Api.Data;
 
@@ -27,7 +28,7 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             Email = "alex@nexttodo.dev",
-            DisplayName = "Alex Chen",
+            DisplayName = "陈宇",
             AvatarColor = "#4F46E5",
             Locale = "zh-CN",
             CreatedAt = now.AddDays(-14)
@@ -38,7 +39,7 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             Email = "maya@nexttodo.dev",
-            DisplayName = "Maya Lin",
+            DisplayName = "林雅",
             AvatarColor = "#10B981",
             Locale = "zh-CN",
             CreatedAt = now.AddDays(-12)
@@ -361,7 +362,7 @@ public sealed class DemoDataSeeder(
             {
                 Id = Guid.NewGuid(),
                 TaskId = taskDueReminder.Id,
-                Title = "请 Maya 做最终确认",
+                Title = $"请{maya.DisplayName}做最终确认",
                 IsCompleted = false,
                 Position = 2,
                 CreatedAt = now.AddDays(-1)
@@ -400,7 +401,7 @@ public sealed class DemoDataSeeder(
                 UserId = maya.Id,
                 TaskId = taskUpcomingDesign.Id,
                 Type = NotificationType.TaskAssigned,
-                Title = "Alex Chen 给你指派了任务",
+                Title = BackendMessages.TaskAssignedTitle(alex.DisplayName).In(maya.Locale),
                 Message = taskUpcomingDesign.Title,
                 ActorDisplayName = alex.DisplayName,
                 TaskTitle = taskUpcomingDesign.Title,

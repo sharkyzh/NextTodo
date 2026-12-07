@@ -223,6 +223,7 @@ export function CommandPalette({
         id: "action-theme",
         section: "actions",
         title: t("palette.switchTheme"),
+        keywords: "theme 主题",
         icon: Moon,
         onRun: () => {
           onCycleTheme();

@@ -9,21 +9,26 @@ import {
 } from "react";
 
 export type ThemeMode = "light" | "dark" | "system";
+export const THEME_PALETTES = ["indigo", "teal", "amber", "rose"] as const;
+export type ThemePalette = (typeof THEME_PALETTES)[number];
 
-const STORAGE_KEY = "nexttodo_theme";
+const MODE_STORAGE_KEY = "nexttodo_theme";
+const PALETTE_STORAGE_KEY = "nexttodo_theme_palette";
 
 interface ThemeContextValue {
   theme: ThemeMode;
   resolvedTheme: "light" | "dark";
+  palette: ThemePalette;
   setTheme: (next: ThemeMode) => void;
   cycleTheme: () => void;
+  setPalette: (next: ThemePalette) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function readStoredTheme(): ThemeMode {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(MODE_STORAGE_KEY);
     if (raw === "light" || raw === "dark" || raw === "system") {
       return raw;
     }
@@ -33,6 +38,15 @@ function readStoredTheme(): ThemeMode {
   return "system";
 }
 
+function readStoredPalette(): ThemePalette {
+  try {
+    const raw = window.localStorage.getItem(PALETTE_STORAGE_KEY);
+    return THEME_PALETTES.find((palette) => palette === raw) ?? "indigo";
+  } catch {
+    return "indigo";
+  }
+}
+
 function getSystemDark(): boolean {
   if (typeof window === "undefined" || !window.matchMedia) return false;
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -40,6 +54,7 @@ function getSystemDark(): boolean {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>(readStoredTheme);
+  const [palette, setPaletteState] = useState<ThemePalette>(readStoredPalette);
   const [systemDark, setSystemDark] = useState<boolean>(getSystemDark);
 
   useEffect(() => {
@@ -57,17 +72,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (resolvedTheme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
-  }, [resolvedTheme]);
+    root.classList.toggle("dark", resolvedTheme === "dark");
+    root.dataset.themePalette = palette;
+  }, [palette, resolvedTheme]);
 
   const setTheme = useCallback((next: ThemeMode) => {
     setThemeState(next);
     try {
-      window.localStorage.setItem(STORAGE_KEY, next);
+      window.localStorage.setItem(MODE_STORAGE_KEY, next);
     } catch {
       // ignore storage errors
     }
@@ -78,7 +90,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const next: ThemeMode =
         prev === "light" ? "dark" : prev === "dark" ? "system" : "light";
       try {
-        window.localStorage.setItem(STORAGE_KEY, next);
+        window.localStorage.setItem(MODE_STORAGE_KEY, next);
       } catch {
         // ignore storage errors
       }
@@ -86,9 +98,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const setPalette = useCallback((next: ThemePalette) => {
+    setPaletteState(next);
+    try {
+      window.localStorage.setItem(PALETTE_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const value = useMemo(
-    () => ({ theme, resolvedTheme, setTheme, cycleTheme }),
-    [theme, resolvedTheme, setTheme, cycleTheme],
+    () => ({ theme, resolvedTheme, palette, setTheme, cycleTheme, setPalette }),
+    [theme, resolvedTheme, palette, setTheme, cycleTheme, setPalette],
   );
 
   return (

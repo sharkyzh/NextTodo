@@ -92,12 +92,7 @@ public sealed class MembersController(
 
         await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
 
-        var actorMembership = await access.RequireMembershipAsync(wid, actorId, cancellationToken);
-
-        if (actorMembership.Role != WorkspaceRole.Admin && actorId != uid)
-        {
-            throw ApiException.Forbidden("ADMIN_REQUIRED", BackendMessages.OnlyAdminsCanRemoveOthers);
-        }
+        await access.RequireAdminAsync(wid, actorId, cancellationToken);
 
         var targetMember = await db.WorkspaceMembers
             .FirstOrDefaultAsync(m => m.WorkspaceId == wid && m.UserId == uid, cancellationToken)

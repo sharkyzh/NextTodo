@@ -199,7 +199,7 @@ export function Sidebar({
             className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
           >
             <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent)] text-xs font-semibold text-white">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent)] text-xs font-semibold text-[var(--on-accent)]">
                 {(Array.from(activeWorkspace.name.trim())[0] ?? "?").toUpperCase()}
               </span>
               <div className="min-w-0">

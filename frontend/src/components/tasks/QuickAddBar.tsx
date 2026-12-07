@@ -149,7 +149,7 @@ export function QuickAddBar({
         <button
           type="submit"
           disabled={!title.trim() || submitting}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
         >
           {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
           {t("common.add")}

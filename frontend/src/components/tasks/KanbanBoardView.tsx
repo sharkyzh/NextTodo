@@ -162,7 +162,7 @@ function KanbanCardContent({
           }}
           className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-[1.75px] transition-colors ${
             isDone
-              ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]"
               : "border-[var(--border-strong)] hover:border-[var(--accent)]"
           }`}
         >
@@ -484,7 +484,7 @@ function KanbanColumn({
               <button
                 type="submit"
                 disabled={!draft.trim() || saving}
-                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
                 {saving && <Loader2 className="h-3 w-3 animate-spin" />}
                 {t("common.add")}

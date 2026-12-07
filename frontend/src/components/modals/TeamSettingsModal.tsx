@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type {
   AppLocale,
   UserDto,
@@ -69,6 +69,11 @@ export function TeamSettingsModal({
   const [copied, setCopied] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingRemovalUserId, setPendingRemovalUserId] = useState<
+    string | null
+  >(null);
+  const removeMemberTriggerRef = useRef<HTMLButtonElement>(null);
+  const removalPromptId = useId();
 
   const isAdmin = workspace.role === "admin";
 
@@ -80,6 +85,7 @@ export function TeamSettingsModal({
       setInviteInput("");
       setError(null);
       setCopied(false);
+      setPendingRemovalUserId(null);
     }
   }, [open, initialTab]);
 
@@ -190,8 +196,9 @@ export function TeamSettingsModal({
   };
 
   const handleRemoveMember = async (member: WorkspaceMemberDto) => {
+    if (!isAdmin) return;
     const isSelf = member.userId === user.id;
-    if (!isAdmin && !isSelf) return;
+    setPendingRemovalUserId(null);
     setError(null);
     setBusyKey(`remove-${member.userId}`);
     try {
@@ -330,6 +337,7 @@ export function TeamSettingsModal({
                 onClick={() => {
                   setTab(item.id);
                   setError(null);
+                  setPendingRemovalUserId(null);
                 }}
                 className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
                   active
@@ -381,7 +389,7 @@ export function TeamSettingsModal({
                         busyKey === "rename" ||
                         workspaceName.trim() === workspace.name
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                     >
                       {busyKey === "rename" && (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -501,38 +509,39 @@ export function TeamSettingsModal({
                 )}
               </div>
 
-              {/* Leave workspace */}
-              <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] p-4">
-                <div>
-                  <div className="text-xs font-medium text-[var(--text-primary)]">
-                    {t("teamModal.leaveWorkspace")}
+              {isAdmin && (
+                <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] p-4">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      {t("teamModal.leaveWorkspace")}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {t("teamModal.leaveWorkspaceDesc")}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    {t("teamModal.leaveWorkspaceDesc")}
-                  </div>
+                  <button
+                    type="button"
+                    disabled={busyKey === `remove-${user.id}`}
+                    onClick={() => {
+                      const selfMember = members.find(
+                        (m) => m.userId === user.id,
+                      ) ?? {
+                        userId: user.id,
+                        email: user.email,
+                        displayName: user.displayName,
+                        avatarColor: user.avatarColor,
+                        role: workspace.role,
+                        joinedAt: user.createdAt,
+                      };
+                      void handleRemoveMember(selfMember);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    {t("teamModal.leave")}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={busyKey === `remove-${user.id}`}
-                  onClick={() => {
-                    const selfMember = members.find(
-                      (m) => m.userId === user.id,
-                    ) ?? {
-                      userId: user.id,
-                      email: user.email,
-                      displayName: user.displayName,
-                      avatarColor: user.avatarColor,
-                      role: workspace.role,
-                      joinedAt: user.createdAt,
-                    };
-                    void handleRemoveMember(selfMember);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  {t("teamModal.leave")}
-                </button>
-              </div>
+              )}
             </div>
           )}
 
@@ -542,11 +551,13 @@ export function TeamSettingsModal({
                 const isSelf = member.userId === user.id;
                 const roleBusy = busyKey === `role-${member.userId}`;
                 const removeBusy = busyKey === `remove-${member.userId}`;
+                const confirmRemoval =
+                  isAdmin && !isSelf && pendingRemovalUserId === member.userId;
 
                 return (
                   <div
                     key={member.userId}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5"
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <Avatar
@@ -599,24 +610,20 @@ export function TeamSettingsModal({
                         </button>
                       )}
 
-                      {(isAdmin || isSelf) && (
+                      {isAdmin && (
                         <button
                           type="button"
-                          disabled={removeBusy}
-                          title={
-                            isSelf
-                              ? t("teamModal.leaveWorkspace")
-                              : t("teamModal.removeMemberTitle")
-                          }
-                          aria-label={
-                            isSelf
-                              ? t("teamModal.leaveWorkspace")
-                              : t("teamModal.removeMemberAria", {
-                                  name: member.displayName,
-                                })
-                          }
-                          onClick={() => void handleRemoveMember(member)}
-                          className="rounded-md p-1.5 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-50"
+                          disabled={isSelf || removeBusy}
+                          title={t("teamModal.removeMemberTitle")}
+                          aria-label={t("teamModal.removeMemberAria", {
+                            name: member.displayName,
+                          })}
+                          aria-expanded={isSelf ? undefined : confirmRemoval}
+                          onClick={(event) => {
+                            removeMemberTriggerRef.current = event.currentTarget;
+                            setPendingRemovalUserId(member.userId);
+                          }}
+                          className="rounded-md p-1.5 text-[var(--text-muted)] enabled:hover:bg-[var(--danger-soft)] enabled:hover:text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {removeBusy ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -626,6 +633,40 @@ export function TeamSettingsModal({
                         </button>
                       )}
                     </div>
+
+                    {confirmRemoval && (
+                      <div
+                        role="group"
+                        aria-labelledby={removalPromptId}
+                        className="col-span-2 space-y-2 border-t border-[var(--border-subtle)] pt-2.5"
+                      >
+                        <p id={removalPromptId} className="break-words text-xs text-[var(--text-primary)]">
+                          {t("teamModal.removeMemberPrompt", {
+                            name: member.displayName,
+                          })}
+                        </p>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            autoFocus
+                            onClick={() => {
+                              setPendingRemovalUserId(null);
+                              removeMemberTriggerRef.current?.focus();
+                            }}
+                            className="rounded-md px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                          >
+                            {t("common.cancel")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveMember(member)}
+                            className="rounded-md border border-red-500/30 px-2.5 py-1.5 text-xs font-medium text-[var(--danger)] hover:border-[var(--danger)]"
+                          >
+                            {t("teamModal.confirmRemoveMember")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -665,7 +706,7 @@ export function TeamSettingsModal({
                 <button
                   type="submit"
                   disabled={busyKey === "create"}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                 >
                   {busyKey === "create" && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -709,7 +750,7 @@ export function TeamSettingsModal({
                 <button
                   type="submit"
                   disabled={busyKey === "join"}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
                 >
                   {busyKey === "join" && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

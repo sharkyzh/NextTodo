@@ -184,7 +184,7 @@ export function WorkspaceHeader({
             type="button"
             onClick={onNewTaskClick}
             title={t("header.newTaskTitle")}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white shadow-[var(--shadow-sm)] transition-colors hover:bg-[var(--accent-hover)]"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] shadow-[var(--shadow-sm)] transition-colors hover:bg-[var(--accent-hover)]"
           >
             <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
             <span>{t("header.newTask")}</span>

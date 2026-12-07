@@ -32,13 +32,13 @@ function getDemoAccounts(): readonly DemoAccount[] {
   }
   return [
     {
-      name: "Alex",
+      name: "陈宇",
       role: "admin",
       email: "alex@nexttodo.dev",
       password: "Password123!",
     },
     {
-      name: "Maya",
+      name: "林雅",
       role: "member",
       email: "maya@nexttodo.dev",
       password: "Password123!",
@@ -162,7 +162,7 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
 
       <div className="w-full max-w-[390px] animate-scale-in">
         <div className="mb-7 flex flex-col items-center text-center">
-          <div className="mb-3.5 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)] text-white shadow-[var(--shadow-sm)]">
+          <div className="mb-3.5 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--on-accent)] shadow-[var(--shadow-sm)]">
             <Check className="h-5 w-5 stroke-[2.75]" />
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
@@ -295,7 +295,7 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
             <button
               type="submit"
               disabled={submitting}
-              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               {mode === "login" ? t("auth.signIn") : t("auth.submitRegister")}
