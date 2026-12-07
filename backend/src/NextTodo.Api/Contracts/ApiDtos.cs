@@ -24,6 +24,7 @@ public sealed record UserDto(
     string Email,
     string DisplayName,
     string AvatarColor,
+    string Locale,
     DateTime CreatedAt);
 
 public sealed record WorkspaceSummaryDto(
@@ -43,6 +44,12 @@ public sealed class RegisterRequest
     public string? Email { get; set; }
     public string? Password { get; set; }
     public string? DisplayName { get; set; }
+    public string? Locale { get; set; }
+}
+
+public sealed class UpdateUserPreferencesRequest
+{
+    public string? Locale { get; set; }
 }
 
 public sealed class LoginRequest
@@ -269,6 +276,9 @@ public sealed record NotificationDto(
     NotificationType Type,
     string Title,
     string Message,
+    string? ActorDisplayName,
+    string? TaskTitle,
+    bool? HasDueAt,
     bool IsRead,
     DateTime CreatedAt,
     DateTime? ReadAt);

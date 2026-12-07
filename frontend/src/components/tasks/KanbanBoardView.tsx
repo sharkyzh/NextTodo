@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -8,9 +8,11 @@ import {
   useDroppable,
   useSensor,
   useSensors,
+  type Announcements,
   type DragEndEvent,
   type DragStartEvent,
   type DraggableAttributes,
+  type ScreenReaderInstructions,
 } from "@dnd-kit/core";
 import type { SyntheticListenerMap } from "@dnd-kit/core/dist/hooks/utilities";
 import {
@@ -45,10 +47,12 @@ import {
   getTomorrowEndOfDayIso,
   isTaskOverdue,
 } from "@/lib/dates";
+import { useI18n } from "@/lib/i18n";
 import {
-  PRIORITY_MAP,
-  STATUS_OPTIONS,
   formatRecurrenceSummary,
+  getPriorityMeta,
+  getStatusMeta,
+  getStatusOptions,
 } from "@/lib/taskMeta";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
@@ -102,12 +106,14 @@ function KanbanCardContent({
   onSelect,
   onToggleComplete,
 }: CardVisualProps) {
+  const { locale, t } = useI18n();
   const isDone = task.status === "done";
   const overdue = isTaskOverdue(task);
-  const priorityInfo = PRIORITY_MAP[task.priority];
+  const priorityInfo = getPriorityMeta(task.priority, locale);
   const recurrenceLabel = formatRecurrenceSummary(
     task.recurrenceRule,
     task.recurrenceInterval,
+    locale,
   );
   const completedSubtasks = task.subtasks.filter((s) => s.isCompleted).length;
   const totalSubtasks = task.subtasks.length;
@@ -127,8 +133,9 @@ function KanbanCardContent({
         {dragHandle ? (
           <button
             type="button"
-            aria-label={`Move ${task.title}`}
+            aria-label={t("kanban.moveAria", { title: task.title })}
             {...dragHandle.attributes}
+            aria-roledescription={t("dnd.sortableRoleDescription")}
             {...dragHandle.listeners}
             onClick={(e) => e.stopPropagation()}
             className="mt-0.5 cursor-grab touch-none rounded p-0.5 text-[var(--text-muted)] opacity-55 transition-opacity hover:text-[var(--text-secondary)] active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100"
@@ -148,7 +155,7 @@ function KanbanCardContent({
           type="button"
           role="checkbox"
           aria-checked={isDone}
-          aria-label={`Toggle ${task.title}`}
+          aria-label={t("kanban.toggleAria", { title: task.title })}
           onClick={(e) => {
             e.stopPropagation();
             onToggleComplete?.();
@@ -211,13 +218,13 @@ function KanbanCardContent({
               }`}
             >
               <Calendar className="h-3 w-3" />
-              {formatDueDate(task.dueAt)}
+              {formatDueDate(task.dueAt, undefined, locale)}
             </span>
           )}
 
           {recurrenceLabel && (
             <span
-              title={`Repeats ${recurrenceLabel}`}
+              title={t("taskList.repeatsTitle", { label: recurrenceLabel })}
               className="text-[var(--text-muted)]"
             >
               <Repeat className="h-3 w-3" />
@@ -225,7 +232,7 @@ function KanbanCardContent({
           )}
 
           {task.remindAt && (
-            <span title="Reminder set" className="text-[var(--text-muted)]">
+            <span title={t("kanban.reminderSet")} className="text-[var(--text-muted)]">
               <Bell className="h-3 w-3" />
             </span>
           )}
@@ -336,10 +343,12 @@ function KanbanColumn({
   onToggleComplete: (task: TaskDto) => void;
   onCreateInColumn: (status: TaskStatus, title: string) => Promise<void>;
 }) {
+  const { locale, t } = useI18n();
   const { setNodeRef, isOver } = useDroppable({ id: toColumnId(status) });
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const isComposingRef = useRef(false);
 
   const ids = useMemo(() => tasks.map((t) => t.id), [tasks]);
 
@@ -351,6 +360,7 @@ function KanbanColumn({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (isComposingRef.current) return;
     const trimmed = draft.trim();
     if (!trimmed || saving) return;
     setSaving(true);
@@ -368,7 +378,7 @@ function KanbanColumn({
   return (
     <section
       ref={setNodeRef}
-      aria-label={`${label} column`}
+      aria-label={t("kanban.columnAria", { label })}
       className={`flex min-h-[380px] w-full flex-col rounded-2xl border p-3 transition-colors lg:min-w-[270px] lg:flex-1 ${
         isOver
           ? "border-[var(--accent)] bg-[var(--accent-soft)]/35"
@@ -392,7 +402,7 @@ function KanbanColumn({
           <button
             type="button"
             onClick={() => setAdding(true)}
-            aria-label={`Add task to ${label}`}
+            aria-label={t("kanban.addTaskToColumnAria", { label })}
             className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -417,7 +427,7 @@ function KanbanColumn({
           ))}
           {tasks.length === 0 && !adding && (
             <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-6 text-center text-xs text-[var(--text-muted)]">
-              Drop tasks here
+              {t("kanban.dropHere")}
             </div>
           )}
         </div>
@@ -431,7 +441,23 @@ function KanbanColumn({
               autoFocus
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+              }}
               onKeyDown={(e) => {
+                if (
+                  e.nativeEvent.isComposing ||
+                  e.keyCode === 229 ||
+                  isComposingRef.current
+                ) {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                  }
+                  return;
+                }
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
@@ -439,7 +465,9 @@ function KanbanColumn({
                   setDraft("");
                 }
               }}
-              placeholder={`New ${label.toLowerCase()} task...`}
+              placeholder={t("kanban.newColumnTaskPlaceholder", {
+                label: locale === "en" ? label.toLowerCase() : label,
+              })}
               className="w-full rounded-lg border border-[var(--accent)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
             />
             <div className="flex items-center justify-end gap-1.5">
@@ -451,7 +479,7 @@ function KanbanColumn({
                 }}
                 className="rounded-md px-2 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
               >
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 type="submit"
@@ -459,7 +487,7 @@ function KanbanColumn({
                 className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
                 {saving && <Loader2 className="h-3 w-3 animate-spin" />}
-                Add
+                {t("common.add")}
               </button>
             </div>
           </form>
@@ -470,7 +498,7 @@ function KanbanColumn({
             className="mt-2.5 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <Plus className="h-3.5 w-3.5" />
-            Add task
+            {t("kanban.addTask")}
           </button>
         ))}
     </section>
@@ -488,6 +516,8 @@ export function KanbanBoardView({
   onCreateTask,
   onReorderTasks,
 }: KanbanBoardViewProps) {
+  const { locale, t } = useI18n();
+  const statusOptions = getStatusOptions(locale);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
 
   const sensors = useSensors(
@@ -516,6 +546,52 @@ export function KanbanBoardView({
     () => tasks.find((t) => t.id === activeDragId) ?? null,
     [tasks, activeDragId],
   );
+
+  const tasksById = useMemo(
+    () => new Map(tasks.map((item) => [item.id, item])),
+    [tasks],
+  );
+
+  const dndAccessibility = useMemo<{
+    announcements: Announcements;
+    screenReaderInstructions: ScreenReaderInstructions;
+  }>(() => {
+    const taskTitleOf = (id: string | number) =>
+      tasksById.get(String(id))?.title ?? String(id);
+    const targetLabelOf = (id: string | number) => {
+      const key = String(id);
+      if (isColumnId(key)) {
+        return getStatusMeta(fromColumnId(key), locale).label;
+      }
+      return tasksById.get(key)?.title ?? key;
+    };
+
+    return {
+      screenReaderInstructions: {
+        draggable: t("dnd.screenReaderDraggable"),
+      },
+      announcements: {
+        onDragStart: ({ active }) =>
+          t("dnd.dragStart", { title: taskTitleOf(active.id) }),
+        onDragOver: ({ active, over }) =>
+          over
+            ? t("dnd.dragOver", {
+                title: taskTitleOf(active.id),
+                target: targetLabelOf(over.id),
+              })
+            : t("dnd.dragOverNone", { title: taskTitleOf(active.id) }),
+        onDragEnd: ({ active, over }) =>
+          over
+            ? t("dnd.dragEnd", {
+                title: taskTitleOf(active.id),
+                target: targetLabelOf(over.id),
+              })
+            : t("dnd.dragEndNone", { title: taskTitleOf(active.id) }),
+        onDragCancel: ({ active }) =>
+          t("dnd.dragCancel", { title: taskTitleOf(active.id) }),
+      },
+    };
+  }, [tasksById, locale, t]);
 
   const handleDragStart = (event: DragStartEvent) => {
     setActiveDragId(String(event.active.id));
@@ -655,12 +731,13 @@ export function KanbanBoardView({
     <DndContext
       sensors={sensors}
       collisionDetection={closestCorners}
+      accessibility={dndAccessibility}
       onDragStart={handleDragStart}
       onDragCancel={() => setActiveDragId(null)}
       onDragEnd={handleDragEnd}
     >
       <div className="flex flex-col gap-4 pb-8 lg:flex-row lg:items-start">
-        {STATUS_OPTIONS.map((col) => (
+        {statusOptions.map((col) => (
           <KanbanColumn
             key={col.value}
             status={col.value}

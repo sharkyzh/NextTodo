@@ -22,6 +22,7 @@ const ADMIN_USER: UserDto = {
   email: "alex@nexttodo.dev",
   displayName: "Alex Rivera",
   avatarColor: "#4F46E5",
+  locale: "zh-CN",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
@@ -30,6 +31,7 @@ const MEMBER_USER: UserDto = {
   email: "maya@nexttodo.dev",
   displayName: "Maya Lin",
   avatarColor: "#059669",
+  locale: "zh-CN",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
@@ -232,21 +234,21 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(await screen.findByText("Weekly metrics sync")).toBeInTheDocument();
     const taskRow = screen.getByTestId(`task-row-${RECURRING_TASK.id}`);
     expect(within(taskRow).getByText("1/2")).toBeInTheDocument();
-    expect(within(taskRow).getByText("Weekly")).toBeInTheDocument();
+    expect(within(taskRow).getByText("每周")).toBeInTheDocument();
     expect(within(taskRow).getByText("Product Launch")).toBeInTheDocument();
 
     // Complete recurring task -> toast surfaces spawned occurrence
     const checkbox = screen.getByRole("checkbox", {
-      name: /Complete "Weekly metrics sync"/i,
+      name: /完成「Weekly metrics sync」/i,
     });
     await user.click(checkbox);
 
     expect(
-      await screen.findByText("Next recurring task created"),
+      await screen.findByText("已创建下一个重复任务"),
     ).toBeInTheDocument();
 
     // Switch to Board view -> requests includeCompleted=true
-    await user.click(screen.getByRole("button", { name: /^Board$/i }));
+    await user.click(screen.getByRole("button", { name: /^看板$/i }));
     await waitFor(() => {
       expect(
         taskListUrls.some((u) => u.includes("includeCompleted=true")),
@@ -300,7 +302,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       screen.queryByTestId("workspace-invite-code"),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByText(/Invite codes are only visible to workspace admins/i),
+      screen.getByText(/邀请码仅对工作区管理员可见/i),
     ).toBeInTheDocument();
   });
 
@@ -329,7 +331,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
 
     expect(screen.queryByTestId("delete-task-button")).not.toBeInTheDocument();
     expect(screen.getByTestId("delete-restricted-note")).toHaveTextContent(
-      /Only admins or creator can delete/i,
+      /仅管理员或创建者可删除/i,
     );
 
     // Safe Markdown preview: heading renders, raw <script> tag is NOT injected

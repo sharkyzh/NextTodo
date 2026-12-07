@@ -8,6 +8,7 @@ import {
   Folder,
   Inbox,
   Kanban,
+  Languages,
   Layers,
   List,
   Loader2,
@@ -20,6 +21,8 @@ import {
 import { api } from "@/api/endpoints";
 import { isAbortError } from "@/api/client";
 import { formatDueDate } from "@/lib/dates";
+import { useI18n } from "@/lib/i18n";
+import { getSmartViewMeta, getStatusMeta } from "@/lib/taskMeta";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 import type { DisplayMode } from "@/components/tasks/WorkspaceHeader";
 
@@ -34,27 +37,31 @@ interface CommandPaletteProps {
   onQuickAdd: () => void;
   onToggleDisplayMode: () => void;
   onCycleTheme: () => void;
+  onToggleLanguage?: () => void;
   onOpenTeamSettings: () => void;
   onOpenNotifications: () => void;
 }
 
+type PaletteSection = "tasks" | "navigate" | "actions";
+
 interface PaletteItem {
   id: string;
-  section: "Tasks" | "Navigate" | "Actions";
+  section: PaletteSection;
   title: string;
   subtitle?: string;
+  keywords?: string;
   dotColor?: string;
   completed?: boolean;
   icon: typeof Search;
   onRun: () => void;
 }
 
-const VIEW_ITEMS: { view: SmartView; label: string; icon: typeof Inbox }[] = [
-  { view: "inbox", label: "Go to Inbox", icon: Inbox },
-  { view: "today", label: "Go to Today", icon: Calendar },
-  { view: "upcoming", label: "Go to Upcoming", icon: CalendarClock },
-  { view: "all", label: "Go to All Tasks", icon: Layers },
-  { view: "completed", label: "Go to Completed", icon: CheckCircle2 },
+const VIEW_ITEMS: { view: SmartView; icon: typeof Inbox }[] = [
+  { view: "inbox", icon: Inbox },
+  { view: "today", icon: Calendar },
+  { view: "upcoming", icon: CalendarClock },
+  { view: "all", icon: Layers },
+  { view: "completed", icon: CheckCircle2 },
 ];
 
 export function CommandPalette({
@@ -68,9 +75,11 @@ export function CommandPalette({
   onQuickAdd,
   onToggleDisplayMode,
   onCycleTheme,
+  onToggleLanguage,
   onOpenTeamSettings,
   onOpenNotifications,
 }: CommandPaletteProps) {
+  const { locale, toggleLocale, t } = useI18n();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TaskDto[]>([]);
   const [searching, setSearching] = useState(false);
@@ -135,15 +144,13 @@ export function CommandPalette({
     for (const task of results.slice(0, 8)) {
       list.push({
         id: `task-${task.id}`,
-        section: "Tasks",
+        section: "tasks",
         title: task.title,
         subtitle: task.dueAt
-          ? `Due ${formatDueDate(task.dueAt)}`
-          : task.status === "done"
-            ? "Completed"
-            : task.status === "in_progress"
-              ? "In Progress"
-              : "Todo",
+          ? t("palette.duePrefix", {
+              date: formatDueDate(task.dueAt, undefined, locale),
+            })
+          : getStatusMeta(task.status, locale).label,
         completed: task.status === "done",
         icon: CheckCircle2,
         onRun: () => {
@@ -154,11 +161,13 @@ export function CommandPalette({
     }
 
     for (const v of VIEW_ITEMS) {
-      if (!q || v.label.toLowerCase().includes(q)) {
+      const viewLabel = getSmartViewMeta(v.view, locale).label;
+      const title = t("palette.goToView", { view: viewLabel });
+      if (!q || title.toLowerCase().includes(q)) {
         list.push({
           id: `view-${v.view}`,
-          section: "Navigate",
-          title: v.label,
+          section: "navigate",
+          title,
           icon: v.icon,
           onRun: () => {
             onSelectNavigation({ kind: "view", view: v.view });
@@ -172,8 +181,8 @@ export function CommandPalette({
       if (!q || project.name.toLowerCase().includes(q)) {
         list.push({
           id: `project-${project.id}`,
-          section: "Navigate",
-          title: `Project: ${project.name}`,
+          section: "navigate",
+          title: t("palette.projectPrefix", { name: project.name }),
           dotColor: project.color,
           icon: Folder,
           onRun: () => {
@@ -187,9 +196,9 @@ export function CommandPalette({
     const actions: PaletteItem[] = [
       {
         id: "action-new-task",
-        section: "Actions",
-        title: "New Task",
-        subtitle: "Shortcut: N",
+        section: "actions",
+        title: t("palette.newTask"),
+        subtitle: t("palette.shortcutN"),
         icon: Plus,
         onRun: () => {
           onClose();
@@ -198,12 +207,12 @@ export function CommandPalette({
       },
       {
         id: "action-toggle-view",
-        section: "Actions",
+        section: "actions",
         title:
           displayMode === "list"
-            ? "Switch to Board View"
-            : "Switch to List View",
-        subtitle: "Shortcut: V",
+            ? t("palette.switchToBoard")
+            : t("palette.switchToList"),
+        subtitle: t("palette.shortcutV"),
         icon: displayMode === "list" ? Kanban : List,
         onRun: () => {
           onToggleDisplayMode();
@@ -212,8 +221,8 @@ export function CommandPalette({
       },
       {
         id: "action-theme",
-        section: "Actions",
-        title: "Switch Theme (Light / Dark / System)",
+        section: "actions",
+        title: t("palette.switchTheme"),
         icon: Moon,
         onRun: () => {
           onCycleTheme();
@@ -221,9 +230,27 @@ export function CommandPalette({
         },
       },
       {
+        id: "action-language",
+        section: "actions",
+        title:
+          locale === "zh-CN"
+            ? t("palette.switchLanguageToEn")
+            : t("palette.switchLanguageToZh"),
+        keywords: "language english chinese 简体中文 中文 语言 切换语言",
+        icon: Languages,
+        onRun: () => {
+          if (onToggleLanguage) {
+            onToggleLanguage();
+          } else {
+            toggleLocale();
+          }
+          onClose();
+        },
+      },
+      {
         id: "action-notifications",
-        section: "Actions",
-        title: "Open Notifications",
+        section: "actions",
+        title: t("palette.openNotifications"),
         icon: Bell,
         onRun: () => {
           onClose();
@@ -232,8 +259,8 @@ export function CommandPalette({
       },
       {
         id: "action-team",
-        section: "Actions",
-        title: "Open Team & Workspace Settings",
+        section: "actions",
+        title: t("palette.openTeamSettings"),
         icon: Settings,
         onRun: () => {
           onClose();
@@ -243,7 +270,8 @@ export function CommandPalette({
     ];
 
     for (const action of actions) {
-      if (!q || action.title.toLowerCase().includes(q)) {
+      const searchable = `${action.title} ${action.keywords ?? ""}`.toLowerCase();
+      if (!q || searchable.includes(q)) {
         list.push(action);
       }
     }
@@ -254,12 +282,16 @@ export function CommandPalette({
     results,
     projects,
     displayMode,
+    locale,
+    t,
+    toggleLocale,
     onClose,
     onSelectTask,
     onSelectNavigation,
     onQuickAdd,
     onToggleDisplayMode,
     onCycleTheme,
+    onToggleLanguage,
     onOpenNotifications,
     onOpenTeamSettings,
   ]);
@@ -274,17 +306,17 @@ export function CommandPalette({
   const isSearchPending =
     Boolean(trimmedQuery) && (searching || settledQuery !== trimmedQuery);
 
-  const sections: ("Tasks" | "Navigate" | "Actions")[] = [
-    "Tasks",
-    "Navigate",
-    "Actions",
+  const sections: { id: PaletteSection; label: string }[] = [
+    { id: "tasks", label: t("palette.sectionTasks") },
+    { id: "navigate", label: t("palette.sectionNavigate") },
+    { id: "actions", label: t("palette.sectionActions") },
   ];
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Command palette"
+      aria-label={t("palette.dialogAria")}
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[12vh] backdrop-blur-[2px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -299,6 +331,9 @@ export function CommandPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                return;
+              }
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setActiveIndex((prev) =>
@@ -320,7 +355,7 @@ export function CommandPalette({
                 onClose();
               }
             }}
-            placeholder="Search tasks, jump to projects, or run an action..."
+            placeholder={t("palette.placeholder")}
             className="min-w-0 flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           {isSearchPending && (
@@ -329,7 +364,7 @@ export function CommandPalette({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close command palette"
+            aria-label={t("palette.closeAria")}
             className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-4 w-4" />
@@ -339,21 +374,21 @@ export function CommandPalette({
         <div className="max-h-[55vh] overflow-y-auto p-2">
           {items.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
-              {isSearchPending ? (
-                "Searching..."
-              ) : (
-                <>No matching tasks or commands for &ldquo;{query}&rdquo;.</>
-              )}
+              {isSearchPending
+                ? t("palette.searching")
+                : t("palette.noMatches", { query })}
             </div>
           ) : (
             sections.map((section) => {
-              const sectionItems = items.filter((i) => i.section === section);
+              const sectionItems = items.filter(
+                (i) => i.section === section.id,
+              );
               if (sectionItems.length === 0) return null;
 
               return (
-                <div key={section} className="mb-2 last:mb-0">
+                <div key={section.id} className="mb-2 last:mb-0">
                   <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    {section}
+                    {section.label}
                   </div>
                   {sectionItems.map((item) => {
                     const globalIdx = items.indexOf(item);
@@ -411,8 +446,8 @@ export function CommandPalette({
         </div>
 
         <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2 text-[10px] text-[var(--text-muted)]">
-          <span>↑↓ to navigate · Enter to select</span>
-          <span>Esc to close</span>
+          <span>{t("palette.footerNav")}</span>
+          <span>{t("palette.footerEsc")}</span>
         </div>
       </div>
     </div>

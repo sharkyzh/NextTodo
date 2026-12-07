@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import type {
   ProjectDto,
@@ -43,7 +43,8 @@ import {
   toDateInputValue,
   toDateTimeLocalValue,
 } from "@/lib/dates";
-import { PRIORITY_OPTIONS, STATUS_OPTIONS } from "@/lib/taskMeta";
+import { useI18n } from "@/lib/i18n";
+import { getPriorityOptions, getStatusOptions } from "@/lib/taskMeta";
 
 interface TaskInspectorProps {
   task: TaskDto;
@@ -85,6 +86,9 @@ export function TaskInspector({
   onReorderSubtasks,
   onDeleteSubtask,
 }: TaskInspectorProps) {
+  const { locale, t } = useI18n();
+  const priorityOptions = getPriorityOptions(locale);
+  const statusOptions = getStatusOptions(locale);
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [descDraft, setDescDraft] = useState(task.description);
   const [notesTab, setNotesTab] = useState<"write" | "preview">(
@@ -107,6 +111,7 @@ export function TaskInspector({
   const [editingSubtaskTitle, setEditingSubtaskTitle] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const newSubtaskComposingRef = useRef(false);
 
   const activeProjects = projects.filter(
     (p) => !p.isArchived || p.id === task.projectId,
@@ -270,6 +275,7 @@ export function TaskInspector({
 
   const handleAddSubtask = async (e: FormEvent) => {
     e.preventDefault();
+    if (newSubtaskComposingRef.current) return;
     const trimmed = newSubtaskTitle.trim();
     if (!trimmed) return;
     setBusyAction("add-subtask");
@@ -317,10 +323,39 @@ export function TaskInspector({
   };
 
   const isDone = task.status === "done";
+  const parsedIntervalDraft = Number.parseInt(
+    recurrenceIntervalDraft.trim(),
+    10,
+  );
+  const displayRecurrenceInterval =
+    !Number.isNaN(parsedIntervalDraft) && parsedIntervalDraft >= 1
+      ? parsedIntervalDraft
+      : task.recurrenceInterval || 1;
+  const isSingularInterval = displayRecurrenceInterval === 1;
+  const recurrenceUnit =
+    task.recurrenceRule === "daily"
+      ? t(
+          isSingularInterval
+            ? "inspector.recurrenceUnitDailySingular"
+            : "inspector.recurrenceUnitDaily",
+        )
+      : task.recurrenceRule === "weekly"
+        ? t(
+            isSingularInterval
+              ? "inspector.recurrenceUnitWeeklySingular"
+              : "inspector.recurrenceUnitWeekly",
+          )
+        : task.recurrenceRule === "monthly"
+          ? t(
+              isSingularInterval
+                ? "inspector.recurrenceUnitMonthlySingular"
+                : "inspector.recurrenceUnitMonthly",
+            )
+          : "";
 
   return (
     <aside
-      aria-label="Task inspector"
+      aria-label={t("inspector.asideAria")}
       className="animate-slide-in-right fixed inset-0 z-40 flex flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:static lg:z-auto lg:h-full lg:w-[420px] lg:shrink-0"
     >
       {/* Inspector Header */}
@@ -337,14 +372,14 @@ export function TaskInspector({
           }`}
         >
           <Check className="h-3.5 w-3.5" />
-          {isDone ? "Completed" : "Mark complete"}
+          {isDone ? t("inspector.completed") : t("inspector.markComplete")}
         </button>
 
         <button
           type="button"
           onClick={onClose}
-          title="Close inspector (Esc)"
-          aria-label="Close inspector"
+          title={t("inspector.closeTitle")}
+          aria-label={t("inspector.closeAria")}
           className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           <X className="h-4 w-4" />
@@ -356,12 +391,13 @@ export function TaskInspector({
         {/* Editable Title */}
         <div>
           <input
-            aria-label="Task title"
+            aria-label={t("inspector.taskTitleAria")}
             type="text"
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
             onBlur={() => void commitTitle()}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") {
                 e.currentTarget.blur();
               }
@@ -381,7 +417,7 @@ export function TaskInspector({
               htmlFor="inspector-status"
               className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
             >
-              Status
+              {t("inspector.status")}
             </label>
             <select
               id="inspector-status"
@@ -393,7 +429,7 @@ export function TaskInspector({
               }
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              {STATUS_OPTIONS.map((s) => (
+              {statusOptions.map((s) => (
                 <option key={s.value} value={s.value}>
                   {s.label}
                 </option>
@@ -406,7 +442,7 @@ export function TaskInspector({
               htmlFor="inspector-priority"
               className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
             >
-              Priority
+              {t("inspector.priority")}
             </label>
             <select
               id="inspector-priority"
@@ -418,7 +454,7 @@ export function TaskInspector({
               }
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              {PRIORITY_OPTIONS.map((p) => (
+              {priorityOptions.map((p) => (
                 <option key={p.value} value={p.value}>
                   {p.label}
                 </option>
@@ -431,7 +467,7 @@ export function TaskInspector({
               htmlFor="inspector-assignee"
               className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
             >
-              Assignee
+              {t("inspector.assignee")}
             </label>
             <select
               id="inspector-assignee"
@@ -443,7 +479,7 @@ export function TaskInspector({
               }
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              <option value="">Unassigned</option>
+              <option value="">{t("header.unassigned")}</option>
               {members.map((m) => (
                 <option key={m.userId} value={m.userId}>
                   {m.displayName}
@@ -457,7 +493,7 @@ export function TaskInspector({
               htmlFor="inspector-project"
               className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
             >
-              Project
+              {t("inspector.project")}
             </label>
             <select
               id="inspector-project"
@@ -469,7 +505,7 @@ export function TaskInspector({
               }
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              <option value="">Inbox (No project)</option>
+              <option value="">{t("inspector.inboxNoProject")}</option>
               {activeProjects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -483,11 +519,11 @@ export function TaskInspector({
         <div>
           <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             <Hash className="h-3 w-3" />
-            Tags
+            {t("inspector.tags")}
           </div>
           {tags.length === 0 ? (
             <p className="text-xs text-[var(--text-muted)]">
-              No workspace tags available.
+              {t("inspector.noTags")}
             </p>
           ) : (
             <div className="flex flex-wrap gap-1.5">
@@ -524,7 +560,7 @@ export function TaskInspector({
               className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
             >
               <Calendar className="h-3 w-3" />
-              Due Date
+              {t("inspector.dueDate")}
             </label>
             {task.dueAt && (
               <button
@@ -532,7 +568,7 @@ export function TaskInspector({
                 onClick={() => void applyDuePreset(null)}
                 className="text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)]"
               >
-                Clear
+                {t("common.clear")}
               </button>
             )}
           </div>
@@ -543,6 +579,7 @@ export function TaskInspector({
             onChange={(e) => setDueDraft(e.target.value)}
             onBlur={() => void commitDueDraft()}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 void commitDueDraft();
@@ -556,21 +593,21 @@ export function TaskInspector({
               onClick={() => void applyDuePreset(getTodayEndOfDayIso())}
               className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
             >
-              Today
+              {t("quickAdd.dueToday")}
             </button>
             <button
               type="button"
               onClick={() => void applyDuePreset(getTomorrowEndOfDayIso())}
               className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
             >
-              Tomorrow
+              {t("quickAdd.dueTomorrow")}
             </button>
             <button
               type="button"
               onClick={() => void applyDuePreset(getNextWeekEndOfDayIso())}
               className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
             >
-              Next Week
+              {t("quickAdd.dueNextWeek")}
             </button>
           </div>
         </div>
@@ -583,7 +620,7 @@ export function TaskInspector({
               className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
             >
               <Bell className="h-3 w-3" />
-              Reminder
+              {t("inspector.reminder")}
             </label>
             {task.remindAt && (
               <button
@@ -591,7 +628,7 @@ export function TaskInspector({
                 onClick={() => void applyRemindPreset(null)}
                 className="text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)]"
               >
-                Clear
+                {t("common.clear")}
               </button>
             )}
           </div>
@@ -602,6 +639,7 @@ export function TaskInspector({
             onChange={(e) => setRemindDraft(e.target.value)}
             onBlur={() => void commitRemindDraft()}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 void commitRemindDraft();
@@ -613,7 +651,7 @@ export function TaskInspector({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
               <AlarmClock className="h-3 w-3" />
-              Snooze:
+              {t("inspector.snooze")}
             </span>
             <button
               type="button"
@@ -621,7 +659,7 @@ export function TaskInspector({
               onClick={() => void handleSnooze(15, "snooze-15")}
               className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
-              +15m
+              {t("inspector.snooze15m")}
             </button>
             <button
               type="button"
@@ -629,7 +667,7 @@ export function TaskInspector({
               onClick={() => void handleSnooze(60, "snooze-60")}
               className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
-              +1h
+              {t("inspector.snooze1h")}
             </button>
             <button
               type="button"
@@ -639,7 +677,7 @@ export function TaskInspector({
               }
               className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
-              Tomorrow
+              {t("inspector.snoozeTomorrow")}
             </button>
             {!task.remindAt && (
               <button
@@ -649,7 +687,7 @@ export function TaskInspector({
                 }
                 className="ml-auto text-[11px] font-medium text-[var(--accent)] hover:underline"
               >
-                Set +1h
+                {t("inspector.setReminder1h")}
               </button>
             )}
           </div>
@@ -659,11 +697,11 @@ export function TaskInspector({
         <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3">
           <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             <Repeat className="h-3 w-3" />
-            Recurrence
+            {t("inspector.recurrence")}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <select
-              aria-label="Recurrence rule"
+              aria-label={t("inspector.recurrenceRuleAria")}
               value={task.recurrenceRule}
               onChange={(e) => {
                 const rule = e.target.value as RecurrenceRule;
@@ -690,17 +728,17 @@ export function TaskInspector({
               }}
               className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              <option value="none">Does not repeat</option>
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
+              <option value="none">{t("inspector.recurrenceNone")}</option>
+              <option value="daily">{t("inspector.recurrenceDaily")}</option>
+              <option value="weekly">{t("inspector.recurrenceWeekly")}</option>
+              <option value="monthly">{t("inspector.recurrenceMonthly")}</option>
             </select>
 
             {task.recurrenceRule !== "none" && (
               <label className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-[var(--text-secondary)]">
-                <span>Every</span>
+                <span className="shrink-0">{t("inspector.recurrenceEvery")}</span>
                 <input
-                  aria-label="Recurrence interval"
+                  aria-label={t("inspector.recurrenceIntervalAria")}
                   type="number"
                   min={1}
                   max={3650}
@@ -708,13 +746,17 @@ export function TaskInspector({
                   onChange={(e) => setRecurrenceIntervalDraft(e.target.value)}
                   onBlur={() => void commitRecurrenceInterval()}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Enter") {
                       e.preventDefault();
                       void commitRecurrenceInterval();
                     }
                   }}
-                  className="tabular-nums w-14 bg-transparent text-center font-medium text-[var(--text-primary)] focus:outline-none"
+                  className="tabular-nums w-12 min-w-0 bg-transparent text-center font-medium text-[var(--text-primary)] focus:outline-none"
                 />
+                {recurrenceUnit && (
+                  <span className="shrink-0">{recurrenceUnit}</span>
+                )}
               </label>
             )}
           </div>
@@ -725,7 +767,7 @@ export function TaskInspector({
                 htmlFor="inspector-recurrence-end"
                 className="text-[11px] text-[var(--text-muted)]"
               >
-                Ends on
+                {t("inspector.endsOn")}
               </label>
               <input
                 id="inspector-recurrence-end"
@@ -734,6 +776,7 @@ export function TaskInspector({
                 onChange={(e) => setRecurrenceEndDraft(e.target.value)}
                 onBlur={() => void commitRecurrenceEndDraft()}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter") {
                     e.preventDefault();
                     void commitRecurrenceEndDraft();
@@ -750,7 +793,7 @@ export function TaskInspector({
                   }}
                   className="text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)]"
                 >
-                  Clear
+                  {t("common.clear")}
                 </button>
               )}
             </div>
@@ -761,7 +804,7 @@ export function TaskInspector({
         <div>
           <div className="mb-1.5 flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Notes (Markdown)
+              {t("inspector.notesMarkdown")}
             </span>
             <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
               <button
@@ -774,7 +817,7 @@ export function TaskInspector({
                 }`}
               >
                 <FileEdit className="h-3 w-3" />
-                Write
+                {t("inspector.write")}
               </button>
               <button
                 type="button"
@@ -789,7 +832,7 @@ export function TaskInspector({
                 }`}
               >
                 <Eye className="h-3 w-3" />
-                Preview
+                {t("inspector.preview")}
               </button>
             </div>
           </div>
@@ -797,12 +840,12 @@ export function TaskInspector({
           {notesTab === "write" ? (
             <div>
               <textarea
-                aria-label="Task notes"
+                aria-label={t("inspector.taskNotesAria")}
                 rows={5}
                 value={descDraft}
                 onChange={(e) => setDescDraft(e.target.value)}
                 onBlur={() => void commitDescription()}
-                placeholder="Add details, links, or checklists in Markdown..."
+                placeholder={t("inspector.notesPlaceholder")}
                 className="w-full resize-y rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
               />
               {descDraft !== task.description && (
@@ -816,7 +859,7 @@ export function TaskInspector({
                     {busyAction === "notes" && (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     )}
-                    Save notes
+                    {t("inspector.saveNotes")}
                   </button>
                 </div>
               )}
@@ -845,7 +888,7 @@ export function TaskInspector({
                 </div>
               ) : (
                 <p className="text-xs italic text-[var(--text-muted)]">
-                  Click to add Markdown notes...
+                  {t("inspector.clickToAddNotes")}
                 </p>
               )}
             </div>
@@ -857,11 +900,14 @@ export function TaskInspector({
           <div className="mb-2 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               <ListChecks className="h-3.5 w-3.5" />
-              Subtasks
+              {t("inspector.subtasks")}
             </span>
             {sortedSubtasks.length > 0 && (
               <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
-                {completedSubtaskCount}/{sortedSubtasks.length} done
+                {t("inspector.subtasksDone", {
+                  completed: completedSubtaskCount,
+                  total: sortedSubtasks.length,
+                })}
               </span>
             )}
           </div>
@@ -887,7 +933,9 @@ export function TaskInspector({
                   type="button"
                   role="checkbox"
                   aria-checked={subtask.isCompleted}
-                  aria-label={`Toggle subtask ${subtask.title}`}
+                  aria-label={t("inspector.toggleSubtaskAria", {
+                    title: subtask.title,
+                  })}
                   onClick={() =>
                     void onUpdateSubtask(task.id, subtask.id, {
                       isCompleted: !subtask.isCompleted,
@@ -912,6 +960,7 @@ export function TaskInspector({
                     onChange={(e) => setEditingSubtaskTitle(e.target.value)}
                     onBlur={() => void handleSaveSubtaskRename(subtask)}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       if (e.key === "Enter") {
                         e.preventDefault();
                         void handleSaveSubtaskRename(subtask);
@@ -944,7 +993,7 @@ export function TaskInspector({
                   <button
                     type="button"
                     disabled={index === 0}
-                    aria-label="Move subtask up"
+                    aria-label={t("inspector.moveSubtaskUpAria")}
                     onClick={() => void handleMoveSubtask(index, -1)}
                     className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
                   >
@@ -953,7 +1002,7 @@ export function TaskInspector({
                   <button
                     type="button"
                     disabled={index === sortedSubtasks.length - 1}
-                    aria-label="Move subtask down"
+                    aria-label={t("inspector.moveSubtaskDownAria")}
                     onClick={() => void handleMoveSubtask(index, 1)}
                     className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
                   >
@@ -961,7 +1010,9 @@ export function TaskInspector({
                   </button>
                   <button
                     type="button"
-                    aria-label={`Delete subtask ${subtask.title}`}
+                    aria-label={t("inspector.deleteSubtaskAria", {
+                      title: subtask.title,
+                    })}
                     onClick={() => void onDeleteSubtask(task.id, subtask.id)}
                     className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
                   >
@@ -977,7 +1028,25 @@ export function TaskInspector({
               type="text"
               value={newSubtaskTitle}
               onChange={(e) => setNewSubtaskTitle(e.target.value)}
-              placeholder="Add a subtask..."
+              onCompositionStart={() => {
+                newSubtaskComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                newSubtaskComposingRef.current = false;
+              }}
+              onKeyDown={(e) => {
+                if (
+                  e.nativeEvent.isComposing ||
+                  e.keyCode === 229 ||
+                  newSubtaskComposingRef.current
+                ) {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                  }
+                  return;
+                }
+              }}
+              placeholder={t("inspector.addSubtaskPlaceholder")}
               className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
             />
             <button
@@ -986,7 +1055,7 @@ export function TaskInspector({
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add
+              {t("common.add")}
             </button>
           </form>
         </div>
@@ -996,7 +1065,9 @@ export function TaskInspector({
       <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-5 py-3">
         <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
           <span className="tabular-nums">
-            Updated {formatDateTimeShort(task.updatedAt)}
+            {t("inspector.updatedAt", {
+              time: formatDateTimeShort(task.updatedAt, locale),
+            })}
           </span>
 
           {canDelete ? (
@@ -1007,7 +1078,7 @@ export function TaskInspector({
                   onClick={() => setConfirmDelete(false)}
                   className="rounded px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -1018,7 +1089,7 @@ export function TaskInspector({
                   {busyAction === "delete" && (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   )}
-                  Confirm delete
+                  {t("inspector.confirmDelete")}
                 </button>
               </div>
             ) : (
@@ -1029,7 +1100,7 @@ export function TaskInspector({
                 className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Delete task
+                {t("inspector.deleteTask")}
               </button>
             )
           ) : (
@@ -1038,7 +1109,7 @@ export function TaskInspector({
               className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]"
             >
               <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-              Only admins or creator can delete
+              {t("inspector.deleteRestricted")}
             </span>
           )}
         </div>

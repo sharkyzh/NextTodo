@@ -29,14 +29,14 @@ public sealed class SubtasksController(
         var title = request.Title?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(title) || title.Length > 200)
         {
-            throw ApiException.ValidationField("title", "Subtask title is required and must be at most 200 characters.");
+            throw ApiException.ValidationField("title", BackendMessages.SubtaskTitleRequired);
         }
 
         await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
 
         var task = await db.Tasks
             .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", "Task not found.");
+            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
         var maxPosition = await db.Subtasks
             .Where(s => s.TaskId == tid)
@@ -75,18 +75,18 @@ public sealed class SubtasksController(
 
         var task = await db.Tasks
             .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", "Task not found.");
+            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
         var subtask = await db.Subtasks
             .FirstOrDefaultAsync(s => s.Id == sid && s.TaskId == tid, cancellationToken)
-            ?? throw ApiException.NotFound("SUBTASK_NOT_FOUND", "Subtask not found.");
+            ?? throw ApiException.NotFound("SUBTASK_NOT_FOUND", BackendMessages.SubtaskNotFound);
 
         if (request.Title.HasValue)
         {
             var title = request.Title.Value?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(title) || title.Length > 200)
             {
-                throw ApiException.ValidationField("title", "Subtask title must be between 1 and 200 characters.");
+                throw ApiException.ValidationField("title", BackendMessages.InvalidSubtaskTitleLength);
             }
 
             subtask.Title = title;
@@ -115,19 +115,19 @@ public sealed class SubtasksController(
 
         if (request.OrderedSubtaskIds is null)
         {
-            throw ApiException.ValidationField("orderedSubtaskIds", "orderedSubtaskIds is required.");
+            throw ApiException.ValidationField("orderedSubtaskIds", BackendMessages.SubtaskOrderRequired);
         }
 
         if (request.OrderedSubtaskIds.Count != request.OrderedSubtaskIds.Distinct().Count())
         {
-            throw ApiException.ValidationField("orderedSubtaskIds", "orderedSubtaskIds must not contain duplicate IDs.");
+            throw ApiException.ValidationField("orderedSubtaskIds", BackendMessages.DuplicateSubtaskIds);
         }
 
         await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
 
         var task = await db.Tasks
             .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", "Task not found.");
+            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
         var existingSubtasks = await db.Subtasks
             .Where(s => s.TaskId == tid)
@@ -142,8 +142,8 @@ public sealed class SubtasksController(
             {
                 throw ApiException.BadRequest(
                     "INVALID_REFERENCE",
-                    "One or more subtasks do not belong to this task.",
-                    new Dictionary<string, string[]> { ["orderedSubtaskIds"] = ["One or more subtask IDs are invalid for this task."] });
+                    BackendMessages.SubtasksOutsideTask,
+                    new Dictionary<string, BackendMessage[]> { ["orderedSubtaskIds"] = [BackendMessages.InvalidSubtaskReferences] });
             }
         }
 
@@ -187,11 +187,11 @@ public sealed class SubtasksController(
 
         var task = await db.Tasks
             .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", "Task not found.");
+            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
         var subtask = await db.Subtasks
             .FirstOrDefaultAsync(s => s.Id == sid && s.TaskId == tid, cancellationToken)
-            ?? throw ApiException.NotFound("SUBTASK_NOT_FOUND", "Subtask not found.");
+            ?? throw ApiException.NotFound("SUBTASK_NOT_FOUND", BackendMessages.SubtaskNotFound);
 
         db.Subtasks.Remove(subtask);
         task.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;

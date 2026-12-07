@@ -4,8 +4,11 @@ import userEvent from "@testing-library/user-event";
 import {
   API_CSRF_HEADER,
   API_CSRF_HEADER_VALUE,
+  API_LOCALE_HEADER,
+  DEFAULT_LOCALE,
   type AuthResponse,
 } from "@contracts/api";
+import { I18nProvider } from "@/lib/i18n";
 import { ThemeProvider } from "@/lib/theme";
 import { AuthView } from "@/components/auth/AuthView";
 
@@ -15,6 +18,7 @@ const MOCK_AUTH_RESPONSE: AuthResponse = {
     email: "alex@nexttodo.dev",
     displayName: "Alex Rivera",
     avatarColor: "#4F46E5",
+    locale: "zh-CN",
     createdAt: "2026-01-01T00:00:00Z",
   },
   workspaces: [
@@ -47,17 +51,19 @@ describe("AuthView", () => {
     );
 
     render(
-      <ThemeProvider>
-        <AuthView onAuthenticated={onAuthenticated} />
-      </ThemeProvider>,
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={onAuthenticated} />
+        </ThemeProvider>
+      </I18nProvider>,
     );
 
-    await user.click(screen.getByRole("button", { name: /Alex \(Admin\)/i }));
+    await user.click(screen.getByRole("button", { name: /Alex（管理员）/i }));
 
-    expect(screen.getByLabelText(/^Email$/i)).toHaveValue("alex@nexttodo.dev");
-    expect(screen.getByLabelText(/^Password$/i)).toHaveValue("Password123!");
+    expect(screen.getByLabelText(/^邮箱$/i)).toHaveValue("alex@nexttodo.dev");
+    expect(screen.getByLabelText(/^密码$/i)).toHaveValue("Password123!");
 
-    await user.click(screen.getByRole("button", { name: /^Sign in$/i }));
+    await user.click(screen.getByRole("button", { name: /^登录$/i }));
 
     await waitFor(() => {
       expect(onAuthenticated).toHaveBeenCalledWith(MOCK_AUTH_RESPONSE);
@@ -69,6 +75,9 @@ describe("AuthView", () => {
     expect((init?.headers as Record<string, string>)[API_CSRF_HEADER]).toBe(
       API_CSRF_HEADER_VALUE,
     );
+    expect((init?.headers as Record<string, string>)[API_LOCALE_HEADER]).toBe(
+      DEFAULT_LOCALE,
+    );
   });
 
   it("shows validation error when password is shorter than 8 characters", async () => {
@@ -76,17 +85,19 @@ describe("AuthView", () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
 
     render(
-      <ThemeProvider>
-        <AuthView onAuthenticated={vi.fn()} />
-      </ThemeProvider>,
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={vi.fn()} />
+        </ThemeProvider>
+      </I18nProvider>,
     );
 
-    await user.type(screen.getByLabelText(/^Email$/i), "maya@nexttodo.dev");
-    await user.type(screen.getByLabelText(/^Password$/i), "short");
-    await user.click(screen.getByRole("button", { name: /^Sign in$/i }));
+    await user.type(screen.getByLabelText(/^邮箱$/i), "maya@nexttodo.dev");
+    await user.type(screen.getByLabelText(/^密码$/i), "short");
+    await user.click(screen.getByRole("button", { name: /^登录$/i }));
 
     expect(
-      screen.getByText(/Password must be at least 8 characters/i),
+      screen.getByText(/密码长度至少需要 8 位字符/i),
     ).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -95,17 +106,19 @@ describe("AuthView", () => {
     vi.stubEnv("DEV", false);
 
     render(
-      <ThemeProvider>
-        <AuthView onAuthenticated={vi.fn()} />
-      </ThemeProvider>,
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={vi.fn()} />
+        </ThemeProvider>
+      </I18nProvider>,
     );
 
-    expect(screen.queryByText(/Local Demo Quick-Fill/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/本地演示快捷填入/i)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Alex \(Admin\)/i }),
+      screen.queryByRole("button", { name: /Alex（管理员）/i }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Maya \(Member\)/i }),
+      screen.queryByRole("button", { name: /Maya（成员）/i }),
     ).not.toBeInTheDocument();
   });
 });

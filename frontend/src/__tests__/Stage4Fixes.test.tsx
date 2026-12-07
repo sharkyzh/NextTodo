@@ -32,6 +32,7 @@ const ADMIN_USER: UserDto = {
   email: "alex@nexttodo.dev",
   displayName: "Alex Rivera",
   avatarColor: "#4F46E5",
+  locale: "zh-CN",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
@@ -40,6 +41,7 @@ const MEMBER_USER: UserDto = {
   email: "maya@nexttodo.dev",
   displayName: "Maya Lin",
   avatarColor: "#059669",
+  locale: "zh-CN",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
@@ -178,14 +180,14 @@ describe("Stage 4 frontend fixes", () => {
       />,
     );
 
-    const statusSelect = screen.getByLabelText("Filter by status");
+    const statusSelect = screen.getByLabelText("按状态筛选");
     expect(statusSelect).toHaveValue("in_progress");
-    expect(within(statusSelect).getByRole("option", { name: "All statuses" })).toBeInTheDocument();
-    expect(within(statusSelect).getByRole("option", { name: "Todo" })).toBeInTheDocument();
-    expect(within(statusSelect).getByRole("option", { name: "In Progress" })).toBeInTheDocument();
-    expect(within(statusSelect).queryByRole("option", { name: "Done" })).not.toBeInTheDocument();
+    expect(within(statusSelect).getByRole("option", { name: "全部状态" })).toBeInTheDocument();
+    expect(within(statusSelect).getByRole("option", { name: "待办" })).toBeInTheDocument();
+    expect(within(statusSelect).getByRole("option", { name: "进行中" })).toBeInTheDocument();
+    expect(within(statusSelect).queryByRole("option", { name: "已完成" })).not.toBeInTheDocument();
 
-    const clearButton = screen.getByRole("button", { name: /Clear \(2\)/i });
+    const clearButton = screen.getByRole("button", { name: /清除 \(2\)/i });
     await user.click(clearButton);
     expect(onChangeFilters).toHaveBeenCalledWith(EMPTY_TASK_FILTERS);
 
@@ -208,8 +210,8 @@ describe("Stage 4 frontend fixes", () => {
       />,
     );
     expect(
-      within(screen.getByLabelText("Filter by status")).getByRole("option", {
-        name: "Done",
+      within(screen.getByLabelText("按状态筛选")).getByRole("option", {
+        name: "已完成",
       }),
     ).toBeInTheDocument();
 
@@ -231,7 +233,7 @@ describe("Stage 4 frontend fixes", () => {
         onOpenMobileSidebar={vi.fn()}
       />,
     );
-    expect(screen.queryByLabelText("Filter by status")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("按状态筛选")).not.toBeInTheDocument();
   });
 
   it("disables DnD completely in completed TaskListView and enforces same-status-only reordering in open views", () => {
@@ -257,7 +259,7 @@ describe("Stage 4 frontend fixes", () => {
         onResetFilters={vi.fn()}
       />,
     );
-    expect(screen.queryAllByRole("button", { name: /^Reorder /i })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /^拖拽排序/i })).toHaveLength(0);
 
     // Open view with both In Progress and Todo -> subtle status group headers + drag handles
     const openTasks = [tInProg1, tInProg2, tTodo1, tTodo2];
@@ -275,9 +277,9 @@ describe("Stage 4 frontend fixes", () => {
         onResetFilters={vi.fn()}
       />,
     );
-    expect(screen.getByRole("heading", { name: "In Progress" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Todo" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /^Reorder /i })).toHaveLength(4);
+    expect(screen.getByRole("heading", { name: "进行中" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "待办" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^拖拽排序/i })).toHaveLength(4);
 
     // Pure reorder helper checks:
     // 1. Disabled in completed view
@@ -364,10 +366,10 @@ describe("Stage 4 frontend fixes", () => {
       expect(mdLink).toHaveAttribute("target", "_blank");
       expect(mdLink).toHaveAttribute("rel", "noopener noreferrer");
       fireEvent.click(mdLink);
-      expect(screen.queryByLabelText("Task notes")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("任务备注")).not.toBeInTheDocument();
 
       // Buffered recurrence interval: allows empty while typing, commits clamped 1..3650 on blur
-      const intervalInput = screen.getByLabelText("Recurrence interval");
+      const intervalInput = screen.getByLabelText("重复间隔");
       await user.clear(intervalInput);
       expect(intervalInput).toHaveValue(null);
       expect(onPatchTask).not.toHaveBeenCalled();
@@ -381,7 +383,7 @@ describe("Stage 4 frontend fixes", () => {
 
       // Buffered dueAt: onChange alone does not patch until blur
       onPatchTask.mockClear();
-      const dueInput = screen.getByLabelText("Due Date");
+      const dueInput = screen.getByLabelText("截止时间");
       fireEvent.change(dueInput, { target: { value: "2026-06-15T14:30" } });
       expect(onPatchTask).not.toHaveBeenCalled();
       fireEvent.blur(dueInput);
@@ -398,7 +400,7 @@ describe("Stage 4 frontend fixes", () => {
       expect(windowEscapeSpy).not.toHaveBeenCalled();
 
       // Type a draft subtask, then switch tasks via key -> drafts & notesTab reset cleanly
-      const newSubtaskInput = screen.getByPlaceholderText("Add a subtask...");
+      const newSubtaskInput = screen.getByPlaceholderText("添加子任务...");
       await user.type(newSubtaskInput, "Unsaved subtask draft");
       expect(newSubtaskInput).toHaveValue("Unsaved subtask draft");
 
@@ -422,9 +424,9 @@ describe("Stage 4 frontend fixes", () => {
         />,
       );
 
-      expect(screen.getByPlaceholderText("Add a subtask...")).toHaveValue("");
+      expect(screen.getByPlaceholderText("添加子任务...")).toHaveValue("");
       // Empty description starts in Write tab
-      expect(screen.getByLabelText("Task notes")).toBeInTheDocument();
+      expect(screen.getByLabelText("任务备注")).toBeInTheDocument();
     } finally {
       window.removeEventListener("keydown", onWindowKeyDown);
     }
@@ -448,12 +450,12 @@ describe("Stage 4 frontend fixes", () => {
       />,
     );
 
-    const input = screen.getByPlaceholderText(/Add an upcoming task/i);
+    const input = screen.getByPlaceholderText(/添加即将到来的任务/i);
     await user.type(input, "Prepare quarterly roadmap");
-    expect(screen.getByLabelText("Quick add due date")).toHaveValue("tomorrow");
+    expect(screen.getByLabelText("快速添加截止日期")).toHaveValue("tomorrow");
 
     // Failed submit preserves user's draft text without unhandled rejection
-    await user.click(screen.getByRole("button", { name: /^Add$/i }));
+    await user.click(screen.getByRole("button", { name: /^添加$/i }));
     await waitFor(() => expect(onCreateTask).toHaveBeenCalledTimes(1));
     expect(input).toHaveValue("Prepare quarterly roadmap");
     expect(onCreateTask.mock.calls[0][0].dueAt).toBeTruthy();
@@ -468,12 +470,12 @@ describe("Stage 4 frontend fixes", () => {
         onCreateTask={onCreateTask}
       />,
     );
-    expect(screen.getByLabelText("Quick add project")).toHaveValue(
+    expect(screen.getByLabelText("快速添加项目")).toHaveValue(
       ARCHIVED_PROJECT.id,
     );
     expect(
-      within(screen.getByLabelText("Quick add project")).getByRole("option", {
-        name: /Legacy Archive \(Archived\)/i,
+      within(screen.getByLabelText("快速添加项目")).getByRole("option", {
+        name: /Legacy Archive（已归档）/i,
       }),
     ).toBeInTheDocument();
   });
@@ -496,20 +498,20 @@ describe("Stage 4 frontend fixes", () => {
       />,
     );
 
-    const todoCol = screen.getByRole("region", { name: "Todo column" });
-    const inProgCol = screen.getByRole("region", { name: "In Progress column" });
-    const doneCol = screen.getByRole("region", { name: "Done column" });
+    const todoCol = screen.getByRole("region", { name: "待办列" });
+    const inProgCol = screen.getByRole("region", { name: "进行中列" });
+    const doneCol = screen.getByRole("region", { name: "已完成列" });
 
-    expect(within(todoCol).queryByRole("button", { name: /Add task/i })).not.toBeInTheDocument();
-    expect(within(inProgCol).queryByRole("button", { name: /Add task/i })).not.toBeInTheDocument();
-    expect(within(doneCol).getByRole("button", { name: /Add task to Done/i })).toBeInTheDocument();
+    expect(within(todoCol).queryByRole("button", { name: /添加任务/i })).not.toBeInTheDocument();
+    expect(within(inProgCol).queryByRole("button", { name: /添加任务/i })).not.toBeInTheDocument();
+    expect(within(doneCol).getByRole("button", { name: /向已完成列添加任务/i })).toBeInTheDocument();
 
     // Drag handle has touch-none and is NOT an ancestor of checkbox or title button
     const dragHandle = within(doneCol).getByRole("button", {
-      name: "Move Shipped feature",
+      name: "移动「Shipped feature」",
     });
     const checkbox = within(doneCol).getByRole("checkbox", {
-      name: "Toggle Shipped feature",
+      name: "切换「Shipped feature」完成状态",
     });
     const titleBtn = within(doneCol).getByRole("button", {
       name: "Shipped feature",
@@ -544,12 +546,12 @@ describe("Stage 4 frontend fixes", () => {
       />,
     );
 
-    const input = screen.getByPlaceholderText(/Search tasks/i);
+    const input = screen.getByPlaceholderText(/搜索任务/i);
     await user.type(input, "zzzz-nonexistent-query");
 
-    expect(screen.getByText("Searching...")).toBeInTheDocument();
+    expect(screen.getByText("正在搜索...")).toBeInTheDocument();
     expect(
-      screen.queryByText(/No matching tasks or commands/i),
+      screen.queryByText(/未找到与/i),
     ).not.toBeInTheDocument();
   });
 
@@ -594,7 +596,7 @@ describe("Stage 4 frontend fixes", () => {
     expect(taskRequests[0].signal).toBeInstanceOf(AbortSignal);
 
     await user.selectOptions(
-      screen.getByLabelText("Filter by status"),
+      screen.getByLabelText("按状态筛选"),
       "in_progress",
     );
 

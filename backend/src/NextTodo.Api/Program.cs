@@ -20,6 +20,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 builder.Services.Configure<ReminderOptions>(builder.Configuration.GetSection(ReminderOptions.SectionName));
 builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.AddHttpContextAccessor();
 
 builder.Services.AddSingleton<SqliteForeignKeyInterceptor>();
 builder.Services.AddDbContext<NextTodoDbContext>((sp, options) =>
@@ -74,8 +75,11 @@ builder.Services
 
 builder.Services.Configure<ApiBehaviorOptions>(options =>
 {
+    // Let the API status-code handler format bodyless MVC client errors such as 415.
+    options.SuppressMapClientErrors = true;
     options.InvalidModelStateResponseFactory = context =>
     {
+        var locale = LocaleHelper.ResolveRequestLocale(context.HttpContext);
         var details = new Dictionary<string, string[]>(StringComparer.Ordinal);
         foreach (var (rawKey, entry) in context.ModelState)
         {
@@ -85,24 +89,13 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
             }
 
             var key = NormalizeModelStateKey(rawKey);
-            var messages = entry.Errors
-                .Select(e => string.IsNullOrWhiteSpace(e.ErrorMessage) ? "Invalid value." : e.ErrorMessage)
-                .Distinct()
-                .ToArray();
-
-            if (details.TryGetValue(key, out var existing))
-            {
-                details[key] = [.. existing, .. messages];
-            }
-            else
-            {
-                details[key] = messages;
-            }
+            var reason = key == "locale" ? BackendMessages.InvalidLocale : BackendMessages.InvalidValue;
+            details[key] = [reason.In(locale)];
         }
 
         var payload = new ApiErrorResponse(new ApiErrorBody(
             "VALIDATION_ERROR",
-            "One or more validation errors occurred.",
+            BackendMessages.ValidationFailed.In(locale),
             details.Count > 0 ? details : null));
 
         return new BadRequestObjectResult(payload);
@@ -174,7 +167,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                     .GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
                 var payload = new ApiErrorResponse(new ApiErrorBody(
                     "UNAUTHORIZED",
-                    "Authentication required."));
+                    BackendMessages.AuthenticationRequired.In(LocaleHelper.ResolveRequestLocale(context.HttpContext))));
                 await JsonSerializer.SerializeAsync(context.Response.Body, payload, jsonOpts);
             },
             OnForbidden = async context =>
@@ -190,7 +183,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                     .GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
                 var payload = new ApiErrorResponse(new ApiErrorBody(
                     "FORBIDDEN",
-                    "You do not have permission to perform this action."));
+                    BackendMessages.PermissionDenied.In(LocaleHelper.ResolveRequestLocale(context.HttpContext))));
                 await JsonSerializer.SerializeAsync(context.Response.Body, payload, jsonOpts);
             }
         };
@@ -227,16 +220,16 @@ app.UseStatusCodePages(async statusContext =>
     var statusCode = httpContext.Response.StatusCode;
     var (code, message) = statusCode switch
     {
-        StatusCodes.Status404NotFound => ("NOT_FOUND", "The requested resource was not found."),
-        StatusCodes.Status405MethodNotAllowed => ("METHOD_NOT_ALLOWED", "HTTP method is not allowed for this endpoint."),
-        StatusCodes.Status415UnsupportedMediaType => ("UNSUPPORTED_MEDIA_TYPE", "Unsupported Content-Type header."),
-        _ => ("HTTP_ERROR", $"Request failed with status code {statusCode}.")
+        StatusCodes.Status404NotFound => ("NOT_FOUND", BackendMessages.NotFound),
+        StatusCodes.Status405MethodNotAllowed => ("METHOD_NOT_ALLOWED", BackendMessages.MethodNotAllowed),
+        StatusCodes.Status415UnsupportedMediaType => ("UNSUPPORTED_MEDIA_TYPE", BackendMessages.UnsupportedMediaType),
+        _ => ("HTTP_ERROR", BackendMessages.HttpError(statusCode))
     };
 
     httpContext.Response.ContentType = "application/json; charset=utf-8";
     var jsonOpts = httpContext.RequestServices
         .GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
-    var payload = new ApiErrorResponse(new ApiErrorBody(code, message));
+    var payload = new ApiErrorResponse(new ApiErrorBody(code, message.In(LocaleHelper.ResolveRequestLocale(httpContext))));
     await JsonSerializer.SerializeAsync(httpContext.Response.Body, payload, jsonOpts);
 });
 

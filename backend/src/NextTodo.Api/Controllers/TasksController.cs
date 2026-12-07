@@ -126,7 +126,7 @@ public sealed class TasksController(
             {
                 throw ApiException.ValidationField(
                     "assigneeId",
-                    "assigneeId must be a valid UUID, 'me', or 'unassigned'.");
+                    BackendMessages.InvalidAssigneeFilter);
             }
         }
 
@@ -202,7 +202,7 @@ public sealed class TasksController(
             .AsNoTracking()
             .IncludeTaskGraph()
             .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", "Task not found.");
+            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
         return Ok(task.ToDto());
     }
@@ -216,7 +216,7 @@ public sealed class TasksController(
         var userId = WorkspaceAccessService.GetRequiredUserId(User);
         await access.RequireMembershipAsync(wid, userId, cancellationToken);
 
-        var errors = new Dictionary<string, List<string>>();
+        var errors = new Dictionary<string, List<BackendMessage>>();
         var title = request.Title?.Trim() ?? string.Empty;
         var description = request.Description ?? string.Empty;
         var status = request.Status ?? TodoTaskStatus.Todo;
@@ -226,17 +226,17 @@ public sealed class TasksController(
 
         if (string.IsNullOrWhiteSpace(title) || title.Length > 200)
         {
-            ApiValidation.AddError(errors, "title", "Task title is required and must be at most 200 characters.");
+            ApiValidation.AddError(errors, "title", BackendMessages.TaskTitleRequired);
         }
 
         if (description.Length > MaxDescriptionLength)
         {
-            ApiValidation.AddError(errors, "description", $"Task description must be at most {MaxDescriptionLength} characters.");
+            ApiValidation.AddError(errors, "description", BackendMessages.TaskDescriptionTooLong(MaxDescriptionLength));
         }
 
         if (recurrenceInterval < 1 || recurrenceInterval > MaxRecurrenceInterval)
         {
-            ApiValidation.AddError(errors, "recurrenceInterval", $"Recurrence interval must be between 1 and {MaxRecurrenceInterval}.");
+            ApiValidation.AddError(errors, "recurrenceInterval", BackendMessages.InvalidRecurrenceInterval(MaxRecurrenceInterval));
         }
 
         ApiValidation.ThrowIfErrors(errors);
@@ -311,14 +311,14 @@ public sealed class TasksController(
         var userId = WorkspaceAccessService.GetRequiredUserId(User);
         await access.RequireMembershipAsync(wid, userId, cancellationToken);
 
-        var errors = new Dictionary<string, List<string>>();
+        var errors = new Dictionary<string, List<BackendMessage>>();
 
         if (request.Title.HasValue)
         {
             var t = request.Title.Value?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(t) || t.Length > 200)
             {
-                ApiValidation.AddError(errors, "title", "Task title must be between 1 and 200 characters.");
+                ApiValidation.AddError(errors, "title", BackendMessages.InvalidTaskTitleLength);
             }
         }
 
@@ -326,23 +326,23 @@ public sealed class TasksController(
         {
             if (request.Description.Value is null)
             {
-                ApiValidation.AddError(errors, "description", "Task description cannot be null.");
+                ApiValidation.AddError(errors, "description", BackendMessages.NullTaskDescription);
             }
             else if (request.Description.Value.Length > MaxDescriptionLength)
             {
-                ApiValidation.AddError(errors, "description", $"Task description must be at most {MaxDescriptionLength} characters.");
+                ApiValidation.AddError(errors, "description", BackendMessages.TaskDescriptionTooLong(MaxDescriptionLength));
             }
         }
 
         if (request.RecurrenceInterval.HasValue
             && (request.RecurrenceInterval.Value < 1 || request.RecurrenceInterval.Value > MaxRecurrenceInterval))
         {
-            ApiValidation.AddError(errors, "recurrenceInterval", $"Recurrence interval must be between 1 and {MaxRecurrenceInterval}.");
+            ApiValidation.AddError(errors, "recurrenceInterval", BackendMessages.InvalidRecurrenceInterval(MaxRecurrenceInterval));
         }
 
         if (request.TagIds.HasValue && request.TagIds.Value is null)
         {
-            ApiValidation.AddError(errors, "tagIds", "tagIds cannot be null.");
+            ApiValidation.AddError(errors, "tagIds", BackendMessages.NullTagIds);
         }
 
         ApiValidation.ThrowIfErrors(errors);
@@ -371,7 +371,7 @@ public sealed class TasksController(
         var task = await db.Tasks
             .IncludeTaskGraph()
             .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", "Task not found.");
+            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
         var previousStatus = task.Status;
         var previousAssigneeId = task.AssigneeId;
@@ -523,19 +523,19 @@ public sealed class TasksController(
         var userId = WorkspaceAccessService.GetRequiredUserId(User);
         await access.RequireMembershipAsync(wid, userId, cancellationToken);
 
-        var errors = new Dictionary<string, List<string>>();
+        var errors = new Dictionary<string, List<BackendMessage>>();
         if (request.Status is null)
         {
-            ApiValidation.AddError(errors, "status", "Target status is required.");
+            ApiValidation.AddError(errors, "status", BackendMessages.TargetStatusRequired);
         }
 
         if (request.OrderedTaskIds is null)
         {
-            ApiValidation.AddError(errors, "orderedTaskIds", "orderedTaskIds is required.");
+            ApiValidation.AddError(errors, "orderedTaskIds", BackendMessages.TaskOrderRequired);
         }
         else if (request.OrderedTaskIds.Count != request.OrderedTaskIds.Distinct().Count())
         {
-            ApiValidation.AddError(errors, "orderedTaskIds", "orderedTaskIds must not contain duplicate task IDs.");
+            ApiValidation.AddError(errors, "orderedTaskIds", BackendMessages.DuplicateTaskIds);
         }
 
         ApiValidation.ThrowIfErrors(errors);
@@ -569,8 +569,8 @@ public sealed class TasksController(
         {
             throw ApiException.BadRequest(
                 "INVALID_REFERENCE",
-                "One or more tasks do not belong to this workspace.",
-                new Dictionary<string, string[]> { ["orderedTaskIds"] = ["One or more task IDs are invalid for this workspace."] });
+                BackendMessages.TasksOutsideWorkspace,
+                new Dictionary<string, BackendMessage[]> { ["orderedTaskIds"] = [BackendMessages.InvalidTaskReferences] });
         }
 
         var taskById = referencedTasks.ToDictionary(t => t.Id);
@@ -712,7 +712,7 @@ public sealed class TasksController(
 
         if (request.Minutes is null || request.Minutes.Value < 1 || request.Minutes.Value > 43200)
         {
-            throw ApiException.ValidationField("minutes", "Snooze duration must be between 1 and 43200 minutes.");
+            throw ApiException.ValidationField("minutes", BackendMessages.InvalidSnoozeDuration);
         }
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -721,7 +721,7 @@ public sealed class TasksController(
 
         var task = await db.Tasks
             .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", "Task not found.");
+            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
         task.RemindAt = now.AddMinutes(request.Minutes.Value);
         task.ReminderSentAt = null;
@@ -766,11 +766,11 @@ public sealed class TasksController(
 
         var task = await db.Tasks
             .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", "Task not found.");
+            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
         if (membership.Role != WorkspaceRole.Admin && task.CreatedByUserId != userId)
         {
-            throw ApiException.Forbidden("FORBIDDEN", "Only workspace admins or the task creator can delete this task.");
+            throw ApiException.Forbidden("FORBIDDEN", BackendMessages.CannotDeleteTask);
         }
 
         db.Tasks.Remove(task);
@@ -788,11 +788,22 @@ public sealed class TasksController(
         DateTime now,
         CancellationToken cancellationToken)
     {
+        var recipientLocale = await db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == assigneeId)
+            .Select(u => u.Locale)
+            .FirstOrDefaultAsync(cancellationToken);
+        var locale = LocaleHelper.NormalizeStoredLocale(recipientLocale);
+
         var actorName = await db.Users
             .AsNoTracking()
             .Where(u => u.Id == actorUserId)
             .Select(u => u.DisplayName)
-            .FirstOrDefaultAsync(cancellationToken) ?? "A teammate";
+            .FirstOrDefaultAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(actorName))
+        {
+            actorName = BackendMessages.Teammate.In(locale);
+        }
 
         db.Notifications.Add(new Notification
         {
@@ -801,8 +812,13 @@ public sealed class TasksController(
             UserId = assigneeId,
             TaskId = task.Id,
             Type = NotificationType.TaskAssigned,
-            Title = $"{actorName} assigned you a task",
+            Title = BackendMessages.Truncate(
+                BackendMessages.TaskAssignedTitle(actorName).In(locale),
+                BackendMessages.MaxNotificationTitleLength),
             Message = task.Title,
+            ActorDisplayName = actorName,
+            TaskTitle = task.Title,
+            HasDueAt = null,
             IsRead = false,
             CreatedAt = now
         });
@@ -822,7 +838,7 @@ public sealed class TasksController(
             "upcoming" => SmartView.Upcoming,
             "all" => SmartView.All,
             "completed" => SmartView.Completed,
-            _ => throw ApiException.ValidationField("view", $"Invalid view '{value}'.")
+            _ => throw ApiException.ValidationField("view", BackendMessages.InvalidView(value))
         };
     }
 
@@ -838,7 +854,7 @@ public sealed class TasksController(
             "todo" => TodoTaskStatus.Todo,
             "in_progress" => TodoTaskStatus.InProgress,
             "done" => TodoTaskStatus.Done,
-            _ => throw ApiException.ValidationField("status", $"Invalid status '{value}'.")
+            _ => throw ApiException.ValidationField("status", BackendMessages.InvalidStatus(value))
         };
     }
 
@@ -856,7 +872,7 @@ public sealed class TasksController(
             "medium" => TaskPriority.Medium,
             "high" => TaskPriority.High,
             "urgent" => TaskPriority.Urgent,
-            _ => throw ApiException.ValidationField("priority", $"Invalid priority '{value}'.")
+            _ => throw ApiException.ValidationField("priority", BackendMessages.InvalidPriority(value))
         };
     }
 
@@ -869,7 +885,7 @@ public sealed class TasksController(
 
         if (!Guid.TryParse(value.Trim(), out var parsed))
         {
-            throw ApiException.ValidationField(field, $"{field} must be a valid UUID.");
+            throw ApiException.ValidationField(field, BackendMessages.InvalidUuid(field));
         }
 
         return parsed;

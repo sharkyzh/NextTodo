@@ -13,7 +13,12 @@ import {
   Plus,
   RotateCcw,
 } from "lucide-react";
-import { PRIORITY_OPTIONS, SMART_VIEW_META } from "@/lib/taskMeta";
+import { useI18n } from "@/lib/i18n";
+import {
+  getPriorityOptions,
+  getSmartViewMeta,
+  getStatusMeta,
+} from "@/lib/taskMeta";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
 export type DisplayMode = "list" | "board";
@@ -63,15 +68,23 @@ export function WorkspaceHeader({
   onNewTaskClick,
   onOpenMobileSidebar,
 }: WorkspaceHeaderProps) {
+  const { locale, t } = useI18n();
+  const priorityOptions = getPriorityOptions(locale);
+
+  const smartViewMeta =
+    navigation.kind === "view"
+      ? getSmartViewMeta(navigation.view, locale)
+      : null;
+
   const title =
     navigation.kind === "project"
-      ? (activeProject?.name ?? "Project")
-      : SMART_VIEW_META[navigation.view].label;
+      ? (activeProject?.name ?? t("header.projectFallback"))
+      : (smartViewMeta?.label ?? "");
 
   const description =
     navigation.kind === "project"
-      ? (activeProject?.description ?? "Tasks organized in this project.")
-      : SMART_VIEW_META[navigation.view].description;
+      ? (activeProject?.description ?? t("header.projectDefaultDesc"))
+      : (smartViewMeta?.description ?? "");
 
   const isCompletedView =
     navigation.kind === "view" && navigation.view === "completed";
@@ -91,7 +104,7 @@ export function WorkspaceHeader({
           <button
             type="button"
             onClick={onOpenMobileSidebar}
-            aria-label="Open navigation"
+            aria-label={t("header.openNavAria")}
             className="mt-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] lg:hidden"
           >
             <Menu className="h-4 w-4" />
@@ -101,8 +114,8 @@ export function WorkspaceHeader({
             <button
               type="button"
               onClick={onExpandDesktopSidebar}
-              title="Expand sidebar"
-              aria-label="Expand sidebar"
+              title={t("header.expandSidebar")}
+              aria-label={t("header.expandSidebar")}
               className="mt-0.5 hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:inline-flex"
             >
               <PanelLeftOpen className="h-4 w-4" />
@@ -134,13 +147,13 @@ export function WorkspaceHeader({
           {/* List / Board segmented switcher */}
           <div
             role="group"
-            aria-label="View mode"
+            aria-label={t("header.viewModeAria")}
             className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-0.5"
           >
             <button
               type="button"
               onClick={() => onChangeDisplayMode("list")}
-              title="List view (V)"
+              title={t("header.listViewTitle")}
               aria-pressed={displayMode === "list"}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
                 displayMode === "list"
@@ -149,12 +162,12 @@ export function WorkspaceHeader({
               }`}
             >
               <List className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">List</span>
+              <span className="hidden sm:inline">{t("header.list")}</span>
             </button>
             <button
               type="button"
               onClick={() => onChangeDisplayMode("board")}
-              title="Board view (V)"
+              title={t("header.boardViewTitle")}
               aria-pressed={displayMode === "board"}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
                 displayMode === "board"
@@ -163,18 +176,18 @@ export function WorkspaceHeader({
               }`}
             >
               <Kanban className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Board</span>
+              <span className="hidden sm:inline">{t("header.board")}</span>
             </button>
           </div>
 
           <button
             type="button"
             onClick={onNewTaskClick}
-            title="New task (N)"
+            title={t("header.newTaskTitle")}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white shadow-[var(--shadow-sm)] transition-colors hover:bg-[var(--accent-hover)]"
           >
             <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-            <span>New Task</span>
+            <span>{t("header.newTask")}</span>
           </button>
         </div>
       </div>
@@ -182,16 +195,16 @@ export function WorkspaceHeader({
       {/* Facet filters bar */}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <select
-          aria-label="Filter by assignee"
+          aria-label={t("header.filterAssigneeAria")}
           value={filters.assigneeId}
           onChange={(e) =>
             onChangeFilters({ ...filters, assigneeId: e.target.value })
           }
           className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
         >
-          <option value="">Assignee: All</option>
-          <option value="me">Assigned to me</option>
-          <option value="unassigned">Unassigned</option>
+          <option value="">{t("header.assigneeAll")}</option>
+          <option value="me">{t("header.assignedToMe")}</option>
+          <option value="unassigned">{t("header.unassigned")}</option>
           {members.map((m) => (
             <option key={m.userId} value={m.userId}>
               {m.displayName}
@@ -200,7 +213,7 @@ export function WorkspaceHeader({
         </select>
 
         <select
-          aria-label="Filter by priority"
+          aria-label={t("header.filterPriorityAria")}
           value={filters.priority}
           onChange={(e) =>
             onChangeFilters({
@@ -210,8 +223,8 @@ export function WorkspaceHeader({
           }
           className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
         >
-          <option value="">Priority: All</option>
-          {PRIORITY_OPTIONS.map((p) => (
+          <option value="">{t("header.priorityAll")}</option>
+          {priorityOptions.map((p) => (
             <option key={p.value} value={p.value}>
               {p.label}
             </option>
@@ -220,7 +233,7 @@ export function WorkspaceHeader({
 
         {!isCompletedView && (
           <select
-            aria-label="Filter by status"
+            aria-label={t("header.filterStatusAria")}
             value={filters.status}
             onChange={(e) =>
               onChangeFilters({
@@ -230,22 +243,26 @@ export function WorkspaceHeader({
             }
             className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
           >
-            <option value="">All statuses</option>
-            <option value="todo">Todo</option>
-            <option value="in_progress">In Progress</option>
-            {displayMode === "board" && <option value="done">Done</option>}
+            <option value="">{t("header.statusAll")}</option>
+            <option value="todo">{getStatusMeta("todo", locale).label}</option>
+            <option value="in_progress">
+              {getStatusMeta("in_progress", locale).label}
+            </option>
+            {displayMode === "board" && (
+              <option value="done">{getStatusMeta("done", locale).label}</option>
+            )}
           </select>
         )}
 
         <select
-          aria-label="Filter by tag"
+          aria-label={t("header.filterTagAria")}
           value={filters.tagId}
           onChange={(e) =>
             onChangeFilters({ ...filters, tagId: e.target.value })
           }
           className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
         >
-          <option value="">Tag: All</option>
+          <option value="">{t("header.tagAll")}</option>
           {tags.map((t) => (
             <option key={t.id} value={t.id}>
               #{t.name}
@@ -260,7 +277,7 @@ export function WorkspaceHeader({
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
           >
             <RotateCcw className="h-3 w-3" />
-            <span>Clear ({activeFilterCount})</span>
+            <span>{t("header.clearFilters", { count: activeFilterCount })}</span>
           </button>
         )}
       </div>

@@ -1,4 +1,8 @@
-import type { TaskDto } from "@contracts/api";
+import {
+  DEFAULT_LOCALE,
+  type AppLocale,
+  type TaskDto,
+} from "@contracts/api";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -118,7 +122,11 @@ export function isTaskOverdue(
   return due.getTime() < now.getTime();
 }
 
-export function formatDueDate(iso: string, now: Date = new Date()): string {
+export function formatDueDate(
+  iso: string,
+  now: Date = new Date(),
+  locale: AppLocale = DEFAULT_LOCALE,
+): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
 
@@ -136,16 +144,27 @@ export function formatDueDate(iso: string, now: Date = new Date()): string {
     !(d.getHours() === 23 && d.getMinutes() === 59) &&
     !(d.getHours() === 0 && d.getMinutes() === 0);
 
+  const intlLocale = locale === "zh-CN" ? "zh-CN" : "en-US";
   const timeSuffix = hasSpecificTime
-    ? ` ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+    ? ` ${d.toLocaleTimeString(intlLocale, {
+        hour: "2-digit",
+        minute: "2-digit",
+        ...(locale === "zh-CN" ? { hour12: false } : {}),
+      })}`
     : "";
 
-  if (dayDiff === 0) return `Today${timeSuffix}`;
-  if (dayDiff === 1) return `Tomorrow${timeSuffix}`;
-  if (dayDiff === -1) return `Yesterday${timeSuffix}`;
+  if (dayDiff === 0) {
+    return `${locale === "zh-CN" ? "今天" : "Today"}${timeSuffix}`;
+  }
+  if (dayDiff === 1) {
+    return `${locale === "zh-CN" ? "明天" : "Tomorrow"}${timeSuffix}`;
+  }
+  if (dayDiff === -1) {
+    return `${locale === "zh-CN" ? "昨天" : "Yesterday"}${timeSuffix}`;
+  }
 
   const sameYear = d.getFullYear() === now.getFullYear();
-  const datePart = d.toLocaleDateString([], {
+  const datePart = d.toLocaleDateString(intlLocale, {
     month: "short",
     day: "numeric",
     ...(sameYear ? {} : { year: "numeric" }),
@@ -154,30 +173,43 @@ export function formatDueDate(iso: string, now: Date = new Date()): string {
   return `${datePart}${timeSuffix}`;
 }
 
-export function formatDateTimeShort(iso: string): string {
+export function formatDateTimeShort(
+  iso: string,
+  locale: AppLocale = DEFAULT_LOCALE,
+): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString([], {
+  const intlLocale = locale === "zh-CN" ? "zh-CN" : "en-US";
+  return d.toLocaleString(intlLocale, {
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    ...(locale === "zh-CN" ? { hour12: false } : {}),
   });
 }
 
 export function formatRelativeTime(
   iso: string,
   now: Date = new Date(),
+  locale: AppLocale = DEFAULT_LOCALE,
 ): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const diffSec = Math.floor((now.getTime() - d.getTime()) / 1000);
-  if (diffSec < 45) return "Just now";
+  if (diffSec < 60) return locale === "zh-CN" ? "刚刚" : "Just now";
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 60) {
+    return locale === "zh-CN" ? `${diffMin} 分钟前` : `${diffMin}m ago`;
+  }
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffHr < 24) {
+    return locale === "zh-CN" ? `${diffHr} 小时前` : `${diffHr}h ago`;
+  }
   const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 7) return `${diffDay}d ago`;
-  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  if (diffDay < 7) {
+    return locale === "zh-CN" ? `${diffDay} 天前` : `${diffDay}d ago`;
+  }
+  const intlLocale = locale === "zh-CN" ? "zh-CN" : "en-US";
+  return d.toLocaleDateString(intlLocale, { month: "short", day: "numeric" });
 }

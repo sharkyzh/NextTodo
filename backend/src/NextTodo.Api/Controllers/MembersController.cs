@@ -52,7 +52,7 @@ public sealed class MembersController(
         if (request.Role is null)
         {
             await access.RequireAdminAsync(wid, actorId, cancellationToken);
-            throw ApiException.ValidationField("role", "Role is required.");
+            throw ApiException.ValidationField("role", BackendMessages.RoleRequired);
         }
 
         await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
@@ -62,7 +62,7 @@ public sealed class MembersController(
         var member = await db.WorkspaceMembers
             .Include(m => m.User)
             .FirstOrDefaultAsync(m => m.WorkspaceId == wid && m.UserId == uid, cancellationToken)
-            ?? throw ApiException.NotFound("MEMBER_NOT_FOUND", "Workspace member not found.");
+            ?? throw ApiException.NotFound("MEMBER_NOT_FOUND", BackendMessages.MemberNotFound);
 
         if (member.Role == WorkspaceRole.Admin && request.Role.Value == WorkspaceRole.Member)
         {
@@ -71,7 +71,7 @@ public sealed class MembersController(
 
             if (adminCount <= 1)
             {
-                throw ApiException.Conflict("LAST_ADMIN_CONFLICT", "Cannot demote the last admin of a workspace.");
+                throw ApiException.Conflict("LAST_ADMIN_CONFLICT", BackendMessages.CannotDemoteLastAdmin);
             }
         }
 
@@ -96,12 +96,12 @@ public sealed class MembersController(
 
         if (actorMembership.Role != WorkspaceRole.Admin && actorId != uid)
         {
-            throw ApiException.Forbidden("ADMIN_REQUIRED", "Only workspace admins can remove other members.");
+            throw ApiException.Forbidden("ADMIN_REQUIRED", BackendMessages.OnlyAdminsCanRemoveOthers);
         }
 
         var targetMember = await db.WorkspaceMembers
             .FirstOrDefaultAsync(m => m.WorkspaceId == wid && m.UserId == uid, cancellationToken)
-            ?? throw ApiException.NotFound("MEMBER_NOT_FOUND", "Workspace member not found.");
+            ?? throw ApiException.NotFound("MEMBER_NOT_FOUND", BackendMessages.MemberNotFound);
 
         if (targetMember.Role == WorkspaceRole.Admin)
         {
@@ -110,7 +110,7 @@ public sealed class MembersController(
 
             if (adminCount <= 1)
             {
-                throw ApiException.Conflict("LAST_ADMIN_CONFLICT", "Cannot remove the last admin of a workspace.");
+                throw ApiException.Conflict("LAST_ADMIN_CONFLICT", BackendMessages.CannotRemoveLastAdmin);
             }
         }
 

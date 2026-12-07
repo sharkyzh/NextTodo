@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type {
+  AppLocale,
   ProjectDto,
   SmartView,
   TagDto,
@@ -17,6 +18,7 @@ import {
   ChevronDown,
   Hash,
   Inbox,
+  Languages,
   Layers,
   LogOut,
   Monitor,
@@ -34,6 +36,8 @@ import {
   X,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
+import { useI18n } from "@/lib/i18n";
+import { getSmartViewMeta, getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { useTheme } from "@/lib/theme";
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 
@@ -68,20 +72,21 @@ interface SidebarProps {
   onCreateTag: () => void;
   onEditTag: (tag: TagDto) => void;
   onDeleteTag: (tag: TagDto) => void;
+  onChangeLocale?: (nextLocale: AppLocale) => void;
+  onToggleLocale?: () => void;
   onLogout: () => void;
 }
 
 const SMART_VIEWS: {
   id: SmartView;
-  label: string;
   shortcut: string;
   icon: typeof Inbox;
 }[] = [
-  { id: "inbox", label: "Inbox", shortcut: "1", icon: Inbox },
-  { id: "today", label: "Today", shortcut: "2", icon: Calendar },
-  { id: "upcoming", label: "Upcoming", shortcut: "3", icon: CalendarClock },
-  { id: "all", label: "All", shortcut: "4", icon: Layers },
-  { id: "completed", label: "Completed", shortcut: "5", icon: CheckCircle2 },
+  { id: "inbox", shortcut: "1", icon: Inbox },
+  { id: "today", shortcut: "2", icon: Calendar },
+  { id: "upcoming", shortcut: "3", icon: CalendarClock },
+  { id: "all", shortcut: "4", icon: Layers },
+  { id: "completed", shortcut: "5", icon: CheckCircle2 },
 ];
 
 export function Sidebar({
@@ -111,8 +116,11 @@ export function Sidebar({
   onCreateTag,
   onEditTag,
   onDeleteTag,
+  onChangeLocale,
+  onToggleLocale,
   onLogout,
 }: SidebarProps) {
+  const { locale, toggleLocale, t } = useI18n();
   const { theme, cycleTheme } = useTheme();
   const [wsDropdownOpen, setWsDropdownOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -158,6 +166,20 @@ export function Sidebar({
 
   const ThemeIcon =
     theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
+  const themeLabel = t(`theme.${theme}`);
+  const nextLocale: AppLocale = locale === "zh-CN" ? "en" : "zh-CN";
+  const switchLocaleLabel =
+    locale === "zh-CN" ? t("language.switchToEn") : t("language.switchToZh");
+
+  const handleToggleLocale = () => {
+    if (onToggleLocale) {
+      onToggleLocale();
+    } else if (onChangeLocale) {
+      onChangeLocale(nextLocale);
+    } else {
+      toggleLocale();
+    }
+  };
 
   const renderSidebarContent = (
     wsDropdownRef: RefObject<HTMLDivElement | null>,
@@ -173,7 +195,7 @@ export function Sidebar({
           >
             <div className="flex min-w-0 items-center gap-2">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent)] text-xs font-semibold text-white">
-                {activeWorkspace.name.slice(0, 1).toUpperCase()}
+                {(Array.from(activeWorkspace.name.trim())[0] ?? "?").toUpperCase()}
               </span>
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
@@ -187,8 +209,8 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onOpenTeamModal("general")}
-            title="Team settings"
-            aria-label="Team settings"
+            title={t("sidebar.teamSettings")}
+            aria-label={t("sidebar.teamSettings")}
             className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
             <Settings className="h-4 w-4" />
@@ -197,8 +219,8 @@ export function Sidebar({
           <button
             type="button"
             onClick={onToggleCollapseDesktop}
-            title="Collapse sidebar"
-            aria-label="Collapse sidebar"
+            title={t("sidebar.collapse")}
+            aria-label={t("sidebar.collapse")}
             className="hidden rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:inline-flex"
           >
             <PanelLeftClose className="h-4 w-4" />
@@ -207,7 +229,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={onCloseMobile}
-            aria-label="Close sidebar"
+            aria-label={t("sidebar.close")}
             className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] lg:hidden"
           >
             <X className="h-4 w-4" />
@@ -217,11 +239,19 @@ export function Sidebar({
         {wsDropdownOpen && (
           <div className="animate-scale-in absolute left-3 right-3 top-12 z-40 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-lg)]">
             <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Workspaces
+              {t("sidebar.workspaces")}
             </div>
             <div className="max-h-48 overflow-y-auto">
               {workspaces.map((ws) => {
                 const selected = ws.id === activeWorkspace.id;
+                const roleLabel = getWorkspaceRoleLabel(ws.role, locale);
+                const memberCountLabel =
+                  ws.memberCount === 1
+                    ? t("sidebar.memberCountSingular", {
+                        count: ws.memberCount,
+                      })
+                    : t("sidebar.memberCountPlural", { count: ws.memberCount });
+
                 return (
                   <button
                     key={ws.id}
@@ -239,9 +269,8 @@ export function Sidebar({
                   >
                     <div className="min-w-0">
                       <div className="truncate">{ws.name}</div>
-                      <div className="text-[10px] capitalize text-[var(--text-muted)]">
-                        {ws.role} · {ws.memberCount}{" "}
-                        {ws.memberCount === 1 ? "member" : "members"}
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        {roleLabel} · {memberCountLabel}
                       </div>
                     </div>
                     {selected && (
@@ -263,7 +292,7 @@ export function Sidebar({
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Create Team</span>
+              <span>{t("sidebar.createTeam")}</span>
             </button>
             <button
               type="button"
@@ -274,7 +303,7 @@ export function Sidebar({
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <UserPlus className="h-3.5 w-3.5" />
-              <span>Join by Invite Code</span>
+              <span>{t("sidebar.joinByInviteCode")}</span>
             </button>
             <button
               type="button"
@@ -285,7 +314,7 @@ export function Sidebar({
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <Users className="h-3.5 w-3.5" />
-              <span>Team & Members</span>
+              <span>{t("sidebar.teamAndMembers")}</span>
             </button>
           </div>
         )}
@@ -300,7 +329,7 @@ export function Sidebar({
         >
           <span className="flex items-center gap-2">
             <Search className="h-3.5 w-3.5" />
-            <span>Search tasks...</span>
+            <span>{t("sidebar.searchTasks")}</span>
           </span>
           <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-sans text-[10px] font-medium text-[var(--text-muted)]">
             ⌘K
@@ -311,9 +340,10 @@ export function Sidebar({
       {/* Scrollable navigation area */}
       <div className="flex-1 overflow-y-auto px-3 py-1">
         {/* Smart Views */}
-        <nav aria-label="Smart views" className="space-y-0.5">
+        <nav aria-label={t("sidebar.smartViewsAria")} className="space-y-0.5">
           {SMART_VIEWS.map((item) => {
             const Icon = item.icon;
+            const meta = getSmartViewMeta(item.id, locale);
             const isSelected =
               navigation.kind === "view" && navigation.view === item.id;
             const count = getCountForView(item.id);
@@ -342,12 +372,12 @@ export function Sidebar({
                         : "text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]"
                     }`}
                   />
-                  <span>{item.label}</span>
+                  <span>{meta.sidebarLabel}</span>
                 </span>
                 <span className="flex items-center gap-1.5 tabular-nums">
                   {overdueCount > 0 && (
                     <span
-                      title={`${overdueCount} overdue`}
+                      title={t("sidebar.overdueCount", { count: overdueCount })}
                       className="rounded-full bg-[var(--danger-soft)] px-1.5 py-0.25 text-[10px] font-semibold text-[var(--danger)]"
                     >
                       {overdueCount}
@@ -368,14 +398,14 @@ export function Sidebar({
         <div className="mt-5">
           <div className="mb-1.5 flex items-center justify-between px-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Projects
+              {t("sidebar.projects")}
             </span>
             {isAdmin && (
               <button
                 type="button"
                 onClick={onCreateProject}
-                title="New project"
-                aria-label="New project"
+                title={t("sidebar.newProject")}
+                aria-label={t("sidebar.newProject")}
                 className="rounded p-0.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -385,7 +415,7 @@ export function Sidebar({
 
           {activeProjects.length === 0 ? (
             <p className="px-2.5 py-1 text-xs text-[var(--text-muted)]">
-              No projects yet
+              {t("sidebar.noProjects")}
             </p>
           ) : (
             <div className="space-y-0.5">
@@ -435,7 +465,9 @@ export function Sidebar({
                     {isAdmin && (
                       <button
                         type="button"
-                        aria-label={`Project options for ${project.name}`}
+                        aria-label={t("sidebar.projectOptionsAria", {
+                          name: project.name,
+                        })}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -465,7 +497,7 @@ export function Sidebar({
                           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                         >
                           <Pencil className="h-3 w-3" />
-                          Edit
+                          {t("common.edit")}
                         </button>
                         <button
                           type="button"
@@ -476,7 +508,7 @@ export function Sidebar({
                           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                         >
                           <Archive className="h-3 w-3" />
-                          Archive
+                          {t("sidebar.archive")}
                         </button>
                         <button
                           type="button"
@@ -487,7 +519,7 @@ export function Sidebar({
                           className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-[var(--danger)] hover:bg-[var(--danger-soft)]"
                         >
                           <Trash2 className="h-3 w-3" />
-                          Delete
+                          {t("common.delete")}
                         </button>
                       </div>
                     )}
@@ -506,8 +538,13 @@ export function Sidebar({
               >
                 <Archive className="h-3 w-3" />
                 <span>
-                  {showArchived ? "Hide" : "Show"} archived (
-                  {archivedProjects.length})
+                  {showArchived
+                    ? t("sidebar.hideArchived", {
+                        count: archivedProjects.length,
+                      })
+                    : t("sidebar.showArchived", {
+                        count: archivedProjects.length,
+                      })}
                 </span>
               </button>
               {showArchived && (
@@ -540,7 +577,7 @@ export function Sidebar({
                           onClick={() => onToggleArchiveProject(project)}
                           className="ml-1 text-[10px] text-[var(--accent)] hover:underline"
                         >
-                          Restore
+                          {t("sidebar.restore")}
                         </button>
                       )}
                     </div>
@@ -555,14 +592,14 @@ export function Sidebar({
         <div className="mt-5 pb-3">
           <div className="mb-1.5 flex items-center justify-between px-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Tags
+              {t("sidebar.tags")}
             </span>
             {isAdmin && (
               <button
                 type="button"
                 onClick={onCreateTag}
-                title="New tag"
-                aria-label="New tag"
+                title={t("sidebar.newTag")}
+                aria-label={t("sidebar.newTag")}
                 className="rounded p-0.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -572,7 +609,7 @@ export function Sidebar({
 
           {tags.length === 0 ? (
             <p className="px-2.5 py-1 text-xs text-[var(--text-muted)]">
-              No tags yet
+              {t("sidebar.noTags")}
             </p>
           ) : (
             <div className="flex flex-wrap gap-1.5 px-2">
@@ -607,7 +644,9 @@ export function Sidebar({
                       <span className="inline-flex items-center pr-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-lg:opacity-100">
                         <button
                           type="button"
-                          aria-label={`Edit tag ${tag.name}`}
+                          aria-label={t("sidebar.editTagAria", {
+                            name: tag.name,
+                          })}
                           onClick={() => onEditTag(tag)}
                           className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                         >
@@ -615,7 +654,9 @@ export function Sidebar({
                         </button>
                         <button
                           type="button"
-                          aria-label={`Delete tag ${tag.name}`}
+                          aria-label={t("sidebar.deleteTagAria", {
+                            name: tag.name,
+                          })}
                           onClick={() => onDeleteTag(tag)}
                           className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--danger)]"
                         >
@@ -633,7 +674,7 @@ export function Sidebar({
 
       {/* Bottom utility bar */}
       <div className="border-t border-[var(--border-subtle)] px-3 py-2.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-1.5">
           <div className="flex min-w-0 items-center gap-2">
             <Avatar
               name={user.displayName}
@@ -644,18 +685,18 @@ export function Sidebar({
               <div className="truncate text-xs font-medium text-[var(--text-primary)]">
                 {user.displayName}
               </div>
-              <div className="truncate text-[10px] capitalize text-[var(--text-muted)]">
-                {activeWorkspace.role}
+              <div className="truncate text-[10px] text-[var(--text-muted)]">
+                {getWorkspaceRoleLabel(activeWorkspace.role, locale)}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={onOpenNotifications}
-              title="Notifications"
-              aria-label="Open notifications"
+              title={t("sidebar.notifications")}
+              aria-label={t("sidebar.openNotificationsAria")}
               className="relative rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <Bell className="h-4 w-4" />
@@ -668,9 +709,24 @@ export function Sidebar({
 
             <button
               type="button"
+              onClick={handleToggleLocale}
+              title={switchLocaleLabel}
+              aria-label={switchLocaleLabel}
+              className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Languages className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {locale === "zh-CN"
+                  ? t("language.compactZh")
+                  : t("language.compactEn")}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={cycleTheme}
-              title={`Theme: ${theme} (click to switch)`}
-              aria-label={`Switch theme (current: ${theme})`}
+              title={t("theme.clickToSwitch", { theme: themeLabel })}
+              aria-label={t("theme.switchAria", { theme: themeLabel })}
               className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <ThemeIcon className="h-4 w-4" />
@@ -679,8 +735,8 @@ export function Sidebar({
             <button
               type="button"
               onClick={onLogout}
-              title="Sign out"
-              aria-label="Sign out"
+              title={t("app.signOut")}
+              aria-label={t("app.signOut")}
               className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
             >
               <LogOut className="h-4 w-4" />

@@ -17,6 +17,15 @@ public sealed class ContractWireFidelityTests
         await member.RegisterAsync("wiremember@team.dev", "Password123!", "Wire Member");
         var ws = adminAuth.Workspaces[0];
 
+        using (var meResponse = await admin.GetAsync("/api/auth/me"))
+        {
+            Assert.Equal(HttpStatusCode.OK, meResponse.StatusCode);
+            using var doc = JsonDocument.Parse(await meResponse.Content.ReadAsStringAsync());
+            var user = doc.RootElement.GetProperty("user");
+            Assert.Equal("zh-CN", user.GetProperty("locale").GetString());
+            Assert.False(user.TryGetProperty("Locale", out _));
+        }
+
         // Member joins -> raw JSON must explicitly include "inviteCode": null
         var joinRes = await member.PostJsonAsync("/api/workspaces/join", new { inviteCode = ws.InviteCode });
         var joinRaw = await joinRes.Content.ReadAsStringAsync();
@@ -114,10 +123,19 @@ public sealed class ContractWireFidelityTests
         // PATCH assigneeId to member sends notification
         await admin.PatchJsonAsync($"/api/workspaces/{ws.Id}/tasks/{task.Id}", new { assigneeId = memberAuth.User.Id });
 
-        var notifsBeforeDelete = await TestApiClient.ReadJsonAsync<NotificationListResponse>(
-            await member.GetAsync($"/api/workspaces/{ws.Id}/notifications"));
+        using var notificationsResponse = await member.GetAsync($"/api/workspaces/{ws.Id}/notifications");
+        var notifsBeforeDelete = await TestApiClient.ReadJsonAsync<NotificationListResponse>(notificationsResponse);
         var notif = Assert.Single(notifsBeforeDelete.Items);
         Assert.Equal(task.Id, notif.TaskId);
+
+        using (var doc = JsonDocument.Parse(await notificationsResponse.Content.ReadAsStringAsync()))
+        {
+            var notification = Assert.Single(doc.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Equal("task_assigned", notification.GetProperty("type").GetString());
+            Assert.Equal("Edge Admin", notification.GetProperty("actorDisplayName").GetString());
+            Assert.Equal(task.Title, notification.GetProperty("taskTitle").GetString());
+            Assert.Equal(JsonValueKind.Null, notification.GetProperty("hasDueAt").ValueKind);
+        }
 
         // Delete task -> SQLite FK ON DELETE SET NULL keeps notification with taskId == null
         Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/workspaces/{ws.Id}/tasks/{task.Id}")).StatusCode);

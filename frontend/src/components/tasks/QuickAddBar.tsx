@@ -1,4 +1,10 @@
-import { useEffect, useState, type FormEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from "react";
 import type {
   CreateTaskRequest,
   ProjectDto,
@@ -11,7 +17,8 @@ import {
   getTodayEndOfDayIso,
   getTomorrowEndOfDayIso,
 } from "@/lib/dates";
-import { PRIORITY_OPTIONS } from "@/lib/taskMeta";
+import { useI18n } from "@/lib/i18n";
+import { getPriorityOptions, getSmartViewMeta } from "@/lib/taskMeta";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
 type DuePreset = "none" | "today" | "tomorrow" | "next_week";
@@ -41,6 +48,8 @@ export function QuickAddBar({
   members,
   onCreateTask,
 }: QuickAddBarProps) {
+  const { locale, t } = useI18n();
+  const priorityOptions = getPriorityOptions(locale);
   const defaultProjectId =
     navigation.kind === "project" ? navigation.projectId : "";
   const defaultDuePreset = getDefaultDuePreset(navigation);
@@ -52,6 +61,7 @@ export function QuickAddBar({
   const [projectId, setProjectId] = useState<string>(defaultProjectId);
   const [expanded, setExpanded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const isComposingRef = useRef(false);
 
   const selectableProjects = projects.filter(
     (p) => !p.isArchived || p.id === projectId,
@@ -71,6 +81,7 @@ export function QuickAddBar({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (isComposingRef.current) return;
     const trimmed = title.trim();
     if (!trimmed || submitting) return;
 
@@ -108,12 +119,30 @@ export function QuickAddBar({
           value={title}
           onFocus={() => setExpanded(true)}
           onChange={(e) => setTitle(e.target.value)}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            isComposingRef.current = false;
+          }}
+          onKeyDown={(e) => {
+            if (
+              e.nativeEvent.isComposing ||
+              e.keyCode === 229 ||
+              isComposingRef.current
+            ) {
+              if (e.key === "Enter") {
+                e.preventDefault();
+              }
+              return;
+            }
+          }}
           placeholder={
             navigation.kind === "view" && navigation.view === "today"
-              ? "Add a task for Today... (press Enter)"
+              ? t("quickAdd.placeholderToday")
               : navigation.kind === "view" && navigation.view === "upcoming"
-                ? "Add an upcoming task (due Tomorrow)... (press Enter)"
-                : "Add a task... (press N anytime, Enter to save)"
+                ? t("quickAdd.placeholderUpcoming")
+                : t("quickAdd.placeholderDefault")
           }
           className="min-w-0 flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
@@ -123,7 +152,7 @@ export function QuickAddBar({
           className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
         >
           {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
-          Add
+          {t("common.add")}
         </button>
       </div>
 
@@ -132,12 +161,12 @@ export function QuickAddBar({
           <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-secondary)]">
             <Flag className="h-3 w-3 text-[var(--text-muted)]" />
             <select
-              aria-label="Quick add priority"
+              aria-label={t("quickAdd.priorityAria")}
               value={priority}
               onChange={(e) => setPriority(e.target.value as TaskPriority)}
               className="bg-transparent text-xs focus:outline-none"
             >
-              {PRIORITY_OPTIONS.map((p) => (
+              {priorityOptions.map((p) => (
                 <option key={p.value} value={p.value}>
                   {p.shortLabel}
                 </option>
@@ -148,27 +177,27 @@ export function QuickAddBar({
           <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-secondary)]">
             <Calendar className="h-3 w-3 text-[var(--text-muted)]" />
             <select
-              aria-label="Quick add due date"
+              aria-label={t("quickAdd.dueAria")}
               value={duePreset}
               onChange={(e) => setDuePreset(e.target.value as DuePreset)}
               className="bg-transparent text-xs focus:outline-none"
             >
-              <option value="none">No due date</option>
-              <option value="today">Today</option>
-              <option value="tomorrow">Tomorrow</option>
-              <option value="next_week">Next week</option>
+              <option value="none">{t("quickAdd.dueNone")}</option>
+              <option value="today">{t("quickAdd.dueToday")}</option>
+              <option value="tomorrow">{t("quickAdd.dueTomorrow")}</option>
+              <option value="next_week">{t("quickAdd.dueNextWeek")}</option>
             </select>
           </label>
 
           <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-secondary)]">
             <User className="h-3 w-3 text-[var(--text-muted)]" />
             <select
-              aria-label="Quick add assignee"
+              aria-label={t("quickAdd.assigneeAria")}
               value={assigneeId}
               onChange={(e) => setAssigneeId(e.target.value)}
               className="max-w-[130px] bg-transparent text-xs focus:outline-none"
             >
-              <option value="">Unassigned</option>
+              <option value="">{t("header.unassigned")}</option>
               {members.map((m) => (
                 <option key={m.userId} value={m.userId}>
                   {m.displayName}
@@ -180,15 +209,17 @@ export function QuickAddBar({
           <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-secondary)]">
             <Folder className="h-3 w-3 text-[var(--text-muted)]" />
             <select
-              aria-label="Quick add project"
+              aria-label={t("quickAdd.projectAria")}
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
               className="max-w-[140px] bg-transparent text-xs focus:outline-none"
             >
-              <option value="">Inbox</option>
+              <option value="">{getSmartViewMeta("inbox", locale).label}</option>
               {selectableProjects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.isArchived ? `${p.name} (Archived)` : p.name}
+                  {p.isArchived
+                    ? t("quickAdd.archivedSuffix", { name: p.name })
+                    : p.name}
                 </option>
               ))}
             </select>

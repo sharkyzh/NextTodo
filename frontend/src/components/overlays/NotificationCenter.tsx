@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { formatRelativeTime } from "@/lib/dates";
+import { formatNotificationContent, useI18n } from "@/lib/i18n";
 
 interface NotificationCenterProps {
   open: boolean;
@@ -43,13 +44,15 @@ export function NotificationCenter({
   onJumpToTask,
   onSnoozeNotificationTask,
 }: NotificationCenterProps) {
+  const { locale, t } = useI18n();
+
   if (!open) return null;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Notification center"
+      aria-label={t("notifications.dialogAria")}
       className="fixed inset-0 z-50 flex items-end justify-start bg-black/25 p-3 sm:items-end sm:p-4 lg:pl-[268px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -61,11 +64,11 @@ export function NotificationCenter({
           <div className="flex items-center gap-2">
             <Bell className="h-4 w-4 text-[var(--accent)]" />
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Notifications
+              {t("notifications.title")}
             </h2>
             {unreadCount > 0 && (
               <span className="tabular-nums rounded-full bg-[var(--accent-soft)] px-1.5 py-0.25 text-[10px] font-semibold text-[var(--accent)]">
-                {unreadCount} unread
+                {t("notifications.unreadCount", { count: unreadCount })}
               </span>
             )}
           </div>
@@ -75,17 +78,17 @@ export function NotificationCenter({
               <button
                 type="button"
                 onClick={() => void onMarkAllRead()}
-                title="Mark all read"
+                title={t("notifications.markAllReadTitle")}
                 className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
               >
                 <CheckCheck className="h-3.5 w-3.5" />
-                All read
+                {t("notifications.allRead")}
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close notifications"
+              aria-label={t("notifications.closeAria")}
               className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <X className="h-4 w-4" />
@@ -101,16 +104,16 @@ export function NotificationCenter({
             ) : (
               <BellOff className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             )}
-            <span>Desktop alerts</span>
+            <span>{t("notifications.desktopAlerts")}</span>
           </div>
 
           {!desktopSupported ? (
             <span className="text-[11px] text-[var(--text-muted)]">
-              Unsupported
+              {t("notifications.unsupported")}
             </span>
           ) : desktopPermission === "denied" ? (
             <span className="text-[11px] text-[var(--danger)]">
-              Blocked in browser
+              {t("notifications.blockedInBrowser")}
             </span>
           ) : (
             <button
@@ -123,8 +126,8 @@ export function NotificationCenter({
               }`}
             >
               {desktopEnabled && desktopPermission === "granted"
-                ? "Enabled"
-                : "Enable"}
+                ? t("notifications.enabled")
+                : t("notifications.enable")}
             </button>
           )}
         </div>
@@ -135,16 +138,17 @@ export function NotificationCenter({
             <div className="px-6 py-10 text-center">
               <Bell className="mx-auto mb-2 h-6 w-6 text-[var(--text-muted)] opacity-60" />
               <p className="text-xs font-medium text-[var(--text-primary)]">
-                All caught up
+                {t("notifications.emptyTitle")}
               </p>
               <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                Due reminders and task assignments appear here.
+                {t("notifications.emptyDesc")}
               </p>
             </div>
           ) : (
             notifications.map((item) => {
               const Icon =
                 item.type === "reminder_due" ? AlarmClock : UserCheck;
+              const content = formatNotificationContent(item, t);
               return (
                 <div
                   key={item.id}
@@ -172,15 +176,15 @@ export function NotificationCenter({
                           onClick={() => void onJumpToTask(item)}
                           className="text-left text-xs font-semibold text-[var(--text-primary)] hover:text-[var(--accent)]"
                         >
-                          {item.title}
+                          {content.title}
                         </button>
                         <span className="tabular-nums shrink-0 text-[10px] text-[var(--text-muted)]">
-                          {formatRelativeTime(item.createdAt)}
+                          {formatRelativeTime(item.createdAt, undefined, locale)}
                         </span>
                       </div>
 
                       <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                        {item.message}
+                        {content.message}
                       </p>
 
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -190,7 +194,7 @@ export function NotificationCenter({
                             onClick={() => void onJumpToTask(item)}
                             className="rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] ring-1 ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)]"
                           >
-                            Open task
+                            {t("notifications.openTask")}
                           </button>
                         )}
 
@@ -203,7 +207,7 @@ export function NotificationCenter({
                               }
                               className="rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)]"
                             >
-                              Snooze +15m
+                              {t("notifications.snooze15m")}
                             </button>
                             <button
                               type="button"
@@ -212,7 +216,7 @@ export function NotificationCenter({
                               }
                               className="rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)]"
                             >
-                              +1h
+                              {t("notifications.snooze1h")}
                             </button>
                           </>
                         )}
@@ -221,11 +225,11 @@ export function NotificationCenter({
                           <button
                             type="button"
                             onClick={() => void onMarkRead(item.id)}
-                            title="Mark read"
+                            title={t("notifications.markReadTitle")}
                             className="ml-auto inline-flex items-center gap-0.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                           >
                             <Check className="h-3 w-3" />
-                            Read
+                            {t("notifications.read")}
                           </button>
                         )}
                       </div>

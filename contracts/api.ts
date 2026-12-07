@@ -7,6 +7,11 @@
 export const API_BASE_PATH = "/api";
 export const API_CSRF_HEADER = "X-Requested-With";
 export const API_CSRF_HEADER_VALUE = "NextTodo";
+export const API_LOCALE_HEADER = "Accept-Language";
+
+export type AppLocale = "zh-CN" | "en";
+export const DEFAULT_LOCALE: AppLocale = "zh-CN";
+export const SUPPORTED_LOCALES: readonly AppLocale[] = ["zh-CN", "en"];
 
 export type WorkspaceRole = "admin" | "member";
 export type TaskStatus = "todo" | "in_progress" | "done";
@@ -43,6 +48,7 @@ export interface UserDto {
   email: string;
   displayName: string;
   avatarColor: string;
+  locale: AppLocale;
   createdAt: string;
 }
 
@@ -65,11 +71,17 @@ export interface RegisterRequest {
   email: string;
   password: string;
   displayName: string;
+  /** Optional preferred locale; when omitted or null, backend resolves from Accept-Language (default "zh-CN"). */
+  locale?: AppLocale | null;
 }
 
 export interface LoginRequest {
   email: string;
   password: string;
+}
+
+export interface UpdateUserPreferencesRequest {
+  locale: AppLocale;
 }
 
 // ============================================================================
@@ -307,6 +319,9 @@ export interface NotificationDto {
   type: NotificationType;
   title: string;
   message: string;
+  actorDisplayName: string | null;
+  taskTitle: string | null;
+  hasDueAt: boolean | null;
   isRead: boolean;
   createdAt: string;
   readAt: string | null;

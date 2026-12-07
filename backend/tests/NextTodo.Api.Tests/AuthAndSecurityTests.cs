@@ -1,5 +1,8 @@
+using System.Data.Common;
 using System.Net;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Api.Contracts;
 using NextTodo.Api.Data;
@@ -213,7 +216,7 @@ public sealed class AuthAndSecurityTests
 
         var alexAuth = await alexClient.LoginAsync("alex@nexttodo.dev", DemoDataSeeder.DemoPassword);
         var alexWs = Assert.Single(alexAuth.Workspaces);
-        Assert.Equal("NextTodo Team", alexWs.Name);
+        Assert.Equal("NextTodo 团队", alexWs.Name);
         Assert.Equal(WorkspaceRole.Admin, alexWs.Role);
         Assert.Equal(DemoDataSeeder.DemoWorkspaceInviteCode, alexWs.InviteCode);
         Assert.Equal(2, alexWs.MemberCount);
@@ -234,6 +237,35 @@ public sealed class AuthAndSecurityTests
         var allTasks = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
             await alexClient.GetAsync($"/api/workspaces/{alexWs.Id}/tasks?view=all&includeCompleted=true"));
         Assert.Equal(9, allTasks.Items.Count);
+    }
+
+    [Fact]
+    public async Task DemoDataSeeder_ConcurrentAndRepeatedCallsSeedOnlyOnce()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        var options = new DbContextOptionsBuilder<NextTodoDbContext>()
+            .UseSqlite(db.Database.GetConnectionString())
+            .AddInterceptors(new ConcurrentSeedReads())
+            .Options;
+
+        async Task SeedAsync()
+        {
+            await using var seedDb = new NextTodoDbContext(options);
+            var seeder = new DemoDataSeeder(seedDb, new PasswordHasher<User>(), TimeProvider.System);
+            await seeder.SeedIfEmptyAsync();
+        }
+
+        await Task.WhenAll(Task.Run(SeedAsync), Task.Run(SeedAsync));
+
+        var workspaceId = await db.Workspaces.Select(workspace => workspace.Id).SingleAsync();
+        await SeedAsync();
+
+        Assert.Equal(workspaceId, await db.Workspaces.Select(workspace => workspace.Id).SingleAsync());
+        Assert.Equal(2, await db.Users.CountAsync());
+        Assert.Equal(2, await db.WorkspaceMembers.CountAsync());
+        Assert.Equal(9, await db.Tasks.CountAsync());
     }
 
     [Fact]
@@ -377,6 +409,32 @@ public sealed class AuthAndSecurityTests
         foreach (var conflict in responses.Where(r => r.StatusCode == HttpStatusCode.Conflict))
         {
             Assert.Equal("EMAIL_ALREADY_EXISTS", (await TestApiClient.ReadErrorAsync(conflict)).Error.Code);
+        }
+    }
+
+    private sealed class ConcurrentSeedReads : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource _bothReadsCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _readsCompleted;
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            DbDataReader result,
+            CancellationToken cancellationToken = default)
+        {
+            // Let both unprotected checks see the empty database before either call can seed it.
+            if (command.Transaction is null && command.CommandText.StartsWith("SELECT EXISTS", StringComparison.Ordinal))
+            {
+                if (Interlocked.Increment(ref _readsCompleted) == 2)
+                {
+                    _bothReadsCompleted.SetResult();
+                }
+
+                await _bothReadsCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            }
+
+            return result;
         }
     }
 }

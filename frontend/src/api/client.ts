@@ -2,8 +2,12 @@ import {
   API_BASE_PATH,
   API_CSRF_HEADER,
   API_CSRF_HEADER_VALUE,
+  API_LOCALE_HEADER,
+  DEFAULT_LOCALE,
+  SUPPORTED_LOCALES,
   type ApiErrorBody,
   type ApiErrorResponse,
+  type AppLocale,
 } from "@contracts/api";
 
 export class ApiError extends Error {
@@ -28,9 +32,20 @@ export class ApiError extends Error {
 type UnauthorizedHandler = () => void;
 
 let unauthorizedHandler: UnauthorizedHandler | null = null;
+let currentRequestLocale: AppLocale = DEFAULT_LOCALE;
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
+}
+
+export function setRequestLocale(locale: AppLocale): void {
+  currentRequestLocale = (SUPPORTED_LOCALES as readonly string[]).includes(locale)
+    ? locale
+    : DEFAULT_LOCALE;
+}
+
+export function getRequestLocale(): AppLocale {
+  return currentRequestLocale;
 }
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -94,6 +109,7 @@ export async function apiRequest<T>(
   const method = options.method ?? "GET";
   const headers: Record<string, string> = {
     Accept: "application/json",
+    [API_LOCALE_HEADER]: currentRequestLocale,
   };
 
   if (MUTATING_METHODS.has(method)) {
@@ -122,7 +138,9 @@ export async function apiRequest<T>(
     throw new ApiError(
       0,
       "NETWORK_ERROR",
-      "Unable to reach the server. Check your connection and try again.",
+      currentRequestLocale === "zh-CN"
+        ? "无法连接到服务器，请检查网络后重试。"
+        : "Unable to reach the server. Check your connection and try again.",
     );
   }
 
@@ -164,20 +182,30 @@ export async function apiRequest<T>(
       );
     }
 
+    const fallbackMessage =
+      currentRequestLocale === "zh-CN"
+        ? `请求失败（状态码 ${response.status}）`
+        : response.statusText
+          ? `${response.statusText} (${response.status})`
+          : `Request failed (${response.status})`;
+
     throw new ApiError(
       response.status,
       `HTTP_${response.status}`,
-      response.statusText || "Request failed",
+      fallbackMessage,
     );
   }
 
   return parsed as T;
 }
 
-export function getErrorMessage(
-  err: unknown,
-  fallback = "Something went wrong. Please try again.",
-): string {
+export function getErrorMessage(err: unknown, fallback?: string): string {
+  const effectiveFallback =
+    fallback ??
+    (currentRequestLocale === "zh-CN"
+      ? "操作失败，请稍后重试。"
+      : "Something went wrong. Please try again.");
+
   if (err instanceof ApiError) {
     if (err.details) {
       const firstFieldErrors = Object.values(err.details).find(
@@ -187,10 +215,10 @@ export function getErrorMessage(
         return firstFieldErrors[0];
       }
     }
-    return err.message || fallback;
+    return err.message || effectiveFallback;
   }
   if (err instanceof Error && err.message) {
     return err.message;
   }
-  return fallback;
+  return effectiveFallback;
 }

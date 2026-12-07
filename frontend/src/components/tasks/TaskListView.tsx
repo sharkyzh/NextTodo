@@ -6,8 +6,10 @@ import {
   closestCenter,
   useSensor,
   useSensors,
+  type Announcements,
   type DragEndEvent,
   type DraggableAttributes,
+  type ScreenReaderInstructions,
 } from "@dnd-kit/core";
 import type { SyntheticListenerMap } from "@dnd-kit/core/dist/hooks/utilities";
 import {
@@ -38,10 +40,11 @@ import {
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { formatDueDate, isTaskOverdue } from "@/lib/dates";
+import { useI18n } from "@/lib/i18n";
 import {
-  PRIORITY_MAP,
-  STATUS_MAP,
   formatRecurrenceSummary,
+  getPriorityMeta,
+  getStatusMeta,
 } from "@/lib/taskMeta";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
@@ -145,15 +148,17 @@ function TaskRowView({
   onSelect,
   onToggleComplete,
 }: TaskRowViewProps) {
+  const { locale, t } = useI18n();
   const isDone = task.status === "done";
   const overdue = isTaskOverdue(task);
   const recurrenceLabel = formatRecurrenceSummary(
     task.recurrenceRule,
     task.recurrenceInterval,
+    locale,
   );
   const completedSubtasks = task.subtasks.filter((s) => s.isCompleted).length;
   const totalSubtasks = task.subtasks.length;
-  const priorityInfo = PRIORITY_MAP[task.priority];
+  const priorityInfo = getPriorityMeta(task.priority, locale);
 
   return (
     <div
@@ -172,8 +177,9 @@ function TaskRowView({
       {dragHandle && (
         <button
           type="button"
-          aria-label={`Reorder ${task.title}`}
+          aria-label={t("taskList.reorderAria", { title: task.title })}
           {...dragHandle.attributes}
+          aria-roledescription={t("dnd.sortableRoleDescription")}
           {...dragHandle.listeners}
           className="mt-0.5 cursor-grab touch-none rounded p-0.5 text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--text-secondary)] active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100"
         >
@@ -188,8 +194,8 @@ function TaskRowView({
         aria-checked={isDone}
         aria-label={
           isDone
-            ? `Mark "${task.title}" incomplete`
-            : `Complete "${task.title}"`
+            ? t("taskList.markIncompleteAria", { title: task.title })
+            : t("taskList.completeAria", { title: task.title })
         }
         onClick={(e) => {
           e.stopPropagation();
@@ -232,7 +238,9 @@ function TaskRowView({
               name={task.assignee.displayName}
               color={task.assignee.avatarColor}
               size="xs"
-              title={`Assigned to ${task.assignee.displayName}`}
+              title={t("taskList.assignedTo", {
+                name: task.assignee.displayName,
+              })}
             />
           )}
         </div>
@@ -242,7 +250,7 @@ function TaskRowView({
           {task.status === "in_progress" && (
             <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
               <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-              In Progress
+              {getStatusMeta("in_progress", locale).label}
             </span>
           )}
 
@@ -277,13 +285,13 @@ function TaskRowView({
               }`}
             >
               <Calendar className="h-3 w-3" />
-              {formatDueDate(task.dueAt)}
+              {formatDueDate(task.dueAt, undefined, locale)}
             </span>
           )}
 
           {recurrenceLabel && (
             <span
-              title={`Repeats ${recurrenceLabel}`}
+              title={t("taskList.repeatsTitle", { label: recurrenceLabel })}
               className="inline-flex items-center gap-1 text-[var(--text-muted)]"
             >
               <Repeat className="h-3 w-3" />
@@ -293,7 +301,7 @@ function TaskRowView({
 
           {task.remindAt && (
             <span
-              title="Reminder scheduled"
+              title={t("taskList.reminderScheduled")}
               className="inline-flex items-center text-[var(--text-muted)]"
             >
               <Bell className="h-3 w-3" />
@@ -389,6 +397,7 @@ export function TaskListView({
   onReorderTasks,
   onResetFilters,
 }: TaskListViewProps) {
+  const { locale, t } = useI18n();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, {
@@ -407,11 +416,50 @@ export function TaskListView({
     return order
       .map((status) => ({
         status,
-        meta: STATUS_MAP[status],
+        meta: getStatusMeta(status, locale),
         items: tasks.filter((t) => t.status === status),
       }))
       .filter((group) => group.items.length > 0);
-  }, [tasks]);
+  }, [tasks, locale]);
+
+  const tasksById = useMemo(
+    () => new Map(tasks.map((item) => [item.id, item])),
+    [tasks],
+  );
+
+  const dndAccessibility = useMemo<{
+    announcements: Announcements;
+    screenReaderInstructions: ScreenReaderInstructions;
+  }>(() => {
+    const labelOf = (id: string | number) =>
+      tasksById.get(String(id))?.title ?? String(id);
+
+    return {
+      screenReaderInstructions: {
+        draggable: t("dnd.screenReaderDraggable"),
+      },
+      announcements: {
+        onDragStart: ({ active }) =>
+          t("dnd.dragStart", { title: labelOf(active.id) }),
+        onDragOver: ({ active, over }) =>
+          over
+            ? t("dnd.dragOver", {
+                title: labelOf(active.id),
+                target: labelOf(over.id),
+              })
+            : t("dnd.dragOverNone", { title: labelOf(active.id) }),
+        onDragEnd: ({ active, over }) =>
+          over
+            ? t("dnd.dragEnd", {
+                title: labelOf(active.id),
+                target: labelOf(over.id),
+              })
+            : t("dnd.dragEndNone", { title: labelOf(active.id) }),
+        onDragCancel: ({ active }) =>
+          t("dnd.dragCancel", { title: labelOf(active.id) }),
+      },
+    };
+  }, [tasksById, t]);
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
@@ -430,7 +478,7 @@ export function TaskListView({
 
   if (loading) {
     return (
-      <div className="space-y-2" aria-label="Loading tasks">
+      <div className="space-y-2" aria-label={t("taskList.loadingAria")}>
         {[0, 1, 2, 3, 4].map((idx) => (
           <div
             key={idx}
@@ -457,19 +505,19 @@ export function TaskListView({
         </div>
         <h3 className="text-sm font-semibold text-[var(--text-primary)]">
           {hasActiveFilters
-            ? "No tasks match your filters"
+            ? t("taskList.emptyFilteredTitle")
             : isCompletedView
-              ? "No completed tasks yet"
+              ? t("taskList.emptyCompletedTitle")
               : isInboxView
-                ? "Inbox zero"
-                : "Clear horizon"}
+                ? t("taskList.emptyInboxTitle")
+                : t("taskList.emptyDefaultTitle")}
         </h3>
         <p className="mt-1 max-w-xs text-xs text-[var(--text-muted)]">
           {hasActiveFilters
-            ? "Try broadening or clearing your active filters."
+            ? t("taskList.emptyFilteredDesc")
             : isCompletedView
-              ? "Check off tasks as you finish them to build your completed log."
-              : "Press N or use the quick-add bar above to capture your next task."}
+              ? t("taskList.emptyCompletedDesc")
+              : t("taskList.emptyDefaultDesc")}
         </p>
         {hasActiveFilters && (
           <button
@@ -477,7 +525,7 @@ export function TaskListView({
             onClick={onResetFilters}
             className="mt-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
-            Reset filters
+            {t("taskList.resetFilters")}
           </button>
         )}
       </div>
@@ -533,7 +581,9 @@ export function TaskListView({
           return (
             <section
               key={group.status}
-              aria-label={`${group.meta.label} tasks`}
+              aria-label={t("taskList.statusGroupAria", {
+                status: group.meta.label,
+              })}
             >
               {groupHeader}
               <div className="space-y-1.5">
@@ -558,11 +608,17 @@ export function TaskListView({
         }
 
         return (
-          <section key={group.status} aria-label={`${group.meta.label} tasks`}>
+          <section
+            key={group.status}
+            aria-label={t("taskList.statusGroupAria", {
+              status: group.meta.label,
+            })}
+          >
             {groupHeader}
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
+              accessibility={dndAccessibility}
               onDragEnd={handleDragEnd}
             >
               <SortableContext

@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
 using NextTodo.Api.Contracts;
 using NextTodo.Api.Data;
@@ -41,24 +42,30 @@ public sealed class AuthController(
         [FromBody] RegisterRequest request,
         CancellationToken cancellationToken)
     {
-        var errors = new Dictionary<string, List<string>>();
+        var errors = new Dictionary<string, List<BackendMessage>>();
         var email = request.Email?.Trim().ToLowerInvariant() ?? string.Empty;
         var password = request.Password ?? string.Empty;
         var displayName = request.DisplayName?.Trim() ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(email) || email.Length > 254 || !EmailValidator.IsValid(email))
         {
-            ApiValidation.AddError(errors, "email", "A valid email address is required.");
+            ApiValidation.AddError(errors, "email", BackendMessages.InvalidEmail);
         }
 
         if (password.Length < 8 || password.Length > 128)
         {
-            ApiValidation.AddError(errors, "password", "Password must be between 8 and 128 characters.");
+            ApiValidation.AddError(errors, "password", BackendMessages.InvalidPasswordLength);
         }
 
         if (string.IsNullOrWhiteSpace(displayName) || displayName.Length > 100)
         {
-            ApiValidation.AddError(errors, "displayName", "Display name is required and must be at most 100 characters.");
+            ApiValidation.AddError(errors, "displayName", BackendMessages.InvalidDisplayName);
+        }
+
+        var locale = LocaleHelper.ResolveRequestLocale(HttpContext);
+        if (request.Locale is not null && !LocaleHelper.TryNormalizeStrictLocale(request.Locale, out locale))
+        {
+            ApiValidation.AddError(errors, "locale", BackendMessages.InvalidLocale);
         }
 
         ApiValidation.ThrowIfErrors(errors);
@@ -71,11 +78,12 @@ public sealed class AuthController(
             Email = email,
             DisplayName = displayName,
             AvatarColor = PickAvatarColor(email),
+            Locale = locale,
             CreatedAt = now
         };
         user.PasswordHash = passwordHasher.HashPassword(user, password);
 
-        var starterWorkspaceName = BuildStarterWorkspaceName(displayName);
+        var starterWorkspaceName = BackendMessages.Truncate(BackendMessages.StarterWorkspaceName(displayName).In(locale), 100);
         Workspace workspace;
 
         try
@@ -88,7 +96,7 @@ public sealed class AuthController(
 
             if (emailTaken)
             {
-                throw ApiException.Conflict("EMAIL_ALREADY_EXISTS", "An account with this email already exists.");
+                throw ApiException.Conflict("EMAIL_ALREADY_EXISTS", BackendMessages.EmailAlreadyExists);
             }
 
             var inviteCode = await inviteCodeGenerator.GenerateUniqueAsync(cancellationToken);
@@ -119,7 +127,7 @@ public sealed class AuthController(
         catch (DbUpdateException ex) when (SqliteTransactionHelper.IsConstraintViolation(ex))
         {
             db.ChangeTracker.Clear();
-            throw ApiException.Conflict("EMAIL_ALREADY_EXISTS", "An account with this email already exists.");
+            throw ApiException.Conflict("EMAIL_ALREADY_EXISTS", BackendMessages.EmailAlreadyExists);
         }
 
         var token = jwtTokenService.CreateToken(user);
@@ -143,19 +151,19 @@ public sealed class AuthController(
 
         if (string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password))
         {
-            throw ApiException.Unauthorized("INVALID_CREDENTIALS", "Invalid email or password.");
+            throw ApiException.Unauthorized("INVALID_CREDENTIALS", BackendMessages.InvalidCredentials);
         }
 
         var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
         if (user is null)
         {
-            throw ApiException.Unauthorized("INVALID_CREDENTIALS", "Invalid email or password.");
+            throw ApiException.Unauthorized("INVALID_CREDENTIALS", BackendMessages.InvalidCredentials);
         }
 
         var verification = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
         if (verification == PasswordVerificationResult.Failed)
         {
-            throw ApiException.Unauthorized("INVALID_CREDENTIALS", "Invalid email or password.");
+            throw ApiException.Unauthorized("INVALID_CREDENTIALS", BackendMessages.InvalidCredentials);
         }
 
         if (verification == PasswordVerificationResult.SuccessRehashNeeded)
@@ -198,6 +206,29 @@ public sealed class AuthController(
         return Ok(new AuthResponse(user.ToDto(), workspaces));
     }
 
+    [HttpPatch("me/preferences")]
+    [Authorize]
+    public async Task<ActionResult<UserDto>> UpdatePreferences(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] UpdateUserPreferencesRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (!LocaleHelper.TryNormalizeStrictLocale(request?.Locale, out var locale))
+        {
+            throw ApiException.ValidationField("locale", BackendMessages.InvalidLocale);
+        }
+
+        var userId = WorkspaceAccessService.GetRequiredUserId(User);
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        if (user is null)
+        {
+            throw ApiException.Unauthorized();
+        }
+
+        user.Locale = locale;
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(user.ToDto());
+    }
+
     private static string PickAvatarColor(string email)
     {
         uint hash = 2166136261;
@@ -210,9 +241,4 @@ public sealed class AuthController(
         return AvatarPalette[hash % (uint)AvatarPalette.Length];
     }
 
-    private static string BuildStarterWorkspaceName(string displayName)
-    {
-        var candidate = $"{displayName}'s Workspace";
-        return candidate.Length <= 100 ? candidate : candidate[..100];
-    }
 }

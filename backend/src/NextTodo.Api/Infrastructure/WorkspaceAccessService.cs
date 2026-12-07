@@ -41,10 +41,10 @@ public sealed class WorkspaceAccessService(NextTodoDbContext db)
 
         if (!workspaceExists)
         {
-            throw ApiException.NotFound("WORKSPACE_NOT_FOUND", "Workspace not found.");
+            throw ApiException.NotFound("WORKSPACE_NOT_FOUND", BackendMessages.WorkspaceNotFound);
         }
 
-        throw ApiException.Forbidden("FORBIDDEN", "You do not have access to this workspace.");
+        throw ApiException.Forbidden("FORBIDDEN", BackendMessages.WorkspaceAccessDenied);
     }
 
     public async Task<WorkspaceMember> RequireAdminAsync(
@@ -55,7 +55,7 @@ public sealed class WorkspaceAccessService(NextTodoDbContext db)
         var membership = await RequireMembershipAsync(workspaceId, userId, cancellationToken);
         if (membership.Role != WorkspaceRole.Admin)
         {
-            throw ApiException.Forbidden("ADMIN_REQUIRED", "Workspace admin permissions are required for this action.");
+            throw ApiException.Forbidden("ADMIN_REQUIRED", BackendMessages.AdminRequired);
         }
 
         return membership;
@@ -79,8 +79,8 @@ public sealed class WorkspaceAccessService(NextTodoDbContext db)
         {
             throw ApiException.BadRequest(
                 "INVALID_REFERENCE",
-                "Referenced project does not belong to this workspace.",
-                new Dictionary<string, string[]> { ["projectId"] = ["Project does not exist in this workspace."] });
+                BackendMessages.ProjectOutsideWorkspace,
+                new Dictionary<string, BackendMessage[]> { ["projectId"] = [BackendMessages.InvalidProjectReference] });
         }
     }
 
@@ -102,8 +102,8 @@ public sealed class WorkspaceAccessService(NextTodoDbContext db)
         {
             throw ApiException.BadRequest(
                 "INVALID_REFERENCE",
-                "Referenced assignee is not a member of this workspace.",
-                new Dictionary<string, string[]> { ["assigneeId"] = ["User is not a member of this workspace."] });
+                BackendMessages.AssigneeOutsideWorkspace,
+                new Dictionary<string, BackendMessage[]> { ["assigneeId"] = [BackendMessages.InvalidAssigneeReference] });
         }
     }
 
@@ -131,8 +131,8 @@ public sealed class WorkspaceAccessService(NextTodoDbContext db)
         {
             throw ApiException.BadRequest(
                 "INVALID_REFERENCE",
-                "One or more referenced tags do not belong to this workspace.",
-                new Dictionary<string, string[]> { ["tagIds"] = ["One or more tags do not exist in this workspace."] });
+                BackendMessages.TagsOutsideWorkspace,
+                new Dictionary<string, BackendMessage[]> { ["tagIds"] = [BackendMessages.InvalidTagReferences] });
         }
 
         return distinct;

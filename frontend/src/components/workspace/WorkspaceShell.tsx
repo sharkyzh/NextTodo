@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import type {
+  AppLocale,
   CreateTaskRequest,
   NotificationDto,
   ProjectDto,
@@ -23,6 +24,7 @@ import type {
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { api } from "@/api/endpoints";
 import { getErrorMessage, isAbortError } from "@/api/client";
+import { formatNotificationContent, useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 import { isTypingTarget } from "@/lib/taskMeta";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -60,6 +62,8 @@ interface WorkspaceShellProps {
   onWorkspaceCreatedOrJoined: (ws: WorkspaceSummaryDto) => void;
   onLeftWorkspace: (leftWorkspaceId: string) => void;
   onRefreshWorkspaces?: () => Promise<void>;
+  onChangeLocale?: (nextLocale: AppLocale) => void;
+  onToggleLocale?: () => void;
   onLogout: () => void;
 }
 
@@ -72,10 +76,37 @@ export function WorkspaceShell({
   onWorkspaceCreatedOrJoined,
   onLeftWorkspace,
   onRefreshWorkspaces,
+  onChangeLocale,
+  onToggleLocale,
   onLogout,
 }: WorkspaceShellProps) {
+  const { locale, setLocale, toggleLocale, t } = useI18n();
   const { cycleTheme } = useTheme();
   const { pushToast } = useToast();
+
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const handleLocaleChange = useCallback(
+    (nextLocale: AppLocale) => {
+      if (onChangeLocale) {
+        onChangeLocale(nextLocale);
+      } else {
+        setLocale(nextLocale);
+      }
+    },
+    [onChangeLocale, setLocale],
+  );
+
+  const handleLocaleToggle = useCallback(() => {
+    if (onToggleLocale) {
+      onToggleLocale();
+    } else if (onChangeLocale) {
+      onChangeLocale(locale === "zh-CN" ? "en" : "zh-CN");
+    } else {
+      toggleLocale();
+    }
+  }, [onToggleLocale, onChangeLocale, locale, toggleLocale]);
 
   const workspaceId = activeWorkspace.id;
 
@@ -270,7 +301,7 @@ export function WorkspaceShell({
         return;
       }
       pushToast({
-        title: "Failed to refresh workspace",
+        title: tRef.current("workspace.refreshError"),
         description: getErrorMessage(err),
         tone: "error",
       });
@@ -360,7 +391,9 @@ export function WorkspaceShell({
         ) {
           return;
         }
-        setTasksError(getErrorMessage(err, "Unable to load tasks."));
+        setTasksError(
+          getErrorMessage(err, tRef.current("workspace.loadTasksError")),
+        );
       } finally {
         if (isMountedRef.current && reqId === tasksReqIdRef.current) {
           setTasksLoading(false);
@@ -416,7 +449,10 @@ export function WorkspaceShell({
             seenReminderIdsRef.current.add(item.id);
             if (canFireDesktop) {
               try {
-                new window.Notification(item.title, { body: item.message });
+                const content = formatNotificationContent(item, tRef.current);
+                new window.Notification(content.title, {
+                  body: content.message,
+                });
               } catch {
                 // ignore notification constructor errors
               }
@@ -462,6 +498,9 @@ export function WorkspaceShell({
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) {
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
 
       if (mod && e.key.toLowerCase() === "k") {
@@ -570,13 +609,17 @@ export function WorkspaceShell({
     (spawned: TaskDto | null) => {
       if (!spawned) return;
       pushToast({
-        title: "Next recurring task created",
+        title: tRef.current("workspace.recurringSpawnTitle"),
         description: spawned.dueAt
-          ? `"${spawned.title}" scheduled for next cycle.`
-          : `"${spawned.title}" is ready.`,
+          ? tRef.current("workspace.recurringSpawnScheduled", {
+              title: spawned.title,
+            })
+          : tRef.current("workspace.recurringSpawnReady", {
+              title: spawned.title,
+            }),
         tone: "success",
         action: {
-          label: "View next",
+          label: tRef.current("workspace.viewNext"),
           onClick: () => {
             setDetachedSelectedTask(spawned);
             setSelectedTaskId(spawned.id);
@@ -649,7 +692,7 @@ export function WorkspaceShell({
       } catch (err) {
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not create task",
+            title: tRef.current("workspace.createTaskError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -741,7 +784,7 @@ export function WorkspaceShell({
         rollbackOrRefetch(mutationSeq, previousTasks, previousDetached);
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not update task",
+            title: tRef.current("workspace.updateTaskError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -785,7 +828,7 @@ export function WorkspaceShell({
         rollbackOrRefetch(mutationSeq, previousTasks, previousDetached);
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not reorder tasks",
+            title: tRef.current("workspace.reorderTasksError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -812,20 +855,20 @@ export function WorkspaceShell({
         if (!isMountedRef.current) return;
         syncUpdatedTaskLocally(updated);
         pushToast({
-          title: "Reminder snoozed",
+          title: tRef.current("workspace.snoozeTitle"),
           description:
             minutes < 60
-              ? `Snoozed for ${minutes} minutes.`
+              ? tRef.current("workspace.snoozeMinutes", { minutes })
               : minutes === 60
-                ? "Snoozed for 1 hour."
-                : "Snoozed until tomorrow morning.",
+                ? tRef.current("workspace.snoozeOneHour")
+                : tRef.current("workspace.snoozeTomorrow"),
           tone: "success",
         });
         void pollNotifications();
       } catch (err) {
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not snooze reminder",
+            title: tRef.current("workspace.snoozeError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -853,7 +896,7 @@ export function WorkspaceShell({
       try {
         await api.tasks.delete(workspaceId, taskId);
         if (!isMountedRef.current) return;
-        pushToast({ title: "Task deleted", tone: "info" });
+        pushToast({ title: tRef.current("workspace.taskDeleted"), tone: "info" });
         void refreshCountsAndProjects();
       } catch (err) {
         rollbackOrRefetch(mutationSeq, previousTasks, previousDetached, {
@@ -861,7 +904,7 @@ export function WorkspaceShell({
         });
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not delete task",
+            title: tRef.current("workspace.deleteTaskError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -903,7 +946,7 @@ export function WorkspaceShell({
       } catch (err) {
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not add subtask",
+            title: tRef.current("workspace.createSubtaskError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -940,7 +983,7 @@ export function WorkspaceShell({
         rollbackOrRefetch(mutationSeq, prevTasks, prevDetached);
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not update subtask",
+            title: tRef.current("workspace.updateSubtaskError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -974,7 +1017,7 @@ export function WorkspaceShell({
         rollbackOrRefetch(mutationSeq, prevTasks, prevDetached);
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not reorder subtasks",
+            title: tRef.current("workspace.reorderSubtasksError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -998,7 +1041,7 @@ export function WorkspaceShell({
         rollbackOrRefetch(mutationSeq, prevTasks, prevDetached);
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not delete subtask",
+            title: tRef.current("workspace.deleteSubtaskError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -1048,13 +1091,15 @@ export function WorkspaceShell({
           prev.map((p) => (p.id === updated.id ? updated : p)),
         );
         pushToast({
-          title: updated.isArchived ? "Project archived" : "Project restored",
+          title: updated.isArchived
+            ? tRef.current("workspace.projectArchived")
+            : tRef.current("workspace.projectRestored"),
           tone: "info",
         });
       } catch (err) {
         if (isMountedRef.current) {
           pushToast({
-            title: "Project update failed",
+            title: tRef.current("workspace.projectUpdateError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -1084,14 +1129,16 @@ export function WorkspaceShell({
         void refreshCountsAndProjects();
         void refreshTasks({ silent: true });
         pushToast({
-          title: `Deleted "${project.name}"`,
-          description: "Its tasks were moved to Inbox.",
+          title: tRef.current("workspace.projectDeleted", {
+            name: project.name,
+          }),
+          description: tRef.current("workspace.projectDeletedDesc"),
           tone: "info",
         });
       } catch (err) {
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not delete project",
+            title: tRef.current("workspace.projectDeleteError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -1125,11 +1172,14 @@ export function WorkspaceShell({
           setFilters((prev) => ({ ...prev, tagId: "" }));
         }
         void refreshTasks({ silent: true });
-        pushToast({ title: `Deleted tag #${tag.name}`, tone: "info" });
+        pushToast({
+          title: tRef.current("workspace.tagDeleted", { name: tag.name }),
+          tone: "info",
+        });
       } catch (err) {
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not delete tag",
+            title: tRef.current("workspace.tagDeleteError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -1168,10 +1218,13 @@ export function WorkspaceShell({
       } catch {
         // ignore
       }
-      pushToast({ title: "Desktop reminders enabled", tone: "success" });
+      pushToast({
+        title: tRef.current("workspace.desktopEnabled"),
+        tone: "success",
+      });
     } else {
       pushToast({
-        title: "Desktop permission not granted",
+        title: tRef.current("workspace.desktopPermissionDenied"),
         tone: "info",
       });
     }
@@ -1205,7 +1258,7 @@ export function WorkspaceShell({
       } catch (err) {
         if (isMountedRef.current) {
           pushToast({
-            title: "Could not mark read",
+            title: tRef.current("workspace.markReadError"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -1226,7 +1279,7 @@ export function WorkspaceShell({
     } catch (err) {
       if (isMountedRef.current) {
         pushToast({
-          title: "Could not mark all read",
+          title: tRef.current("workspace.markAllReadError"),
           description: getErrorMessage(err),
           tone: "error",
         });
@@ -1258,7 +1311,7 @@ export function WorkspaceShell({
       } catch (err) {
         if (isMountedRef.current) {
           pushToast({
-            title: "Task no longer available",
+            title: tRef.current("workspace.taskUnavailable"),
             description: getErrorMessage(err),
             tone: "error",
           });
@@ -1318,6 +1371,8 @@ export function WorkspaceShell({
         onCreateTag={() => setTagModal({ open: true, editing: null })}
         onEditTag={(tag) => setTagModal({ open: true, editing: tag })}
         onDeleteTag={(t) => void handleDeleteTag(t)}
+        onChangeLocale={handleLocaleChange}
+        onToggleLocale={handleLocaleToggle}
         onLogout={onLogout}
       />
 
@@ -1355,7 +1410,7 @@ export function WorkspaceShell({
                 className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] shadow-[var(--shadow-sm)] hover:bg-[var(--bg-hover)]"
               >
                 <RefreshCw className="h-3 w-3" />
-                Retry
+                {t("common.retry")}
               </button>
             </div>
           )}
@@ -1445,6 +1500,7 @@ export function WorkspaceShell({
           handleChangeDisplayMode(displayMode === "list" ? "board" : "list")
         }
         onCycleTheme={cycleTheme}
+        onToggleLanguage={handleLocaleToggle}
         onOpenTeamSettings={() => setTeamModal({ open: true, tab: "general" })}
         onOpenNotifications={() => {
           setNotificationsOpen(true);
@@ -1479,6 +1535,7 @@ export function WorkspaceShell({
         onLeftWorkspace={onLeftWorkspace}
         onRefreshWorkspaces={onRefreshWorkspaces}
         onMembersChanged={handleMembersChanged}
+        onChangeLocale={handleLocaleChange}
       />
 
       <ProjectModal
@@ -1497,8 +1554,8 @@ export function WorkspaceShell({
           }
           pushToast({
             title: isNew
-              ? `Created project "${project.name}"`
-              : `Updated "${project.name}"`,
+              ? t("workspace.projectCreated", { name: project.name })
+              : t("workspace.projectUpdated", { name: project.name }),
             tone: "success",
           });
         }}
@@ -1530,7 +1587,9 @@ export function WorkspaceShell({
             );
           }
           pushToast({
-            title: isNew ? `Created tag #${tag.name}` : `Updated #${tag.name}`,
+            title: isNew
+              ? t("workspace.tagCreated", { name: tag.name })
+              : t("workspace.tagUpdated", { name: tag.name }),
             tone: "success",
           });
         }}

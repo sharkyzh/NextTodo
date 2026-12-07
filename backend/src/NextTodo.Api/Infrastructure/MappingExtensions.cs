@@ -12,6 +12,7 @@ public static class MappingExtensions
         user.Email,
         user.DisplayName,
         user.AvatarColor,
+        LocaleHelper.NormalizeStoredLocale(user.Locale),
         user.CreatedAt);
 
     public static WorkspaceSummaryDto ToSummaryDto(this Workspace workspace, WorkspaceRole role, int memberCount) => new(
@@ -103,6 +104,9 @@ public static class MappingExtensions
         notification.Type,
         notification.Title,
         notification.Message,
+        notification.ActorDisplayName,
+        notification.TaskTitle,
+        notification.HasDueAt,
         notification.IsRead,
         notification.CreatedAt,
         notification.ReadAt);

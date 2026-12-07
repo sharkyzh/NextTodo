@@ -28,7 +28,9 @@ import type {
   UpdateSubtaskRequest,
   UpdateTagRequest,
   UpdateTaskRequest,
+  UpdateUserPreferencesRequest,
   UpdateWorkspaceRequest,
+  UserDto,
   WorkspaceMemberDto,
   WorkspaceSummaryCountsDto,
   WorkspaceSummaryDto,
@@ -61,6 +63,16 @@ export const api = {
     me: () =>
       apiRequest<AuthResponse>("/auth/me", {
         skipAuthExpired: true,
+      }),
+    updatePreferences: (
+      body: UpdateUserPreferencesRequest,
+      options?: { signal?: AbortSignal; skipAuthExpired?: boolean },
+    ) =>
+      apiRequest<UserDto>("/auth/me/preferences", {
+        method: "PATCH",
+        body,
+        signal: options?.signal,
+        skipAuthExpired: options?.skipAuthExpired,
       }),
   },
 

@@ -163,7 +163,7 @@ public sealed class RemindersAndNotificationsTests
             await admin.GetAsync($"/api/workspaces/{ws.Id}/notifications"));
         var notif = Assert.Single(notifs.Items, n => n.TaskId == task.Id);
         Assert.Equal(200, notif.Title.Length);
-        Assert.StartsWith("Reminder: ", notif.Title, StringComparison.Ordinal);
+        Assert.StartsWith("提醒：", notif.Title, StringComparison.Ordinal);
         Assert.EndsWith("…", notif.Title, StringComparison.Ordinal);
     }
 }

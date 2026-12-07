@@ -30,6 +30,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
             entity.Property(u => u.Email).IsRequired().HasMaxLength(254);
             entity.Property(u => u.DisplayName).IsRequired().HasMaxLength(100);
             entity.Property(u => u.AvatarColor).IsRequired().HasMaxLength(32);
+            entity.Property(u => u.Locale).IsRequired().HasMaxLength(16).HasDefaultValue("zh-CN");
             entity.Property(u => u.PasswordHash).IsRequired();
             entity.HasIndex(u => u.Email).IsUnique();
         });
@@ -160,6 +161,9 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
             entity.Property(n => n.Type).HasConversion<string>().HasMaxLength(32);
             entity.Property(n => n.Title).IsRequired().HasMaxLength(200);
             entity.Property(n => n.Message).IsRequired().HasMaxLength(1000);
+            entity.Property(n => n.ActorDisplayName).HasMaxLength(100);
+            entity.Property(n => n.TaskTitle).HasMaxLength(200);
+            entity.Property(n => n.HasDueAt).IsRequired(false);
             entity.HasIndex(n => new { n.UserId, n.WorkspaceId, n.IsRead });
             entity.HasOne(n => n.Workspace)
                 .WithMany(w => w.Notifications)

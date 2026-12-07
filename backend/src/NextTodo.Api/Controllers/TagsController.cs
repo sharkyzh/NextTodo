@@ -42,18 +42,18 @@ public sealed class TagsController(
         var userId = WorkspaceAccessService.GetRequiredUserId(User);
         await access.RequireAdminAsync(wid, userId, cancellationToken);
 
-        var errors = new Dictionary<string, List<string>>();
+        var errors = new Dictionary<string, List<BackendMessage>>();
         var name = request.Name?.Trim() ?? string.Empty;
         var color = request.Color?.Trim() ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(name) || name.Length > 50)
         {
-            ApiValidation.AddError(errors, "name", "Tag name is required and must be at most 50 characters.");
+            ApiValidation.AddError(errors, "name", BackendMessages.TagNameRequired);
         }
 
         if (!ApiValidation.IsValidColor(color))
         {
-            ApiValidation.AddError(errors, "color", "Tag color is required and must be a valid hex color (e.g. #4F46E5).");
+            ApiValidation.AddError(errors, "color", BackendMessages.TagColorRequired);
         }
 
         ApiValidation.ThrowIfErrors(errors);
@@ -71,7 +71,7 @@ public sealed class TagsController(
 
             if (duplicate)
             {
-                throw ApiException.Conflict("TAG_ALREADY_EXISTS", $"A tag named '{name}' already exists in this workspace.");
+                throw ApiException.Conflict("TAG_ALREADY_EXISTS", BackendMessages.TagAlreadyExists(name));
             }
 
             tag = new Tag
@@ -91,7 +91,7 @@ public sealed class TagsController(
         catch (DbUpdateException ex) when (SqliteTransactionHelper.IsConstraintViolation(ex))
         {
             db.ChangeTracker.Clear();
-            throw ApiException.Conflict("TAG_ALREADY_EXISTS", $"A tag named '{name}' already exists in this workspace.");
+            throw ApiException.Conflict("TAG_ALREADY_EXISTS", BackendMessages.TagAlreadyExists(name));
         }
 
         return StatusCode(StatusCodes.Status201Created, tag.ToDto());
@@ -116,9 +116,9 @@ public sealed class TagsController(
 
             tag = await db.Tags
                 .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-                ?? throw ApiException.NotFound("TAG_NOT_FOUND", "Tag not found.");
+                ?? throw ApiException.NotFound("TAG_NOT_FOUND", BackendMessages.TagNotFound);
 
-            var errors = new Dictionary<string, List<string>>();
+            var errors = new Dictionary<string, List<BackendMessage>>();
             string? nextName = null;
             string? nextNormalized = null;
             string? nextColor = null;
@@ -128,7 +128,7 @@ public sealed class TagsController(
                 var name = request.Name.Value?.Trim() ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(name) || name.Length > 50)
                 {
-                    ApiValidation.AddError(errors, "name", "Tag name must be between 1 and 50 characters.");
+                    ApiValidation.AddError(errors, "name", BackendMessages.InvalidTagNameLength);
                 }
                 else
                 {
@@ -143,7 +143,7 @@ public sealed class TagsController(
                 var color = request.Color.Value?.Trim() ?? string.Empty;
                 if (!ApiValidation.IsValidColor(color))
                 {
-                    ApiValidation.AddError(errors, "color", "Tag color must be a valid hex color (e.g. #4F46E5).");
+                    ApiValidation.AddError(errors, "color", BackendMessages.InvalidTagColor);
                 }
                 else
                 {
@@ -160,7 +160,7 @@ public sealed class TagsController(
                     .AnyAsync(t => t.WorkspaceId == wid && t.Id != tid && t.NormalizedName == nextNormalized, cancellationToken);
                 if (duplicate)
                 {
-                    throw ApiException.Conflict("TAG_ALREADY_EXISTS", $"A tag named '{nextName}' already exists in this workspace.");
+                    throw ApiException.Conflict("TAG_ALREADY_EXISTS", BackendMessages.TagAlreadyExists(nextName));
                 }
 
                 tag.Name = nextName;
@@ -179,7 +179,7 @@ public sealed class TagsController(
         {
             db.ChangeTracker.Clear();
             var displayName = conflictName ?? request.Name.Value?.Trim() ?? string.Empty;
-            throw ApiException.Conflict("TAG_ALREADY_EXISTS", $"A tag named '{displayName}' already exists in this workspace.");
+            throw ApiException.Conflict("TAG_ALREADY_EXISTS", BackendMessages.TagAlreadyExists(displayName));
         }
 
         return Ok(tag.ToDto());
@@ -196,7 +196,7 @@ public sealed class TagsController(
 
         var tag = await db.Tags
             .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TAG_NOT_FOUND", "Tag not found.");
+            ?? throw ApiException.NotFound("TAG_NOT_FOUND", BackendMessages.TagNotFound);
 
         db.Tags.Remove(tag);
         await db.SaveChangesAsync(cancellationToken);

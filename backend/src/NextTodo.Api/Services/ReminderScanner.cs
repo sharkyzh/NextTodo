@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using NextTodo.Api.Data;
 using NextTodo.Api.Domain;
+using NextTodo.Api.Infrastructure;
 
 namespace NextTodo.Api.Services;
 
@@ -22,8 +23,6 @@ public sealed class ReminderScanner(
     NextTodoDbContext db,
     TimeProvider timeProvider) : IReminderScanner
 {
-    private const int MaxNotificationTitleLength = 200;
-
     public async Task<int> ScanDueRemindersAsync(CancellationToken cancellationToken = default)
     {
         var utcNow = timeProvider.GetUtcNow().UtcDateTime;
@@ -50,15 +49,11 @@ public sealed class ReminderScanner(
         var workspaceIds = recipientCandidates.Select(c => c.WorkspaceId).Distinct().ToList();
         var userIds = recipientCandidates.Select(c => c.UserId).Distinct().ToList();
 
-        var validMemberships = await db.WorkspaceMembers
+        var recipientLocales = await db.WorkspaceMembers
             .AsNoTracking()
             .Where(m => workspaceIds.Contains(m.WorkspaceId) && userIds.Contains(m.UserId))
-            .Select(m => new { m.WorkspaceId, m.UserId })
-            .ToListAsync(cancellationToken);
-
-        var validMembershipSet = validMemberships
-            .Select(m => (m.WorkspaceId, m.UserId))
-            .ToHashSet();
+            .Select(m => new { m.WorkspaceId, m.UserId, m.User.Locale })
+            .ToDictionaryAsync(m => (m.WorkspaceId, m.UserId), m => m.Locale, cancellationToken);
 
         var sentCount = 0;
 
@@ -67,8 +62,10 @@ public sealed class ReminderScanner(
             var recipientId = task.AssigneeId ?? task.CreatedByUserId;
             task.ReminderSentAt = utcNow;
 
-            if (validMembershipSet.Contains((task.WorkspaceId, recipientId)))
+            if (recipientLocales.TryGetValue((task.WorkspaceId, recipientId), out var recipientLocale))
             {
+                var locale = LocaleHelper.NormalizeStoredLocale(recipientLocale);
+                var hasDueAt = task.DueAt is not null;
                 db.Notifications.Add(new Notification
                 {
                     Id = Guid.NewGuid(),
@@ -76,10 +73,16 @@ public sealed class ReminderScanner(
                     UserId = recipientId,
                     TaskId = task.Id,
                     Type = NotificationType.ReminderDue,
-                    Title = BuildReminderTitle(task.Title),
-                    Message = task.DueAt is not null
-                        ? $"Reminder due for \"{task.Title}\"."
-                        : $"Time to check \"{task.Title}\".",
+                    Title = BackendMessages.Truncate(
+                        BackendMessages.ReminderTitle(task.Title).In(locale),
+                        BackendMessages.MaxNotificationTitleLength,
+                        suffix: "…"),
+                    Message = BackendMessages.Truncate(
+                        BackendMessages.ReminderMessage(task.Title, hasDueAt).In(locale),
+                        BackendMessages.MaxNotificationMessageLength),
+                    ActorDisplayName = null,
+                    TaskTitle = task.Title,
+                    HasDueAt = hasDueAt,
                     IsRead = false,
                     CreatedAt = utcNow
                 });
@@ -93,22 +96,6 @@ public sealed class ReminderScanner(
         return sentCount;
     }
 
-    private static string BuildReminderTitle(string taskTitle)
-    {
-        var fullTitle = $"Reminder: {taskTitle}";
-        if (fullTitle.Length <= MaxNotificationTitleLength)
-        {
-            return fullTitle;
-        }
-
-        var cutLength = MaxNotificationTitleLength - 1;
-        if (cutLength > 0 && char.IsHighSurrogate(fullTitle[cutLength - 1]))
-        {
-            cutLength--;
-        }
-
-        return string.Concat(fullTitle.AsSpan(0, cutLength), "…");
-    }
 }
 
 public sealed class ReminderScannerService(

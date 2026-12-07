@@ -6,6 +6,7 @@ public sealed class User
     public string Email { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string AvatarColor { get; set; } = "#4F46E5";
+    public string Locale { get; set; } = "zh-CN";
     public string PasswordHash { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
 
@@ -130,6 +131,9 @@ public sealed class Notification
     public NotificationType Type { get; set; }
     public string Title { get; set; } = string.Empty;
     public string Message { get; set; } = string.Empty;
+    public string? ActorDisplayName { get; set; }
+    public string? TaskTitle { get; set; }
+    public bool? HasDueAt { get; set; }
     public bool IsRead { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? ReadAt { get; set; }

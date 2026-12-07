@@ -49,24 +49,24 @@ public sealed class ProjectsController(
         var userId = WorkspaceAccessService.GetRequiredUserId(User);
         await access.RequireAdminAsync(wid, userId, cancellationToken);
 
-        var errors = new Dictionary<string, List<string>>();
+        var errors = new Dictionary<string, List<BackendMessage>>();
         var name = request.Name?.Trim() ?? string.Empty;
         var color = request.Color?.Trim() ?? string.Empty;
         var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
 
         if (string.IsNullOrWhiteSpace(name) || name.Length > 100)
         {
-            ApiValidation.AddError(errors, "name", "Project name is required and must be at most 100 characters.");
+            ApiValidation.AddError(errors, "name", BackendMessages.ProjectNameRequired);
         }
 
         if (!ApiValidation.IsValidColor(color))
         {
-            ApiValidation.AddError(errors, "color", "Project color is required and must be a valid hex color (e.g. #4F46E5).");
+            ApiValidation.AddError(errors, "color", BackendMessages.ProjectColorRequired);
         }
 
         if (description is not null && description.Length > 500)
         {
-            ApiValidation.AddError(errors, "description", "Project description must be at most 500 characters.");
+            ApiValidation.AddError(errors, "description", BackendMessages.ProjectDescriptionTooLong);
         }
 
         ApiValidation.ThrowIfErrors(errors);
@@ -110,16 +110,16 @@ public sealed class ProjectsController(
 
         var project = await db.Projects
             .FirstOrDefaultAsync(p => p.Id == pid && p.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("PROJECT_NOT_FOUND", "Project not found.");
+            ?? throw ApiException.NotFound("PROJECT_NOT_FOUND", BackendMessages.ProjectNotFound);
 
-        var errors = new Dictionary<string, List<string>>();
+        var errors = new Dictionary<string, List<BackendMessage>>();
 
         if (request.Name.HasValue)
         {
             var name = request.Name.Value?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(name) || name.Length > 100)
             {
-                ApiValidation.AddError(errors, "name", "Project name must be between 1 and 100 characters.");
+                ApiValidation.AddError(errors, "name", BackendMessages.InvalidProjectNameLength);
             }
             else
             {
@@ -132,7 +132,7 @@ public sealed class ProjectsController(
             var color = request.Color.Value?.Trim() ?? string.Empty;
             if (!ApiValidation.IsValidColor(color))
             {
-                ApiValidation.AddError(errors, "color", "Project color must be a valid hex color (e.g. #4F46E5).");
+                ApiValidation.AddError(errors, "color", BackendMessages.InvalidProjectColor);
             }
             else
             {
@@ -148,7 +148,7 @@ public sealed class ProjectsController(
 
             if (desc is not null && desc.Length > 500)
             {
-                ApiValidation.AddError(errors, "description", "Project description must be at most 500 characters.");
+                ApiValidation.AddError(errors, "description", BackendMessages.ProjectDescriptionTooLong);
             }
             else
             {
@@ -191,7 +191,7 @@ public sealed class ProjectsController(
 
         var project = await db.Projects
             .FirstOrDefaultAsync(p => p.Id == pid && p.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("PROJECT_NOT_FOUND", "Project not found.");
+            ?? throw ApiException.NotFound("PROJECT_NOT_FOUND", BackendMessages.ProjectNotFound);
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var tasks = await db.Tasks

@@ -55,7 +55,7 @@ public sealed class NotificationsController(
             .FirstOrDefaultAsync(
                 n => n.Id == nid && n.WorkspaceId == wid && n.UserId == userId,
                 cancellationToken)
-            ?? throw ApiException.NotFound("NOTIFICATION_NOT_FOUND", "Notification not found.");
+            ?? throw ApiException.NotFound("NOTIFICATION_NOT_FOUND", BackendMessages.NotificationNotFound);
 
         if (!notification.IsRead)
         {

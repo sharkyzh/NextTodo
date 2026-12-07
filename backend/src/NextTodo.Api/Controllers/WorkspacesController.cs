@@ -35,7 +35,7 @@ public sealed class WorkspacesController(
         var name = request.Name?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(name) || name.Length > 100)
         {
-            throw ApiException.ValidationField("name", "Workspace name is required and must be at most 100 characters.");
+            throw ApiException.ValidationField("name", BackendMessages.InvalidWorkspaceName);
         }
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
@@ -83,11 +83,11 @@ public sealed class WorkspacesController(
         var name = request.Name?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(name) || name.Length > 100)
         {
-            throw ApiException.ValidationField("name", "Workspace name is required and must be at most 100 characters.");
+            throw ApiException.ValidationField("name", BackendMessages.InvalidWorkspaceName);
         }
 
         var workspace = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == wid, cancellationToken)
-            ?? throw ApiException.NotFound("WORKSPACE_NOT_FOUND", "Workspace not found.");
+            ?? throw ApiException.NotFound("WORKSPACE_NOT_FOUND", BackendMessages.WorkspaceNotFound);
 
         workspace.Name = name;
         await db.SaveChangesAsync(cancellationToken);
@@ -108,7 +108,7 @@ public sealed class WorkspacesController(
         var inviteCode = request.InviteCode?.Trim().ToUpperInvariant() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(inviteCode))
         {
-            throw ApiException.ValidationField("inviteCode", "Invite code is required.");
+            throw ApiException.ValidationField("inviteCode", BackendMessages.InviteCodeRequired);
         }
 
         Workspace? workspace = null;
@@ -125,7 +125,7 @@ public sealed class WorkspacesController(
 
             if (workspace is null)
             {
-                throw ApiException.NotFound("INVALID_INVITE_CODE", "Workspace invite code is invalid.");
+                throw ApiException.NotFound("INVALID_INVITE_CODE", BackendMessages.InvalidInviteCode);
             }
 
             var existingMembership = await db.WorkspaceMembers
@@ -193,7 +193,7 @@ public sealed class WorkspacesController(
         await access.RequireAdminAsync(wid, userId, cancellationToken);
 
         var workspace = await db.Workspaces.FirstOrDefaultAsync(w => w.Id == wid, cancellationToken)
-            ?? throw ApiException.NotFound("WORKSPACE_NOT_FOUND", "Workspace not found.");
+            ?? throw ApiException.NotFound("WORKSPACE_NOT_FOUND", BackendMessages.WorkspaceNotFound);
 
         string nextCode;
         do

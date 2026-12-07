@@ -23,7 +23,8 @@ public sealed class ApiExceptionMiddleware(
                 throw;
             }
 
-            await WriteErrorAsync(context, ex.StatusCode, ex.ToErrorResponse());
+            var locale = LocaleHelper.ResolveRequestLocale(context);
+            await WriteErrorAsync(context, ex.StatusCode, ex.ToErrorResponse(locale));
         }
         catch (BadHttpRequestException ex)
         {
@@ -33,10 +34,7 @@ public sealed class ApiExceptionMiddleware(
             }
 
             logger.LogWarning(ex, "Bad HTTP request");
-            await WriteErrorAsync(
-                context,
-                StatusCodes.Status400BadRequest,
-                new ApiErrorResponse(new ApiErrorBody("BAD_REQUEST", ex.Message)));
+            await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "BAD_REQUEST", BackendMessages.BadRequest);
         }
         catch (JsonException ex)
         {
@@ -46,10 +44,7 @@ public sealed class ApiExceptionMiddleware(
             }
 
             logger.LogWarning(ex, "Invalid JSON payload");
-            await WriteErrorAsync(
-                context,
-                StatusCodes.Status400BadRequest,
-                new ApiErrorResponse(new ApiErrorBody("VALIDATION_ERROR", "Malformed or invalid JSON payload.")));
+            await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "VALIDATION_ERROR", BackendMessages.InvalidJson);
         }
         catch (Exception ex)
         {
@@ -59,12 +54,13 @@ public sealed class ApiExceptionMiddleware(
             }
 
             logger.LogError(ex, "Unhandled exception while processing {Method} {Path}", context.Request.Method, context.Request.Path);
-            await WriteErrorAsync(
-                context,
-                StatusCodes.Status500InternalServerError,
-                new ApiErrorResponse(new ApiErrorBody("INTERNAL_SERVER_ERROR", "An unexpected error occurred.")));
+            await WriteErrorAsync(context, StatusCodes.Status500InternalServerError, "INTERNAL_SERVER_ERROR", BackendMessages.UnexpectedError);
         }
     }
+
+    private Task WriteErrorAsync(HttpContext context, int statusCode, string code, BackendMessage message)
+        => WriteErrorAsync(context, statusCode, new ApiErrorResponse(
+            new ApiErrorBody(code, message.In(LocaleHelper.ResolveRequestLocale(context)))));
 
     private Task WriteErrorAsync(HttpContext context, int statusCode, ApiErrorResponse payload)
     {

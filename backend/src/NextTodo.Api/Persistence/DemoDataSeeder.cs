@@ -15,6 +15,7 @@ public sealed class DemoDataSeeder(
 
     public async Task SeedIfEmptyAsync(CancellationToken cancellationToken = default)
     {
+        await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
         if (await db.Users.AnyAsync(cancellationToken))
         {
             return;
@@ -22,14 +23,13 @@ public sealed class DemoDataSeeder(
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
 
-        await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
-
         var alex = new User
         {
             Id = Guid.NewGuid(),
             Email = "alex@nexttodo.dev",
             DisplayName = "Alex Chen",
             AvatarColor = "#4F46E5",
+            Locale = "zh-CN",
             CreatedAt = now.AddDays(-14)
         };
         alex.PasswordHash = passwordHasher.HashPassword(alex, DemoPassword);
@@ -40,6 +40,7 @@ public sealed class DemoDataSeeder(
             Email = "maya@nexttodo.dev",
             DisplayName = "Maya Lin",
             AvatarColor = "#10B981",
+            Locale = "zh-CN",
             CreatedAt = now.AddDays(-12)
         };
         maya.PasswordHash = passwordHasher.HashPassword(maya, DemoPassword);
@@ -47,7 +48,7 @@ public sealed class DemoDataSeeder(
         var workspace = new Workspace
         {
             Id = Guid.NewGuid(),
-            Name = "NextTodo Team",
+            Name = "NextTodo 团队",
             InviteCode = DemoWorkspaceInviteCode,
             CreatedByUserId = alex.Id,
             CreatedAt = now.AddDays(-14)
@@ -75,9 +76,9 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
-            Name = "Product Launch",
+            Name = "产品发布",
             Color = "#4F46E5",
-            Description = "Q4 launch milestones, release readiness, and customer messaging.",
+            Description = "第四季度发布里程碑、上线准备和客户沟通。",
             SortOrder = 0,
             IsArchived = false,
             CreatedByUserId = alex.Id,
@@ -88,9 +89,9 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
-            Name = "Design System",
+            Name = "设计系统",
             Color = "#EC4899",
-            Description = "Typography scale, color tokens, and keyboard-first interactions.",
+            Description = "字号规范、颜色变量和键盘交互。",
             SortOrder = 1,
             IsArchived = false,
             CreatedByUserId = alex.Id,
@@ -101,9 +102,9 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
-            Name = "Engineering",
+            Name = "工程研发",
             Color = "#0EA5E9",
-            Description = "Backend reliability, SQLite durability, and test automation.",
+            Description = "后端可靠性、SQLite 数据持久性和自动化测试。",
             SortOrder = 2,
             IsArchived = false,
             CreatedByUserId = alex.Id,
@@ -114,8 +115,8 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
-            Name = "frontend",
-            NormalizedName = "frontend",
+            Name = "前端",
+            NormalizedName = "前端",
             Color = "#8B5CF6",
             CreatedAt = now.AddDays(-10)
         };
@@ -124,8 +125,8 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
-            Name = "backend",
-            NormalizedName = "backend",
+            Name = "后端",
+            NormalizedName = "后端",
             Color = "#0EA5E9",
             CreatedAt = now.AddDays(-10)
         };
@@ -134,8 +135,8 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
-            Name = "urgent-fix",
-            NormalizedName = "urgent-fix",
+            Name = "紧急修复",
+            NormalizedName = "紧急修复",
             Color = "#EF4444",
             CreatedAt = now.AddDays(-10)
         };
@@ -144,8 +145,8 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
-            Name = "docs",
-            NormalizedName = "docs",
+            Name = "文档",
+            NormalizedName = "文档",
             Color = "#10B981",
             CreatedAt = now.AddDays(-10)
         };
@@ -155,8 +156,8 @@ public sealed class DemoDataSeeder(
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
             ProjectId = null,
-            Title = "Review customer onboarding interview notes",
-            Description = "### Key themes to synthesize\n- Time-to-first-task should stay under 30 seconds\n- Highlight keyboard shortcuts (`N`, `Ctrl+K`, `V`)\n- Document recurring task expectations",
+            Title = "整理客户上手访谈记录",
+            Description = "### 重点整理\n- 将创建首个任务的时间控制在 30 秒内\n- 突出键盘快捷键（`N`、`Ctrl+K`、`V`）\n- 记录用户对重复任务的需求",
             Status = TodoTaskStatus.Todo,
             Priority = TaskPriority.Medium,
             Position = 0,
@@ -171,8 +172,8 @@ public sealed class DemoDataSeeder(
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
             ProjectId = null,
-            Title = "Draft beta changelog announcement",
-            Description = "Summarize smart views, Kanban drag-and-drop, and workspace role controls.",
+            Title = "起草测试版更新公告",
+            Description = "概述智能视图、看板拖放和工作区成员权限。",
             Status = TodoTaskStatus.Todo,
             Priority = TaskPriority.Low,
             Position = 1,
@@ -187,8 +188,8 @@ public sealed class DemoDataSeeder(
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
             ProjectId = projectLaunch.Id,
-            Title = "Weekly team sprint sync",
-            Description = "Prepare agenda before standup:\n1. Shipped highlights\n2. Active blockers\n3. Priorities for next week",
+            Title = "团队每周迭代例会",
+            Description = "会前准备议程：\n1. 本周交付亮点\n2. 当前阻碍\n3. 下周重点",
             Status = TodoTaskStatus.Todo,
             Priority = TaskPriority.Medium,
             Position = 2,
@@ -207,8 +208,8 @@ public sealed class DemoDataSeeder(
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
             ProjectId = projectEng.Id,
-            Title = "Verify SQLite WAL checkpoint and backup flow",
-            Description = "Confirm `PRAGMA foreign_keys=ON` and WAL journal behavior under concurrent writes.",
+            Title = "验证 SQLite WAL 检查点与备份流程",
+            Description = "确认 `PRAGMA foreign_keys=ON` 生效，并检查并发写入时 WAL 日志的行为。",
             Status = TodoTaskStatus.Todo,
             Priority = TaskPriority.High,
             Position = 3,
@@ -224,8 +225,8 @@ public sealed class DemoDataSeeder(
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
             ProjectId = projectEng.Id,
-            Title = "Prepare production environment checklist",
-            Description = "- Rotate `Jwt__SigningKey`\n- Disable `Seed__EnableDemoData`\n- Configure production `Cors__AllowedOrigins`",
+            Title = "准备生产环境检查清单",
+            Description = "- 轮换 `Jwt__SigningKey`\n- 关闭 `Seed__EnableDemoData`\n- 配置生产环境的 `Cors__AllowedOrigins`",
             Status = TodoTaskStatus.Todo,
             Priority = TaskPriority.High,
             Position = 4,
@@ -242,8 +243,8 @@ public sealed class DemoDataSeeder(
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
             ProjectId = projectLaunch.Id,
-            Title = "Finalize launch landing page copy",
-            Description = "## Final QA checklist\n- Hero headline clarity\n- Dark mode screenshot contrast\n- Pricing & team workspace FAQ",
+            Title = "定稿发布落地页文案",
+            Description = "## 最终验收清单\n- 首屏标题清晰易懂\n- 深色模式截图对比度达标\n- 确认定价和团队工作区常见问题",
             Status = TodoTaskStatus.InProgress,
             Priority = TaskPriority.Urgent,
             Position = 0,
@@ -261,8 +262,8 @@ public sealed class DemoDataSeeder(
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
             ProjectId = projectDesign.Id,
-            Title = "Refine dark mode hairline borders and focus rings",
-            Description = "Check WCAG AA contrast on `#0D0F12` canvas and `#14171D` elevated panels.",
+            Title = "优化深色模式的细边框和焦点轮廓",
+            Description = "检查 `#0D0F12` 背景和 `#14171D` 面板的对比度是否符合 WCAG AA。",
             Status = TodoTaskStatus.InProgress,
             Priority = TaskPriority.Medium,
             Position = 1,
@@ -278,8 +279,8 @@ public sealed class DemoDataSeeder(
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
             ProjectId = projectDesign.Id,
-            Title = "Establish typography scale & spacing tokens",
-            Description = "Defined tabular numerals for counters and due dates across sidebar and board cards.",
+            Title = "制定字号层级和间距规范",
+            Description = "侧栏和看板卡片的计数与截止日期统一使用等宽数字。",
             Status = TodoTaskStatus.Done,
             Priority = TaskPriority.Medium,
             Position = 0,
@@ -296,8 +297,8 @@ public sealed class DemoDataSeeder(
             Id = Guid.NewGuid(),
             WorkspaceId = workspace.Id,
             ProjectId = projectEng.Id,
-            Title = "Set up CI build and integration test pipeline",
-            Description = "Automated backend API integration tests and frontend typecheck verification.",
+            Title = "搭建 CI 构建和集成测试流程",
+            Description = "自动运行后端 API 集成测试和前端类型检查。",
             Status = TodoTaskStatus.Done,
             Priority = TaskPriority.High,
             Position = 1,
@@ -315,7 +316,7 @@ public sealed class DemoDataSeeder(
             {
                 Id = Guid.NewGuid(),
                 TaskId = taskRecurring.Id,
-                Title = "Collect shipped demo highlights",
+                Title = "汇总已交付的演示亮点",
                 IsCompleted = true,
                 Position = 0,
                 CreatedAt = now.AddDays(-2)
@@ -324,7 +325,7 @@ public sealed class DemoDataSeeder(
             {
                 Id = Guid.NewGuid(),
                 TaskId = taskRecurring.Id,
-                Title = "Review active sprint blockers",
+                Title = "梳理当前迭代的阻碍",
                 IsCompleted = false,
                 Position = 1,
                 CreatedAt = now.AddDays(-2)
@@ -333,7 +334,7 @@ public sealed class DemoDataSeeder(
             {
                 Id = Guid.NewGuid(),
                 TaskId = taskRecurring.Id,
-                Title = "Share action items in team channel",
+                Title = "在团队频道分享行动项",
                 IsCompleted = false,
                 Position = 2,
                 CreatedAt = now.AddDays(-2)
@@ -342,7 +343,7 @@ public sealed class DemoDataSeeder(
             {
                 Id = Guid.NewGuid(),
                 TaskId = taskDueReminder.Id,
-                Title = "Proofread hero headline and subcopy",
+                Title = "校对首屏标题和副文案",
                 IsCompleted = true,
                 Position = 0,
                 CreatedAt = now.AddDays(-3)
@@ -351,7 +352,7 @@ public sealed class DemoDataSeeder(
             {
                 Id = Guid.NewGuid(),
                 TaskId = taskDueReminder.Id,
-                Title = "Verify mobile viewport screenshots",
+                Title = "核对移动端截图",
                 IsCompleted = true,
                 Position = 1,
                 CreatedAt = now.AddDays(-2)
@@ -360,7 +361,7 @@ public sealed class DemoDataSeeder(
             {
                 Id = Guid.NewGuid(),
                 TaskId = taskDueReminder.Id,
-                Title = "Get final sign-off from Maya",
+                Title = "请 Maya 做最终确认",
                 IsCompleted = false,
                 Position = 2,
                 CreatedAt = now.AddDays(-1)
@@ -369,7 +370,7 @@ public sealed class DemoDataSeeder(
             {
                 Id = Guid.NewGuid(),
                 TaskId = taskDone1.Id,
-                Title = "Audit light and dark contrast ratios",
+                Title = "检查浅色和深色模式的对比度",
                 IsCompleted = true,
                 Position = 0,
                 CreatedAt = now.AddDays(-5)
@@ -399,8 +400,11 @@ public sealed class DemoDataSeeder(
                 UserId = maya.Id,
                 TaskId = taskUpcomingDesign.Id,
                 Type = NotificationType.TaskAssigned,
-                Title = "Alex Chen assigned you a task",
+                Title = "Alex Chen 给你指派了任务",
                 Message = taskUpcomingDesign.Title,
+                ActorDisplayName = alex.DisplayName,
+                TaskTitle = taskUpcomingDesign.Title,
+                HasDueAt = null,
                 IsRead = false,
                 CreatedAt = now.AddHours(-5)
             }
