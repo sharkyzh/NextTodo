@@ -1,14 +1,16 @@
 # NextTodo
 
-NextTodo 是面向小团队的轻量协作待办应用。前端（`frontend/`）使用 **React 19、TypeScript、Vite 和 Tailwind CSS**，后端（`backend/`）使用 **.NET 11、ASP.NET Core、EF Core 和 SQLite**。前后端共享 `contracts/api.ts` 中定义的 API 契约。
+NextTodo 是面向小团队的轻量协作待办应用。前端（`frontend/`）使用 **React 19、TypeScript、Vite、Tailwind CSS 4 和基于 Radix UI 的 shadcn/ui**，后端（`backend/`）使用 **.NET 11、ASP.NET Core、EF Core 和 SQLite**。前后端共享 `contracts/api.ts` 中定义的 API 契约。
 
 ## 功能
 
 - **团队工作区与权限**　支持邮箱和密码登录、多工作区切换、邀请码加入、管理员与成员权限，以及将任务指派给成员。登录使用 `HttpOnly` JWT Cookie，并通过请求头防护 CSRF。
-- **智能视图与筛选**　提供收件箱、今天、即将到来、全部和已完成视图，按本地时区划分日期，实时更新任务数量并标记逾期。支持项目、标签、负责人、优先级和状态筛选，可用 `Ctrl/Cmd+K` 全局搜索。
-- **列表与看板**　可在列表的同一状态组内拖放排序，也可在看板的待办、进行中和已完成列之间拖动任务。
-- **任务详情**　支持安全渲染的 Markdown 笔记、编辑和预览、可勾选和排序的子任务、优先级与截止时间。重复任务在完成后按天、周或月生成下一次任务。提醒可在应用内通知中心查看或稍后提醒，也可开启浏览器桌面通知。
-- **界面与快捷键**　界面参考 Things 3 和 Linear，支持浅色、深色及跟随系统主题，适配桌面和移动端。常用快捷键包括 `N`、`Ctrl/Cmd+K`、`1`–`5`、`V` 和 `Esc`。
+- **智能视图与筛选**　提供收件箱、今天、即将到来、全部和已完成视图，按本地时区划分日期，实时更新任务数量并标记逾期。支持项目、标签、负责人、优先级和状态筛选。
+- **列表与看板**　可在列表的同一状态组内拖放排序，也可在看板的待办、进行中和已完成列之间拖动任务。应用会记住每个工作区上次使用的视图。
+- **任务详情**　支持编辑和安全预览 Markdown 笔记、勾选和排序子任务，以及设置优先级。可使用日历选择截止时间、提醒时间和重复结束日期。编辑具体时间后，点击「确定」应用。快速添加和看板内新建任务时，也可指定截止日期与时间。重复任务在完成后按天、周或月生成下一次任务。
+- **提醒与通知**　可在通知中心查看提醒、标记已读或稍后提醒。在 HTTPS 或 localhost 页面授予浏览器通知权限后，可开启桌面通知。
+- **语言与外观**　默认使用简体中文，可在「设置」中切换至英文。登录后，语言偏好随账号同步。设置页还提供浅色、深色、跟随系统三种模式和四套配色。任务详情可选居中弹窗或右侧面板，以及标准或加宽布局。
+- **界面与快捷键**　界面参考 Things 3 和 Linear，适配桌面和移动端。按 `N` 打开快速添加，按 `Ctrl/Cmd+K` 搜索任务或执行命令，按 `1`–`5` 切换智能视图，按 `V` 切换列表和看板，按 `Esc` 关闭当前面板。
 
 ## 环境要求
 
@@ -24,7 +26,7 @@ NextTodo 是面向小团队的轻量协作待办应用。前端（`frontend/`）
 dotnet run --project backend/src/NextTodo.Api
 
 # 终端 2：安装前端依赖并启动 Vite
-pnpm --dir frontend install
+pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend dev
 ```
 
@@ -44,6 +46,12 @@ Vite 将 `/api` 请求代理到 `http://localhost:5180`。启动后打开 [NextT
 ### 重新初始化本地演示数据
 
 使用默认 SQLite 路径时，先关闭后端，再将 `backend/src/NextTodo.Api/data/` 整个目录移到备份位置。这样可以一起保留 `nexttodo.db` 和 SQLite 的日志文件。重新启动后端后，应用会创建新库并写入演示数据。切换后请重新登录。
+
+## 前端组件
+
+按钮、对话框、抽屉和下拉选择等通用控件通过 `@/components/ui` 引用。命令面板使用 cmdk，日期控件使用 React DayPicker，操作提示使用 Sonner。[组件源码](frontend/src/components/ui)
+
+组件配置记录了 shadcn/ui 的路径别名和样式入口。浅色、深色及四套配色的 CSS 变量集中在全局样式中。[组件配置](frontend/components.json) · [全局样式](frontend/src/index.css)
 
 ## 构建与测试
 

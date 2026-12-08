@@ -33,6 +33,15 @@ import {
 import { truncateUtf16Safe } from "@/lib/taskMeta";
 import { ThemeProvider, useTheme } from "@/lib/theme";
 import { ToastProvider, useToast } from "@/components/ui/ToastProvider";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { AuthView } from "@/components/auth/AuthView";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 
@@ -510,11 +519,11 @@ function AppContent() {
 
   if (bootstrapping) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--on-accent)] shadow-[var(--shadow-sm)]">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-background text-text-secondary">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[var(--shadow-sm)]">
           <Check className="h-5 w-5 stroke-[2.75]" />
         </div>
-        <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           {t("app.loading")}
         </div>
@@ -542,48 +551,58 @@ function AppContent() {
       locale === "zh-CN" ? t("language.switchToEn") : t("language.switchToZh");
 
     return (
-      <div className="relative flex min-h-screen flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 text-center">
+      <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 text-center">
         <div className="absolute right-5 top-5 flex items-center gap-2">
-          <button
-            type="button"
-            disabled={loggingOut}
-            onClick={handleToggleLocale}
-            title={switchLocaleLabel}
-            aria-label={switchLocaleLabel}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Languages className="h-3.5 w-3.5" />
-            <span>
-              {locale === "zh-CN"
-                ? t("language.shortZh")
-                : t("language.shortEn")}
-            </span>
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={loggingOut}
+                onClick={handleToggleLocale}
+                aria-label={switchLocaleLabel}
+                className="text-text-secondary hover:text-foreground"
+              >
+                <Languages className="h-3.5 w-3.5" />
+                <span>
+                  {locale === "zh-CN"
+                    ? t("language.shortZh")
+                    : t("language.shortEn")}
+                </span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{switchLocaleLabel}</TooltipContent>
+          </Tooltip>
 
-          <button
-            type="button"
-            onClick={cycleTheme}
-            title={t("theme.title", { theme: themeLabel })}
-            aria-label={t("theme.switchAria", { theme: themeLabel })}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <ThemeIcon className="h-3.5 w-3.5" />
-            <span>{themeLabel}</span>
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={cycleTheme}
+                aria-label={t("theme.switchAria", { theme: themeLabel })}
+                className="text-text-secondary hover:text-foreground"
+              >
+                <ThemeIcon className="h-3.5 w-3.5" />
+                <span>{themeLabel}</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("theme.title", { theme: themeLabel })}</TooltipContent>
+          </Tooltip>
         </div>
 
-        <div className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-md)]">
-          <h1 className="text-base font-semibold text-[var(--text-primary)]">
+        <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-md)]">
+          <h1 className="text-base font-semibold text-foreground">
             {t("app.noWorkspacesTitle")}
           </h1>
-          <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
+          <p className="mt-1.5 text-xs text-text-secondary">
             {t("app.noWorkspacesDesc")}
           </p>
-          <button
+          <Button
             type="button"
             disabled={creatingStarter}
             onClick={() => void handleCreateStarterWorkspace()}
-            className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="mt-4 w-full"
           >
             {creatingStarter ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -591,20 +610,20 @@ function AppContent() {
               <Plus className="h-3.5 w-3.5" />
             )}
             {t("app.createWorkspace")}
-          </button>
+          </Button>
 
           <form
             onSubmit={handleJoinStarterWorkspace}
-            className="mt-4 border-t border-[var(--border-subtle)] pt-4 text-left"
+            className="mt-4 border-t border-border pt-4 text-left"
           >
-            <label
+            <Label
               htmlFor="starter-invite-code"
-              className="mb-1.5 block text-[11px] font-medium text-[var(--text-secondary)]"
+              className="mb-1.5 block text-[11px]"
             >
               {t("app.joinByInviteCode")}
-            </label>
+            </Label>
             <div className="flex gap-2">
-              <input
+              <Input
                 id="starter-invite-code"
                 type="text"
                 value={inviteCodeInput}
@@ -612,12 +631,14 @@ function AppContent() {
                   setInviteCodeInput(e.target.value.toUpperCase())
                 }
                 placeholder={t("app.enterInviteCode")}
-                className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs uppercase tracking-wider text-[var(--text-primary)] placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                className="h-8 min-w-0 flex-1 px-2.5 font-mono text-xs uppercase tracking-wider placeholder:font-sans placeholder:normal-case placeholder:tracking-normal"
               />
-              <button
+              <Button
                 type="submit"
+                variant="outline"
+                size="default"
                 disabled={inviteCodeInput.trim().length < 4 || joiningStarter}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                className="shrink-0"
               >
                 {joiningStarter ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -625,20 +646,22 @@ function AppContent() {
                   <UserPlus className="h-3.5 w-3.5" />
                 )}
                 {t("app.join")}
-              </button>
+              </Button>
             </div>
           </form>
 
-          <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
-            <button
+          <div className="mt-4 border-t border-border pt-3">
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               disabled={loggingOut}
               onClick={() => void handleLogout()}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="text-muted-foreground hover:text-destructive"
             >
               <LogOut className="h-3.5 w-3.5" />
               {t("app.signOut")}
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -667,9 +690,11 @@ export function App() {
   return (
     <I18nProvider>
       <ThemeProvider>
-        <ToastProvider>
-          <AppContent />
-        </ToastProvider>
+        <TooltipProvider delayDuration={300}>
+          <ToastProvider>
+            <AppContent />
+          </ToastProvider>
+        </TooltipProvider>
       </ThemeProvider>
     </I18nProvider>
   );

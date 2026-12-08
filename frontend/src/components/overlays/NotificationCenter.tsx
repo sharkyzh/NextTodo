@@ -1,3 +1,8 @@
+import { useEffect, useRef } from "react";
+import {
+  Dialog as DialogPrimitive,
+  VisuallyHidden,
+} from "radix-ui";
 import type { NotificationDto } from "@contracts/api";
 import {
   AlarmClock,
@@ -9,8 +14,30 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+} from "@/components/ui/popover";
+import { Separator } from "@/components/ui/separator";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { formatRelativeTime } from "@/lib/dates";
+import {
+  isFocusableLiveElement,
+  resolveFocusTarget,
+  restoreFocusIfLost,
+  type FocusTargetResolver,
+} from "@/lib/focusRestore";
 import { formatNotificationContent, useI18n } from "@/lib/i18n";
+import { isSonnerToastEvent } from "@/lib/radix";
+import { useIsDesktop } from "@/lib/useMediaQuery";
+import { cn } from "@/lib/utils";
 
 interface NotificationCenterProps {
   open: boolean;
@@ -19,6 +46,9 @@ interface NotificationCenterProps {
   desktopEnabled: boolean;
   desktopSupported: boolean;
   desktopPermission: NotificationPermission | "insecure" | "unsupported";
+  anchorEl?: HTMLElement | null;
+  sidebarCollapsedDesktop?: boolean;
+  returnFocusTo?: FocusTargetResolver;
   onClose: () => void;
   onToggleDesktop: () => Promise<void>;
   onMarkRead: (notificationId: string) => Promise<void>;
@@ -37,6 +67,9 @@ export function NotificationCenter({
   desktopEnabled,
   desktopSupported,
   desktopPermission,
+  anchorEl = null,
+  sidebarCollapsedDesktop = false,
+  returnFocusTo,
   onClose,
   onToggleDesktop,
   onMarkRead,
@@ -45,206 +78,387 @@ export function NotificationCenter({
   onSnoozeNotificationTask,
 }: NotificationCenterProps) {
   const { locale, t } = useI18n();
+  const isDesktopViewport = useIsDesktop();
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const isOpenRef = useRef(open);
+  isOpenRef.current = open;
+  const skipRestoreFocusRef = useRef(false);
 
-  if (!open) return null;
+  if (open && !wasOpenRef.current) {
+    skipRestoreFocusRef.current = false;
+    const active =
+      typeof document !== "undefined" ? document.activeElement : null;
+    openerRef.current = isFocusableLiveElement(active) ? active : null;
+  }
+  wasOpenRef.current = open;
 
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("notifications.dialogAria")}
-      className="fixed inset-0 z-50 flex items-end justify-start bg-black/25 p-3 sm:items-end sm:p-4 lg:pl-[268px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="animate-scale-in flex max-h-[75vh] w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-lg)]">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Bell className="h-4 w-4 text-[var(--accent)]" />
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              {t("notifications.title")}
-            </h2>
-            {unreadCount > 0 && (
-              <span className="tabular-nums rounded-full bg-[var(--accent-soft)] px-1.5 py-0.25 text-[10px] font-semibold text-[var(--accent)]">
-                {t("notifications.unreadCount", { count: unreadCount })}
-              </span>
-            )}
-          </div>
+  const useAnchoredPopover = Boolean(
+    anchorEl &&
+      anchorEl.isConnected &&
+      !sidebarCollapsedDesktop &&
+      isDesktopViewport,
+  );
 
-          <div className="flex items-center gap-1">
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={() => void onMarkAllRead()}
-                title={t("notifications.markAllReadTitle")}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)]"
-              >
-                <CheckCheck className="h-3.5 w-3.5" />
-                {t("notifications.allRead")}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t("notifications.closeAria")}
-              className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+  const prevUseAnchoredPopoverRef = useRef(useAnchoredPopover);
+  const suppressOutsideCloseRef = useRef(false);
+  if (open && prevUseAnchoredPopoverRef.current !== useAnchoredPopover) {
+    suppressOutsideCloseRef.current = true;
+  }
+  prevUseAnchoredPopoverRef.current = useAnchoredPopover;
 
-        {/* Desktop notifications bar */}
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2 text-xs">
-          <div className="flex shrink-0 items-center gap-1.5 text-[var(--text-secondary)]">
-            {desktopEnabled && desktopPermission === "granted" ? (
-              <BellRing className="h-3.5 w-3.5 text-[var(--accent)]" />
-            ) : (
-              <BellOff className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-            )}
-            <span>{t("notifications.desktopAlerts")}</span>
-          </div>
+  useEffect(() => {
+    if (!suppressOutsideCloseRef.current) return;
+    const rafId = window.requestAnimationFrame(() => {
+      suppressOutsideCloseRef.current = false;
+    });
+    const timerId = window.setTimeout(() => {
+      suppressOutsideCloseRef.current = false;
+    }, 60);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [useAnchoredPopover, open]);
 
-          {!desktopSupported ? (
-            <span className="text-right text-[11px] text-[var(--text-muted)]">
-              {t(
-                desktopPermission === "insecure"
-                  ? "notifications.secureContextRequired"
-                  : "notifications.unsupported",
-              )}
-            </span>
-          ) : desktopPermission === "denied" ? (
-            <span className="text-right text-[11px] text-[var(--danger)]">
-              {t("notifications.blockedInBrowser")}
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void onToggleDesktop()}
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                desktopEnabled && desktopPermission === "granted"
-                  ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                  : "border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-              }`}
-            >
-              {desktopEnabled && desktopPermission === "granted"
-                ? t("notifications.enabled")
-                : t("notifications.enable")}
-            </button>
+  const handleCloseAutoFocus = (event: Event) => {
+    if (isOpenRef.current) {
+      // Unmounting one presentation layer during a live Popover <-> Sheet switch
+      // while NotificationCenter stays open must not steal focus outside.
+      event.preventDefault();
+      return;
+    }
+    if (skipRestoreFocusRef.current) {
+      skipRestoreFocusRef.current = false;
+      event.preventDefault();
+      return;
+    }
+    const target = resolveFocusTarget([
+      returnFocusTo,
+      useAnchoredPopover ? anchorEl : null,
+      openerRef.current,
+      anchorEl,
+    ]);
+    if (target) {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+    }
+  };
+
+  const handleJump = (item: NotificationDto) => {
+    if (item.taskId) {
+      skipRestoreFocusRef.current = true;
+    }
+    void Promise.resolve(onJumpToTask(item))
+      .catch(() => {
+        // Error notification is handled by caller; restore focus below if no dialog took over.
+      })
+      .finally(() => {
+        if (item.taskId && !isOpenRef.current) {
+          restoreFocusIfLost([
+            returnFocusTo,
+            useAnchoredPopover ? anchorEl : null,
+            openerRef.current,
+            anchorEl,
+          ]);
+        }
+      });
+  };
+
+  const panelBody = (
+    <div className="flex max-h-full min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Header */}
+      <div className="flex shrink-0 items-center justify-between px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Bell className="h-4 w-4 text-primary" />
+          <h2 className="text-sm font-semibold text-foreground">
+            {t("notifications.title")}
+          </h2>
+          {unreadCount > 0 && (
+            <Badge variant="brand" className="tabular-nums font-semibold">
+              {t("notifications.unreadCount", { count: unreadCount })}
+            </Badge>
           )}
         </div>
 
-        {/* List */}
-        <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]">
-          {notifications.length === 0 ? (
-            <div className="px-6 py-10 text-center">
-              <Bell className="mx-auto mb-2 h-6 w-6 text-[var(--text-muted)] opacity-60" />
-              <p className="text-xs font-medium text-[var(--text-primary)]">
-                {t("notifications.emptyTitle")}
-              </p>
-              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                {t("notifications.emptyDesc")}
-              </p>
-            </div>
-          ) : (
-            notifications.map((item) => {
-              const Icon =
-                item.type === "reminder_due" ? AlarmClock : UserCheck;
-              const content = formatNotificationContent(item, t);
-              return (
-                <div
-                  key={item.id}
-                  className={`px-4 py-3 transition-colors ${
-                    item.isRead
-                      ? "bg-[var(--bg-surface)] opacity-75"
-                      : "bg-[var(--accent-soft)]/35"
-                  }`}
+        <div className="flex items-center gap-1">
+          {unreadCount > 0 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => void onMarkAllRead()}
+                  className="text-primary hover:bg-brand-soft hover:text-primary"
                 >
-                  <div className="flex items-start gap-2.5">
-                    <div
-                      className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-                        item.type === "reminder_due"
-                          ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                          : "bg-[var(--accent-soft)] text-[var(--accent)]"
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
+                  <CheckCheck className="h-3.5 w-3.5" />
+                  {t("notifications.allRead")}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("notifications.markAllReadTitle")}</TooltipContent>
+            </Tooltip>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={onClose}
+            aria-label={t("notifications.closeAria")}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
+      <Separator />
+
+      {/* Desktop notifications bar */}
+      <div className="flex shrink-0 items-center justify-between gap-2 bg-sidebar px-4 py-2 text-xs">
+        <div className="flex shrink-0 items-center gap-1.5 text-text-secondary">
+          {desktopEnabled && desktopPermission === "granted" ? (
+            <BellRing className="h-3.5 w-3.5 text-primary" />
+          ) : (
+            <BellOff className="h-3.5 w-3.5 text-muted-foreground" />
+          )}
+          <span>{t("notifications.desktopAlerts")}</span>
+        </div>
+
+        {!desktopSupported ? (
+          <span className="text-right text-[11px] text-muted-foreground">
+            {t(
+              desktopPermission === "insecure"
+                ? "notifications.secureContextRequired"
+                : "notifications.unsupported",
+            )}
+          </span>
+        ) : desktopPermission === "denied" ? (
+          <span className="text-right text-[11px] text-destructive">
+            {t("notifications.blockedInBrowser")}
+          </span>
+        ) : (
+          <Button
+            type="button"
+            variant={
+              desktopEnabled && desktopPermission === "granted"
+                ? "default"
+                : "outline"
+            }
+            size="xs"
+            onClick={() => void onToggleDesktop()}
+            className="rounded-full px-2.5"
+          >
+            {desktopEnabled && desktopPermission === "granted"
+              ? t("notifications.enabled")
+              : t("notifications.enable")}
+          </Button>
+        )}
+      </div>
+
+      <Separator />
+
+      {/* List */}
+      <div className="flex-1 divide-y divide-border overflow-y-auto">
+        {notifications.length === 0 ? (
+          <div className="px-6 py-10 text-center">
+            <Bell className="mx-auto mb-2 h-6 w-6 text-muted-foreground opacity-60" />
+            <p className="text-xs font-medium text-foreground">
+              {t("notifications.emptyTitle")}
+            </p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {t("notifications.emptyDesc")}
+            </p>
+          </div>
+        ) : (
+          notifications.map((item) => {
+            const Icon =
+              item.type === "reminder_due" ? AlarmClock : UserCheck;
+            const content = formatNotificationContent(item, t);
+            return (
+              <div
+                key={item.id}
+                className={cn(
+                  "px-4 py-3 transition-colors",
+                  item.isRead ? "bg-card opacity-75" : "bg-brand-soft/45",
+                )}
+              >
+                <div className="flex items-start gap-2.5">
+                  <div
+                    className={cn(
+                      "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
+                      item.type === "reminder_due"
+                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                        : "bg-brand-soft text-primary",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleJump(item)}
+                        className="text-left text-xs font-semibold text-foreground transition-colors hover:text-primary"
+                      >
+                        {content.title}
+                      </button>
+                      <span className="tabular-nums shrink-0 text-[10px] text-muted-foreground">
+                        {formatRelativeTime(item.createdAt, undefined, locale)}
+                      </span>
                     </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void onJumpToTask(item)}
-                          className="text-left text-xs font-semibold text-[var(--text-primary)] hover:text-[var(--accent)]"
+                    <p className="mt-0.5 text-xs text-text-secondary">
+                      {content.message}
+                    </p>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {item.taskId && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={() => handleJump(item)}
+                          className="h-6 px-2 text-[11px] text-primary hover:text-primary"
                         >
-                          {content.title}
-                        </button>
-                        <span className="tabular-nums shrink-0 text-[10px] text-[var(--text-muted)]">
-                          {formatRelativeTime(item.createdAt, undefined, locale)}
-                        </span>
-                      </div>
+                          {t("notifications.openTask")}
+                        </Button>
+                      )}
 
-                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                        {content.message}
-                      </p>
-
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        {item.taskId && (
-                          <button
-                            type="button"
-                            onClick={() => void onJumpToTask(item)}
-                            className="rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] ring-1 ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)]"
+                      {item.type === "reminder_due" && item.taskId && (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            onClick={() =>
+                              void onSnoozeNotificationTask(item.taskId!, 15)
+                            }
+                            className="h-6 px-2 text-[11px] font-normal text-text-secondary"
                           >
-                            {t("notifications.openTask")}
-                          </button>
-                        )}
-
-                        {item.type === "reminder_due" && item.taskId && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void onSnoozeNotificationTask(item.taskId!, 15)
-                              }
-                              className="rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)]"
-                            >
-                              {t("notifications.snooze15m")}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void onSnoozeNotificationTask(item.taskId!, 60)
-                              }
-                              className="rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)]"
-                            >
-                              {t("notifications.snooze1h")}
-                            </button>
-                          </>
-                        )}
-
-                        {!item.isRead && (
-                          <button
-                            type="button"
-                            onClick={() => void onMarkRead(item.id)}
-                            title={t("notifications.markReadTitle")}
-                            className="ml-auto inline-flex items-center gap-0.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                            {t("notifications.snooze15m")}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            onClick={() =>
+                              void onSnoozeNotificationTask(item.taskId!, 60)
+                            }
+                            className="h-6 px-2 text-[11px] font-normal text-text-secondary"
                           >
-                            <Check className="h-3 w-3" />
-                            {t("notifications.read")}
-                          </button>
-                        )}
-                      </div>
+                            {t("notifications.snooze1h")}
+                          </Button>
+                        </>
+                      )}
+
+                      {!item.isRead && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => void onMarkRead(item.id)}
+                              className="ml-auto h-6 gap-0.5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                            >
+                              <Check className="h-3 w-3" />
+                              {t("notifications.read")}
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {t("notifications.markReadTitle")}
+                          </TooltipContent>
+                        </Tooltip>
+                      )}
                     </div>
                   </div>
                 </div>
-              );
-            })
-          )}
-        </div>
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
+  );
+
+  if (useAnchoredPopover && anchorEl) {
+    return (
+      <Popover
+        open={open}
+        modal={false}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) onClose();
+        }}
+      >
+        <PopoverAnchor virtualRef={{ current: anchorEl }} />
+        <PopoverContent
+          side="right"
+          align="end"
+          sideOffset={12}
+          collisionPadding={12}
+          aria-label={t("notifications.dialogAria")}
+          onPointerDownOutside={(event) => {
+            if (isSonnerToastEvent(event) || suppressOutsideCloseRef.current) {
+              event.preventDefault();
+            }
+          }}
+          onInteractOutside={(event) => {
+            if (isSonnerToastEvent(event) || suppressOutsideCloseRef.current) {
+              event.preventDefault();
+            }
+          }}
+          onFocusOutside={(event) => {
+            if (isSonnerToastEvent(event) || suppressOutsideCloseRef.current) {
+              event.preventDefault();
+            }
+          }}
+          onCloseAutoFocus={handleCloseAutoFocus}
+          className="flex max-h-[75vh] w-[360px] flex-col overflow-hidden rounded-2xl p-0"
+        >
+          {panelBody}
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
+  return (
+    <DialogPrimitive.Root
+      open={open}
+      modal={false}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <DialogPrimitive.Portal>
+        <div
+          aria-hidden="true"
+          onClick={onClose}
+          className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px]"
+        />
+        <DialogPrimitive.Content
+          aria-label={t("notifications.dialogAria")}
+          aria-describedby={undefined}
+          onPointerDownOutside={(event) => {
+            if (isSonnerToastEvent(event) || suppressOutsideCloseRef.current) {
+              event.preventDefault();
+            }
+          }}
+          onInteractOutside={(event) => {
+            if (isSonnerToastEvent(event) || suppressOutsideCloseRef.current) {
+              event.preventDefault();
+            }
+          }}
+          onFocusOutside={(event) => {
+            if (isSonnerToastEvent(event) || suppressOutsideCloseRef.current) {
+              event.preventDefault();
+            }
+          }}
+          onCloseAutoFocus={handleCloseAutoFocus}
+          className="fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-sm flex-col overflow-hidden rounded-l-2xl border-l border-border bg-card text-card-foreground shadow-[var(--shadow-lg)] outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right"
+        >
+          <VisuallyHidden.Root>
+            <DialogPrimitive.Title>
+              {t("notifications.dialogAria")}
+            </DialogPrimitive.Title>
+          </VisuallyHidden.Root>
+          {panelBody}
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

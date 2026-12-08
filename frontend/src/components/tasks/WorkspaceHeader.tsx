@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import type {
   ProjectDto,
   TagDto,
@@ -13,12 +14,28 @@ import {
   Plus,
   RotateCcw,
 } from "lucide-react";
+import { Avatar } from "@/components/ui/Avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
 import {
   getPriorityOptions,
   getSmartViewMeta,
   getStatusMeta,
 } from "@/lib/taskMeta";
+import { cn } from "@/lib/utils";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
 export type DisplayMode = "list" | "board";
@@ -37,6 +54,8 @@ export const EMPTY_TASK_FILTERS: TaskFilters = {
   tagId: "",
 };
 
+const ALL_SENTINEL = "__all__";
+
 interface WorkspaceHeaderProps {
   navigation: NavigationSelection;
   activeProject: ProjectDto | null;
@@ -51,6 +70,8 @@ interface WorkspaceHeaderProps {
   onChangeFilters: (next: TaskFilters) => void;
   onNewTaskClick: () => void;
   onOpenMobileSidebar: () => void;
+  mobileMenuTriggerRef?: Ref<HTMLButtonElement>;
+  expandSidebarTriggerRef?: Ref<HTMLButtonElement>;
 }
 
 export function WorkspaceHeader({
@@ -67,6 +88,8 @@ export function WorkspaceHeader({
   onChangeFilters,
   onNewTaskClick,
   onOpenMobileSidebar,
+  mobileMenuTriggerRef,
+  expandSidebarTriggerRef,
 }: WorkspaceHeaderProps) {
   const { locale, t } = useI18n();
   const priorityOptions = getPriorityOptions(locale);
@@ -97,29 +120,43 @@ export function WorkspaceHeader({
   ].filter(Boolean).length;
   const hasActiveFilters = activeFilterCount > 0;
 
+  const todoMeta = getStatusMeta("todo", locale);
+  const inProgressMeta = getStatusMeta("in_progress", locale);
+  const doneMeta = getStatusMeta("done", locale);
+
   return (
-    <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-4 pt-3.5 pb-3 backdrop-blur-sm sm:px-6">
+    <header className="shrink-0 border-b border-border bg-background/95 px-4 pt-3.5 pb-3 backdrop-blur-sm sm:px-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
-          <button
-            type="button"
+          <Button
+            ref={mobileMenuTriggerRef}
+            variant="outline"
+            size="icon-sm"
+            data-viewport-only="mobile"
             onClick={onOpenMobileSidebar}
             aria-label={t("header.openNavAria")}
-            className="mt-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] lg:hidden"
+            className="mt-0.5 lg:hidden"
           >
             <Menu className="h-4 w-4" />
-          </button>
+          </Button>
 
           {sidebarCollapsedDesktop && (
-            <button
-              type="button"
-              onClick={onExpandDesktopSidebar}
-              title={t("header.expandSidebar")}
-              aria-label={t("header.expandSidebar")}
-              className="mt-0.5 hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:inline-flex"
-            >
-              <PanelLeftOpen className="h-4 w-4" />
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  ref={expandSidebarTriggerRef}
+                  variant="outline"
+                  size="icon-sm"
+                  data-viewport-only="desktop"
+                  onClick={onExpandDesktopSidebar}
+                  aria-label={t("header.expandSidebar")}
+                  className="mt-0.5 hidden lg:inline-flex"
+                >
+                  <PanelLeftOpen className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("header.expandSidebar")}</TooltipContent>
+            </Tooltip>
           )}
 
           <div className="min-w-0">
@@ -130,14 +167,14 @@ export function WorkspaceHeader({
                   style={{ backgroundColor: activeProject.color }}
                 />
               )}
-              <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+              <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">
                 {title}
               </h1>
-              <span className="tabular-nums rounded-full bg-[var(--bg-hover)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+              <Badge variant="muted" className="tabular-nums text-[11px]">
                 {taskCount}
-              </span>
+              </Badge>
             </div>
-            <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
               {description}
             </p>
           </div>
@@ -148,137 +185,240 @@ export function WorkspaceHeader({
           <div
             role="group"
             aria-label={t("header.viewModeAria")}
-            className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-0.5"
+            className="inline-flex rounded-lg border border-border bg-sidebar p-0.5"
           >
-            <button
-              type="button"
-              onClick={() => onChangeDisplayMode("list")}
-              title={t("header.listViewTitle")}
-              aria-pressed={displayMode === "list"}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
-                displayMode === "list"
-                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <List className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t("header.list")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeDisplayMode("board")}
-              title={t("header.boardViewTitle")}
-              aria-pressed={displayMode === "board"}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
-                displayMode === "board"
-                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <Kanban className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t("header.board")}</span>
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => onChangeDisplayMode("list")}
+                  aria-label={t("header.list")}
+                  aria-pressed={displayMode === "list"}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    displayMode === "list"
+                      ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
+                      : "text-text-secondary hover:text-foreground",
+                  )}
+                >
+                  <List className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t("header.list")}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{t("header.listViewTitle")}</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => onChangeDisplayMode("board")}
+                  aria-label={t("header.board")}
+                  aria-pressed={displayMode === "board"}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    displayMode === "board"
+                      ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
+                      : "text-text-secondary hover:text-foreground",
+                  )}
+                >
+                  <Kanban className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t("header.board")}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{t("header.boardViewTitle")}</TooltipContent>
+            </Tooltip>
           </div>
 
-          <button
-            type="button"
-            onClick={onNewTaskClick}
-            title={t("header.newTaskTitle")}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] shadow-[var(--shadow-sm)] transition-colors hover:bg-[var(--accent-hover)]"
-          >
-            <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-            <span>{t("header.newTask")}</span>
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button onClick={onNewTaskClick} size="default">
+                <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+                <span>{t("header.newTask")}</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("header.newTaskTitle")}</TooltipContent>
+          </Tooltip>
         </div>
       </div>
 
       {/* Facet filters bar */}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <select
-          aria-label={t("header.filterAssigneeAria")}
-          value={filters.assigneeId}
-          onChange={(e) =>
-            onChangeFilters({ ...filters, assigneeId: e.target.value })
-          }
-          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
-        >
-          <option value="">{t("header.assigneeAll")}</option>
-          <option value="me">{t("header.assignedToMe")}</option>
-          <option value="unassigned">{t("header.unassigned")}</option>
-          {members.map((m) => (
-            <option key={m.userId} value={m.userId}>
-              {m.displayName}
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label={t("header.filterPriorityAria")}
-          value={filters.priority}
-          onChange={(e) =>
+        <Select
+          value={filters.assigneeId || ALL_SENTINEL}
+          onValueChange={(next) =>
             onChangeFilters({
               ...filters,
-              priority: e.target.value as TaskPriority | "",
+              assigneeId: next === ALL_SENTINEL ? "" : next,
             })
           }
-          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
         >
-          <option value="">{t("header.priorityAll")}</option>
-          {priorityOptions.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            size="sm"
+            aria-label={t("header.filterAssigneeAria")}
+            className="min-w-[116px] max-w-[180px] text-text-secondary"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_SENTINEL}>
+              {t("header.assigneeAll")}
+            </SelectItem>
+            <SelectItem value="me">{t("header.assignedToMe")}</SelectItem>
+            <SelectItem value="unassigned">{t("header.unassigned")}</SelectItem>
+            {members.map((m) => (
+              <SelectItem
+                key={m.userId}
+                value={m.userId}
+                textValue={m.displayName}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Avatar
+                    name={m.displayName}
+                    color={m.avatarColor}
+                    size="xs"
+                    aria-hidden="true"
+                    className="h-4 w-4 text-[9px]"
+                  />
+                  <span className="truncate">{m.displayName}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select
+          value={filters.priority || ALL_SENTINEL}
+          onValueChange={(next) =>
+            onChangeFilters({
+              ...filters,
+              priority: (next === ALL_SENTINEL ? "" : next) as
+                | TaskPriority
+                | "",
+            })
+          }
+        >
+          <SelectTrigger
+            size="sm"
+            aria-label={t("header.filterPriorityAria")}
+            className="min-w-[112px] text-text-secondary"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_SENTINEL}>
+              {t("header.priorityAll")}
+            </SelectItem>
+            {priorityOptions.map((p) => (
+              <SelectItem key={p.value} value={p.value}>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: p.dotColor }}
+                  />
+                  <span>{p.label}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
         {!isCompletedView && (
-          <select
-            aria-label={t("header.filterStatusAria")}
-            value={filters.status}
-            onChange={(e) =>
+          <Select
+            value={filters.status || ALL_SENTINEL}
+            onValueChange={(next) =>
               onChangeFilters({
                 ...filters,
-                status: e.target.value as TaskStatus | "",
+                status: (next === ALL_SENTINEL ? "" : next) as TaskStatus | "",
               })
             }
-            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
           >
-            <option value="">{t("header.statusAll")}</option>
-            <option value="todo">{getStatusMeta("todo", locale).label}</option>
-            <option value="in_progress">
-              {getStatusMeta("in_progress", locale).label}
-            </option>
-            {displayMode === "board" && (
-              <option value="done">{getStatusMeta("done", locale).label}</option>
-            )}
-          </select>
+            <SelectTrigger
+              size="sm"
+              aria-label={t("header.filterStatusAria")}
+              className="min-w-[104px] text-text-secondary"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_SENTINEL}>
+                {t("header.statusAll")}
+              </SelectItem>
+              <SelectItem value="todo">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: todoMeta.dotColor }}
+                  />
+                  <span>{todoMeta.label}</span>
+                </span>
+              </SelectItem>
+              <SelectItem value="in_progress">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: inProgressMeta.dotColor }}
+                  />
+                  <span>{inProgressMeta.label}</span>
+                </span>
+              </SelectItem>
+              {(displayMode === "board" || navigation.kind === "project") && (
+                <SelectItem value="done">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: doneMeta.dotColor }}
+                    />
+                    <span>{doneMeta.label}</span>
+                  </span>
+                </SelectItem>
+              )}
+            </SelectContent>
+          </Select>
         )}
 
-        <select
-          aria-label={t("header.filterTagAria")}
-          value={filters.tagId}
-          onChange={(e) =>
-            onChangeFilters({ ...filters, tagId: e.target.value })
+        <Select
+          value={filters.tagId || ALL_SENTINEL}
+          onValueChange={(next) =>
+            onChangeFilters({
+              ...filters,
+              tagId: next === ALL_SENTINEL ? "" : next,
+            })
           }
-          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
         >
-          <option value="">{t("header.tagAll")}</option>
-          {tags.map((t) => (
-            <option key={t.id} value={t.id}>
-              #{t.name}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            size="sm"
+            aria-label={t("header.filterTagAria")}
+            className="min-w-[104px] max-w-[170px] text-text-secondary"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_SENTINEL}>{t("header.tagAll")}</SelectItem>
+            {tags.map((tag) => (
+              <SelectItem key={tag.id} value={tag.id}>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: tag.color }}
+                  />
+                  <span className="truncate">#{tag.name}</span>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
         {hasActiveFilters && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={() => onChangeFilters({ ...EMPTY_TASK_FILTERS })}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)]"
+            className="text-primary hover:bg-brand-soft hover:text-primary"
           >
             <RotateCcw className="h-3 w-3" />
             <span>{t("header.clearFilters", { count: activeFilterCount })}</span>
-          </button>
+          </Button>
         )}
       </div>
     </header>

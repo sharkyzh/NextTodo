@@ -33,6 +33,26 @@ export const en: TranslationDictionary = {
   "common.copy": "Copy",
   "common.copied": "Copied",
   "common.dismissNotification": "Dismiss notification",
+  "common.notificationsRegionAria": "Notifications",
+  "common.apply": "Apply",
+
+  // Date & DateTime Picker
+  "datePicker.selectDate": "Pick a date",
+  "datePicker.selectDateTime": "Pick date & time",
+  "datePicker.timeLabel": "Time",
+  "datePicker.today": "Today",
+  "datePicker.previousMonth": "Previous month",
+  "datePicker.nextMonth": "Next month",
+  "datePicker.selectMonth": "Choose month",
+  "datePicker.selectYear": "Choose year",
+  "datePicker.calendarNav": "Calendar navigation",
+  "datePicker.weekNumberHeader": "Week number",
+  "datePicker.weekNumber": "Week {week}",
+  "datePicker.selectedSuffix": ", selected",
+  "datePicker.todaySuffix": ", today",
+  "datePicker.invalidTime": "Enter a valid time (HH:mm).",
+  "datePicker.nonexistentDstTime":
+    "Selected time does not exist due to a daylight saving transition.",
 
   // Language
   "language.label": "Language",
@@ -164,6 +184,7 @@ export const en: TranslationDictionary = {
   "taskList.reorderAria": "Reorder {title}",
   "taskList.markIncompleteAria": "Mark \"{title}\" incomplete",
   "taskList.completeAria": "Complete \"{title}\"",
+  "taskList.changeStatusAria": "Change status of \"{title}\"",
   "taskList.assignedTo": "Assigned to {name}",
   "taskList.repeatsTitle": "Repeats {label}",
   "taskList.reminderScheduled": "Reminder scheduled",
@@ -201,8 +222,11 @@ export const en: TranslationDictionary = {
   "inspector.status": "Status",
   "inspector.priority": "Priority",
   "inspector.assignee": "Assignee",
+  "inspector.formerMember": "Former member",
+  "inspector.formerMemberNamed": "{name} (Former member)",
   "inspector.project": "Project",
   "inspector.inboxNoProject": "Inbox (No project)",
+  "inspector.unknownProject": "Unknown project",
   "inspector.tags": "Tags",
   "inspector.noTags": "No workspace tags available.",
   "inspector.dueDate": "Due Date",
@@ -246,6 +270,9 @@ export const en: TranslationDictionary = {
   "inspector.updatedAt": "Updated {time}",
   "inspector.confirmDelete": "Confirm delete",
   "inspector.deleteTask": "Delete task",
+  "inspector.deleteDialogTitle": "Delete task",
+  "inspector.deleteDialogDesc":
+    "Are you sure you want to delete \"{title}\"? This action cannot be undone.",
   "inspector.deleteRestricted": "Only admins or creator can delete",
 
   // ProjectModal
@@ -327,6 +354,7 @@ export const en: TranslationDictionary = {
   "teamModal.makeAdmin": "Make admin",
   "teamModal.removeMemberTitle": "Remove member",
   "teamModal.removeMemberAria": "Remove {name}",
+  "teamModal.removeMemberDialogTitle": "Remove team member",
   "teamModal.removeMemberPrompt":
     "Remove {name} from this team? Their account will be kept and their tasks in this team will be unassigned.",
   "teamModal.confirmRemoveMember": "Confirm removal",

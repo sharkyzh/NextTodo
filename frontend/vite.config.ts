@@ -28,12 +28,15 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
+          "vendor-icons": ["lucide-react"],
           "vendor-dnd": [
             "@dnd-kit/core",
             "@dnd-kit/sortable",
             "@dnd-kit/utilities",
           ],
           "vendor-markdown": ["react-markdown"],
+          "vendor-ui": ["radix-ui", "cmdk", "sonner"],
+          "vendor-date": ["react-day-picker", "date-fns"],
         },
       },
     },

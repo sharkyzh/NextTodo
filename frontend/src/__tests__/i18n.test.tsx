@@ -315,10 +315,13 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       within(langGroup).getByRole("button", { name: "简体中文" }),
     );
 
-    expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "团队与工作区" })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("zh-CN");
     await waitFor(() => expect(prefRequests).toHaveLength(2));
     expect(prefRequests[1].body).toEqual({ locale: "zh-CN" });
+
+    await user.click(screen.getByRole("button", { name: "关闭弹窗" }));
+    expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument();
   });
 
   it("rolls back optimistic locale switch and displays error toast when PATCH /api/auth/me/preferences fails", async () => {
@@ -565,7 +568,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       </I18nProvider>,
     );
 
-    const langAction = screen.getByRole("button", {
+    const langAction = screen.getByRole("option", {
       name: "切换语言 (English)",
     });
     await user.click(langAction);
@@ -935,10 +938,30 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     );
 
     const searchInput = screen.getByPlaceholderText(/搜索任务/);
+    const getSelectedOptionName = () =>
+      screen
+        .getAllByRole("option")
+        .find((el) => el.getAttribute("data-selected") === "true")
+        ?.textContent;
+
+    const initialSelected = getSelectedOptionName();
+    expect(initialSelected).toBeTruthy();
+
     fireEvent.keyDown(searchInput, { key: "Enter", isComposing: true });
     fireEvent.keyDown(searchInput, { key: "Enter", keyCode: 229 });
     expect(onClosePalette).not.toHaveBeenCalled();
     expect(onSelectNavigation).not.toHaveBeenCalled();
+
+    // After compositionStart, ArrowDown, Escape, and Enter are blocked even when synthetic isComposing is false
+    fireEvent.compositionStart(searchInput);
+    fireEvent.keyDown(searchInput, { key: "ArrowDown", isComposing: false });
+    expect(getSelectedOptionName()).toBe(initialSelected);
+    fireEvent.keyDown(searchInput, { key: "Escape", isComposing: false });
+    expect(onClosePalette).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "命令面板" })).toBeInTheDocument();
+    fireEvent.keyDown(searchInput, { key: "Enter", isComposing: false });
+    expect(onSelectNavigation).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(searchInput);
 
     // Non-composing Enter executes the active command normally
     fireEvent.keyDown(searchInput, { key: "Enter", isComposing: false });
@@ -1482,7 +1505,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
           hasActiveFilters={false}
           loading={false}
           onSelectTask={vi.fn()}
-          onToggleComplete={vi.fn()}
+          onChangeTaskStatus={vi.fn()}
           onReorderTasks={vi.fn()}
           onResetFilters={vi.fn()}
         />

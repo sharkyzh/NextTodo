@@ -502,10 +502,8 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
 
     const first = render(workspace(ADMIN_WORKSPACE));
     await user.click(screen.getByRole("button", { name: "看板" }));
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "按优先级筛选" }),
-      "high",
-    );
+    await user.click(screen.getByRole("combobox", { name: "按优先级筛选" }));
+    await user.click(screen.getByRole("option", { name: "高" }));
 
     const settings = await openSettings();
     expect(window.location.hash).toBe("#/settings");
@@ -536,11 +534,13 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       await screen.findByRole("button", { name: "看板", pressed: true }),
     ).toBeVisible();
     expect(window.location.hash).toBe("");
-    expect(screen.getByRole("combobox", { name: "按优先级筛选" })).toHaveValue("high");
+    expect(screen.getByRole("combobox", { name: "按优先级筛选" })).toHaveTextContent(
+      "高",
+    );
     expect(screen.getByRole("button", { name: "设置" })).toHaveFocus();
     const standardDialog = await openTaskDetails();
-    expect(standardDialog).toHaveClass("justify-end");
-    expect(standardDialog.lastElementChild).toHaveClass("max-w-lg");
+    expect(standardDialog).toHaveAttribute("data-placement", "right");
+    expect(standardDialog).toHaveClass("max-w-lg");
     first.unmount();
 
     window.history.replaceState(null, "", "#/settings");
@@ -553,7 +553,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(document.documentElement).toHaveAttribute("data-theme-palette", "teal");
     await user.click(directSettings.getByRole("button", { name: "返回任务" }));
     expect(window.location.hash).toBe("");
-    expect(await openTaskDetails()).toHaveClass("justify-end");
+    expect(await openTaskDetails()).toHaveAttribute("data-placement", "right");
     await user.keyboard("{Escape}");
     const reopenedSettings = await openSettings();
     await user.click(reopenedSettings.getByRole("radio", { name: "居中弹窗" }));
@@ -564,8 +564,8 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
 
     render(workspace(ADMIN_WORKSPACE));
     const wideDialog = await openTaskDetails();
-    expect(wideDialog).toHaveClass("justify-center");
-    expect(wideDialog.lastElementChild).toHaveClass("max-w-3xl");
+    expect(wideDialog).toHaveAttribute("data-placement", "center");
+    expect(wideDialog).toHaveClass("max-w-3xl");
   });
 
   it("renders tasks, toggles completion, shows recurrence spawn toast, and queries includeCompleted=true in Board view", async () => {
@@ -661,7 +661,8 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     });
   });
 
-  it("enforces role-based controls in workspace settings and the member list", () => {
+  it("enforces role-based controls in workspace settings and the member list", async () => {
+    const user = userEvent.setup();
     const noop = vi.fn();
     const asyncNoop = vi.fn().mockResolvedValue(undefined);
 
@@ -686,7 +687,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       "NEXTTODO99",
     );
     expect(screen.getByRole("button", { name: "退出" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "成员 (2)" }));
+    await user.click(screen.getByRole("tab", { name: "成员 (2)" }));
     expect(
       screen.getByRole("button", { name: "移除 Alex Rivera" }),
     ).toBeDisabled();
@@ -713,7 +714,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       screen.queryByRole("button", { name: /^移除 / }),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "工作区" }));
+    await user.click(screen.getByRole("tab", { name: "工作区" }));
     expect(
       screen.queryByTestId("workspace-invite-code"),
     ).not.toBeInTheDocument();
@@ -748,16 +749,15 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
 
     const removeButton = screen.getByRole("button", { name: "移除 Maya Lin" });
     await user.click(removeButton);
-    const confirmation = screen.getByRole("group", {
-      name: /将「Maya Lin」从当前团队移除/,
-    });
+    const confirmation = screen.getByRole("alertdialog");
     expect(confirmation).toBeVisible();
+    expect(confirmation).toHaveTextContent(/将「Maya Lin」从当前团队移除/);
     expect(request).not.toHaveBeenCalled();
 
     const cancel = within(confirmation).getByRole("button", { name: "取消" });
     expect(cancel).toHaveFocus();
     await user.click(cancel);
-    expect(screen.queryByRole("button", { name: "确认移除" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(removeButton).toHaveFocus();
     expect(request).not.toHaveBeenCalled();
 

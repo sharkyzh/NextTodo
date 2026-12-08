@@ -16,6 +16,15 @@ import { getErrorMessage } from "@/api/client";
 import { useI18n, type TranslationKey } from "@/lib/i18n";
 import { getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { useTheme } from "@/lib/theme";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 // T1: Local dev demo quick-fill accounts matching backend auto-seeded demo workspace.
 // Gated strictly behind import.meta.env.DEV so production bundles tree-shake demo credentials.
@@ -131,181 +140,174 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
     setErrorState(null);
   };
 
-  return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-12">
-      <div className="absolute right-5 top-5 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={toggleLocale}
-          disabled={submitting}
-          title={switchLocaleLabel}
-          aria-label={switchLocaleLabel}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Languages className="h-3.5 w-3.5" />
-          <span>
-            {locale === "zh-CN" ? t("language.shortZh") : t("language.shortEn")}
-          </span>
-        </button>
+  const renderAuthForm = (activeMode: "login" | "register") => (
+    <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+      {activeMode === "register" && (
+        <div className="space-y-1.5">
+          <Label htmlFor="auth-display-name">{t("auth.displayName")}</Label>
+          <Input
+            id="auth-display-name"
+            type="text"
+            autoComplete="name"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+            placeholder={t("auth.displayNamePlaceholder")}
+          />
+        </div>
+      )}
 
-        <button
-          type="button"
-          onClick={cycleTheme}
-          title={t("theme.title", { theme: themeLabel })}
-          aria-label={t("theme.switchAria", { theme: themeLabel })}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          <ThemeIcon className="h-3.5 w-3.5" />
-          <span>{themeLabel}</span>
-        </button>
+      <div className="space-y-1.5">
+        <Label htmlFor="auth-email">{t("auth.email")}</Label>
+        <Input
+          id="auth-email"
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder={t("auth.emailPlaceholder")}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="auth-password">{t("auth.password")}</Label>
+        <Input
+          id="auth-password"
+          type="password"
+          autoComplete={
+            activeMode === "login" ? "current-password" : "new-password"
+          }
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder={t("auth.passwordPlaceholder")}
+        />
+      </div>
+
+      <Button
+        type="submit"
+        size="md"
+        disabled={submitting}
+        className="mt-1 w-full"
+      >
+        {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+        {activeMode === "login" ? t("auth.signIn") : t("auth.submitRegister")}
+      </Button>
+    </form>
+  );
+
+  return (
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12">
+      <div className="absolute right-5 top-5 flex items-center gap-2">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={toggleLocale}
+              disabled={submitting}
+              aria-label={switchLocaleLabel}
+              className="text-text-secondary hover:text-foreground"
+            >
+              <Languages className="h-3.5 w-3.5" />
+              <span>
+                {locale === "zh-CN"
+                  ? t("language.shortZh")
+                  : t("language.shortEn")}
+              </span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{switchLocaleLabel}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={cycleTheme}
+              aria-label={t("theme.switchAria", { theme: themeLabel })}
+              className="text-text-secondary hover:text-foreground"
+            >
+              <ThemeIcon className="h-3.5 w-3.5" />
+              <span>{themeLabel}</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {t("theme.title", { theme: themeLabel })}
+          </TooltipContent>
+        </Tooltip>
       </div>
 
       <div className="w-full max-w-[390px] animate-scale-in">
         <div className="mb-7 flex flex-col items-center text-center">
-          <div className="mb-3.5 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--on-accent)] shadow-[var(--shadow-sm)]">
+          <div className="mb-3.5 flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[var(--shadow-sm)]">
             <Check className="h-5 w-5 stroke-[2.75]" />
           </div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             NextTodo
           </h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
+          <p className="mt-1 text-sm text-text-secondary">
             {t("auth.tagline")}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-md)]">
-          <div
-            role="tablist"
-            aria-label={t("auth.modeAria")}
-            className="mb-5 grid grid-cols-2 rounded-lg bg-[var(--bg-sidebar)] p-1"
+        <div className="rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-md)]">
+          <Tabs
+            value={mode}
+            onValueChange={(next) => {
+              setMode(next as "login" | "register");
+              setErrorState(null);
+            }}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "login"}
-              onClick={() => {
-                setMode("login");
-                setErrorState(null);
-              }}
-              className={`rounded-md py-1.5 text-xs font-medium transition-all ${
-                mode === "login"
-                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
+            <TabsList
+              aria-label={t("auth.modeAria")}
+              className="mb-5 grid w-full grid-cols-2"
             >
-              {t("auth.signIn")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "register"}
-              onClick={() => {
-                setMode("register");
-                setErrorState(null);
-              }}
-              className={`rounded-md py-1.5 text-xs font-medium transition-all ${
-                mode === "register"
-                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {t("auth.createAccount")}
-            </button>
-          </div>
+              <TabsTrigger value="login">{t("auth.signIn")}</TabsTrigger>
+              <TabsTrigger value="register">
+                {t("auth.createAccount")}
+              </TabsTrigger>
+            </TabsList>
 
-          {sessionNotice && !errorText && (
-            <div
-              role="status"
-              className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-2 text-xs text-[var(--text-secondary)]"
-            >
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-              <span>{sessionNotice}</span>
-            </div>
-          )}
-
-          {errorText && (
-            <div
-              role="alert"
-              className="mb-4 flex items-start gap-2 rounded-lg border border-red-500/25 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]"
-            >
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{errorText}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
-            {mode === "register" && (
-              <div>
-                <label
-                  htmlFor="auth-display-name"
-                  className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-                >
-                  {t("auth.displayName")}
-                </label>
-                <input
-                  id="auth-display-name"
-                  type="text"
-                  autoComplete="name"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder={t("auth.displayNamePlaceholder")}
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--accent)] focus:outline-none"
-                />
+            {sessionNotice && !errorText && (
+              <div
+                role="status"
+                className="mb-4 flex items-start gap-2 rounded-lg border border-border bg-muted px-3 py-2 text-xs text-text-secondary"
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                <span>{sessionNotice}</span>
               </div>
             )}
 
-            <div>
-              <label
-                htmlFor="auth-email"
-                className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+            {errorText && (
+              <div
+                role="alert"
+                className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-destructive"
               >
-                {t("auth.email")}
-              </label>
-              <input
-                id="auth-email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={t("auth.emailPlaceholder")}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--accent)] focus:outline-none"
-              />
-            </div>
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{errorText}</span>
+              </div>
+            )}
 
-            <div>
-              <label
-                htmlFor="auth-password"
-                className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-              >
-                {t("auth.password")}
-              </label>
-              <input
-                id="auth-password"
-                type="password"
-                autoComplete={
-                  mode === "login" ? "current-password" : "new-password"
-                }
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={t("auth.passwordPlaceholder")}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:border-[var(--accent)] focus:outline-none"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+            <TabsContent
+              value="login"
+              forceMount
+              className="data-[state=inactive]:hidden"
             >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              {mode === "login" ? t("auth.signIn") : t("auth.submitRegister")}
-            </button>
-          </form>
+              {mode === "login" ? renderAuthForm("login") : null}
+            </TabsContent>
+            <TabsContent
+              value="register"
+              forceMount
+              className="data-[state=inactive]:hidden"
+            >
+              {mode === "register" ? renderAuthForm("register") : null}
+            </TabsContent>
+          </Tabs>
 
           {/* T1: Subtle local demo quick-fill shortcuts (dev builds only) */}
           {import.meta.env.DEV && demoAccounts.length > 0 && (
-            <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
-              <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+            <div className="mt-5 border-t border-border pt-4">
+              <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 {t("auth.demoSection")}
               </p>
               <div className="grid grid-cols-2 gap-2">
@@ -317,22 +319,23 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
                     role: roleLabel,
                   });
                   return (
-                    <button
+                    <Button
                       key={demo.email}
                       type="button"
+                      variant="outline"
                       onClick={() => applyDemoAccount(demo.email, demo.password)}
-                      className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]"
+                      className="h-auto justify-start gap-2 bg-background px-2.5 py-2 text-left font-normal shadow-none"
                     >
-                      <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-primary" />
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                        <div className="truncate text-xs font-medium text-foreground">
                           {accountLabel}
                         </div>
-                        <div className="truncate text-[10px] text-[var(--text-muted)]">
+                        <div className="truncate text-[10px] text-muted-foreground">
                           {demo.email}
                         </div>
                       </div>
-                    </button>
+                    </Button>
                   );
                 })}
               </div>

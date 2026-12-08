@@ -3,9 +3,9 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { VisuallyHidden } from "radix-ui";
 import {
   closestCenter,
   DndContext,
@@ -60,19 +60,44 @@ import {
   X,
 } from "lucide-react";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Avatar } from "@/components/ui/Avatar";
+import { Button } from "@/components/ui/button";
+import { DatePicker, DateTimePicker } from "@/components/ui/date-picker";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import {
   formatDateTimeShort,
   fromDateInputEndOfDay,
-  fromDateTimeLocalValue,
   getMinutesUntilTomorrow9am,
   getNextWeekEndOfDayIso,
   getReminderPresetIso,
   getTodayEndOfDayIso,
   getTomorrowEndOfDayIso,
-  toDateInputValue,
-  toDateTimeLocalValue,
 } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
 import { getPriorityOptions, getStatusOptions } from "@/lib/taskMeta";
+import { cn } from "@/lib/utils";
 
 export type TaskDetailsPlacement = "center" | "right";
 export type TaskDetailsWidth = "standard" | "wide";
@@ -81,6 +106,9 @@ const TASK_DETAILS_MAX_WIDTH = {
   center: { standard: "max-w-xl", wide: "max-w-3xl" },
   right: { standard: "max-w-lg", wide: "max-w-2xl" },
 } as const;
+
+const UNASSIGNED_SENTINEL = "__unassigned__";
+const INBOX_SENTINEL = "__inbox__";
 
 interface TaskInspectorProps {
   task: TaskDto;
@@ -134,11 +162,12 @@ function SortableSubtaskRow({
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`group flex items-center gap-2 rounded-lg border px-2 py-1.5 ${
+      className={cn(
+        "group flex items-center gap-2 rounded-lg border px-2 py-1.5",
         isDragging
-          ? "relative z-10 border-[var(--accent)] bg-[var(--bg-elevated)] shadow-[var(--shadow-md)]"
-          : "border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)]"
-      }`}
+          ? "relative z-10 border-primary bg-popover shadow-[var(--shadow-md)]"
+          : "border-transparent hover:border-border hover:bg-background",
+      )}
     >
       {showDragHandle && (
         <button
@@ -146,9 +175,11 @@ function SortableSubtaskRow({
           type="button"
           {...attributes}
           {...listeners}
-          aria-label={t("inspector.reorderSubtaskAria", { title: subtask.title })}
+          aria-label={t("inspector.reorderSubtaskAria", {
+            title: subtask.title,
+          })}
           aria-roledescription={t("dnd.sortableRoleDescription")}
-          className="flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:cursor-grabbing aria-disabled:cursor-default aria-disabled:opacity-50 pointer-coarse:size-8"
+          className="flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing aria-disabled:cursor-default aria-disabled:opacity-50 pointer-coarse:size-8"
         >
           <GripVertical aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
@@ -188,15 +219,6 @@ export function TaskInspector({
   const [notesTab, setNotesTab] = useState<"write" | "preview">(
     task.description.trim().length > 0 ? "preview" : "write",
   );
-  const [dueDraft, setDueDraft] = useState(() =>
-    toDateTimeLocalValue(task.dueAt),
-  );
-  const [remindDraft, setRemindDraft] = useState(() =>
-    toDateTimeLocalValue(task.remindAt),
-  );
-  const [recurrenceEndDraft, setRecurrenceEndDraft] = useState(() =>
-    toDateInputValue(task.recurrenceEndAt),
-  );
   const [recurrenceIntervalDraft, setRecurrenceIntervalDraft] = useState(() =>
     String(task.recurrenceInterval || 1),
   );
@@ -205,20 +227,30 @@ export function TaskInspector({
   const [editingSubtaskTitle, setEditingSubtaskTitle] = useState("");
   const [isSavingSubtaskOrder, setIsSavingSubtaskOrder] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const draggingSubtaskRef = useRef(false);
+  const editingSubtaskIdRef = useRef<string | null>(null);
+  editingSubtaskIdRef.current = editingSubtaskId;
   const newSubtaskComposingRef = useRef(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
 
   const activeProjects = projects.filter(
     (p) => !p.isArchived || p.id === task.projectId,
   );
+  const hasAssigneeInMembers =
+    !task.assigneeId || members.some((m) => m.userId === task.assigneeId);
+  const missingAssigneeLabel = task.assignee?.displayName
+    ? t("inspector.formerMemberNamed", { name: task.assignee.displayName })
+    : t("inspector.formerMember");
+  const hasProjectInOptions =
+    !task.projectId || activeProjects.some((p) => p.id === task.projectId);
   const canDelete =
     workspaceRole === "admin" || task.createdByUserId === user.id;
 
+  // Deterministic opener focus restoration on unmount
   useEffect(() => {
     const opener = document.activeElement;
-    closeButtonRef.current?.focus({ preventScroll: true });
     return () => {
       if (opener instanceof HTMLElement && opener.isConnected) {
         opener.focus({ preventScroll: true });
@@ -226,17 +258,33 @@ export function TaskInspector({
     };
   }, []);
 
+  // Native Escape guard on inline subtask rename input so Escape cancels rename without
+  // bubbling to Radix DismissableLayer or window listeners.
+  useEffect(() => {
+    const el = renameInputRef.current;
+    if (!el || !editingSubtaskId) return;
+    const onNativeKeyDown = (ev: globalThis.KeyboardEvent) => {
+      if (ev.key === "Escape" && !ev.isComposing && ev.keyCode !== 229) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setEditingSubtaskId(null);
+      }
+    };
+    el.addEventListener("keydown", onNativeKeyDown);
+    return () => el.removeEventListener("keydown", onNativeKeyDown);
+  }, [editingSubtaskId]);
+
   // Reset per-task drafts cleanly if task.id changes without remounting
   useEffect(() => {
     setNotesTab(task.description.trim().length > 0 ? "preview" : "write");
     setNewSubtaskTitle("");
     setEditingSubtaskId(null);
     setEditingSubtaskTitle("");
-    setConfirmDelete(false);
+    setDeleteDialogOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task.id]);
 
-  // Keep buffered drafts aligned with external task updates (presets, snooze, rollback)
+  // Keep buffered drafts aligned with external task updates
   useEffect(() => {
     setTitleDraft(task.title);
   }, [task.title]);
@@ -244,18 +292,6 @@ export function TaskInspector({
   useEffect(() => {
     setDescDraft(task.description);
   }, [task.description]);
-
-  useEffect(() => {
-    setDueDraft(toDateTimeLocalValue(task.dueAt));
-  }, [task.dueAt]);
-
-  useEffect(() => {
-    setRemindDraft(toDateTimeLocalValue(task.remindAt));
-  }, [task.remindAt]);
-
-  useEffect(() => {
-    setRecurrenceEndDraft(toDateInputValue(task.recurrenceEndAt));
-  }, [task.recurrenceEndAt]);
 
   useEffect(() => {
     setRecurrenceIntervalDraft(String(task.recurrenceInterval || 1));
@@ -293,7 +329,7 @@ export function TaskInspector({
   const completedSubtaskCount = sortedSubtasks.filter(
     (s) => s.isCompleted,
   ).length;
-  const taskTagIds = new Set(task.tags.map((t) => t.id));
+  const taskTagIds = new Set(task.tags.map((tg) => tg.id));
 
   const commitTitle = async () => {
     const trimmed = titleDraft.trim();
@@ -313,69 +349,6 @@ export function TaskInspector({
     } finally {
       setBusyAction(null);
     }
-  };
-
-  const commitDueDraft = async (rawValue: string = dueDraft) => {
-    const currentFormatted = toDateTimeLocalValue(task.dueAt);
-    if (rawValue === currentFormatted) return;
-    if (!rawValue.trim()) {
-      if (task.dueAt !== null) {
-        await onPatchTask(task.id, { dueAt: null });
-      }
-      return;
-    }
-    const parsed = fromDateTimeLocalValue(rawValue);
-    if (!parsed) {
-      setDueDraft(currentFormatted);
-      return;
-    }
-    await onPatchTask(task.id, { dueAt: parsed });
-  };
-
-  const applyDuePreset = async (iso: string | null) => {
-    setDueDraft(toDateTimeLocalValue(iso));
-    await onPatchTask(task.id, { dueAt: iso });
-  };
-
-  const commitRemindDraft = async (rawValue: string = remindDraft) => {
-    const currentFormatted = toDateTimeLocalValue(task.remindAt);
-    if (rawValue === currentFormatted) return;
-    if (!rawValue.trim()) {
-      if (task.remindAt !== null) {
-        await onPatchTask(task.id, { remindAt: null });
-      }
-      return;
-    }
-    const parsed = fromDateTimeLocalValue(rawValue);
-    if (!parsed) {
-      setRemindDraft(currentFormatted);
-      return;
-    }
-    await onPatchTask(task.id, { remindAt: parsed });
-  };
-
-  const applyRemindPreset = async (iso: string | null) => {
-    setRemindDraft(toDateTimeLocalValue(iso));
-    await onPatchTask(task.id, { remindAt: iso });
-  };
-
-  const commitRecurrenceEndDraft = async (
-    rawValue: string = recurrenceEndDraft,
-  ) => {
-    const currentFormatted = toDateInputValue(task.recurrenceEndAt);
-    if (rawValue === currentFormatted) return;
-    if (!rawValue.trim()) {
-      if (task.recurrenceEndAt !== null) {
-        await onPatchTask(task.id, { recurrenceEndAt: null });
-      }
-      return;
-    }
-    const parsed = fromDateInputEndOfDay(rawValue);
-    if (!parsed) {
-      setRecurrenceEndDraft(currentFormatted);
-      return;
-    }
-    await onPatchTask(task.id, { recurrenceEndAt: parsed });
   };
 
   const commitRecurrenceInterval = async () => {
@@ -469,6 +442,7 @@ export function TaskInspector({
     if (!canDelete) return;
     setBusyAction("delete");
     try {
+      setDeleteDialogOpen(false);
       await onDeleteTask(task.id);
     } finally {
       setBusyAction(null);
@@ -506,66 +480,48 @@ export function TaskInspector({
             )
           : "";
 
-  const handleDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape" && draggingSubtaskRef.current) {
-      // The drag sensor still receives Escape, and the workspace leaves the dialog open.
+  const handleEscapeKeyDown = (event: KeyboardEvent) => {
+    if (draggingSubtaskRef.current || editingSubtaskIdRef.current) {
       event.preventDefault();
-    }
-    if (event.key !== "Tab" || event.defaultPrevented) return;
-
-    const controls = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>(
-        "button, input, select, textarea, a[href]",
-      ),
-    ).filter((control) => control.tabIndex >= 0 && !control.matches(":disabled"));
-    const first = controls[0];
-    const last = controls[controls.length - 1];
-    const boundary = event.shiftKey ? first : last;
-    const next = event.shiftKey ? last : first;
-    if (next && event.target === boundary) {
-      event.preventDefault();
-      next.focus();
     }
   };
 
-  const opensFromRight = placement === "right";
-  const content = (
-    <div
-      className={`relative flex max-h-full min-h-0 w-full flex-col overflow-hidden border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-lg)] ${
-        TASK_DETAILS_MAX_WIDTH[placement][width]
-      } ${
-        opensFromRight
-          ? "animate-slide-in-right rounded-l-2xl border-l"
-          : "rounded-2xl border"
-      }`}
-    >
+  const handleOpenAutoFocus = (event: Event) => {
+    event.preventDefault();
+    closeButtonRef.current?.focus({ preventScroll: true });
+  };
+
+  const innerBody = (
+    <>
       {/* Inspector Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
-        <button
+      <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
+        <Button
           type="button"
+          variant={isDone ? "secondary" : "outline"}
+          size="sm"
           onClick={() =>
             void onPatchTask(task.id, { status: isDone ? "todo" : "done" })
           }
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-            isDone
-              ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-              : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-          }`}
+          className={cn(
+            isDone &&
+              "border border-primary bg-brand-soft text-primary hover:bg-brand-soft hover:text-primary",
+          )}
         >
           <Check className="h-3.5 w-3.5" />
           {isDone ? t("inspector.completed") : t("inspector.markComplete")}
-        </button>
+        </Button>
 
-        <button
+        <Button
           ref={closeButtonRef}
           type="button"
+          variant="ghost"
+          size="icon-sm"
           onClick={onClose}
           title={t("inspector.closeTitle")}
           aria-label={t("inspector.closeAria")}
-          className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           <X className="h-4 w-4" />
-        </button>
+        </Button>
       </div>
 
       {/* Scrollable body */}
@@ -584,127 +540,194 @@ export function TaskInspector({
                 e.currentTarget.blur();
               }
             }}
-            className={`w-full bg-transparent text-base font-semibold tracking-tight focus:outline-none ${
-              isDone
-                ? "text-[var(--text-muted)] line-through"
-                : "text-[var(--text-primary)]"
-            }`}
+            className={cn(
+              "w-full bg-transparent text-base font-semibold tracking-tight focus:outline-none",
+              isDone ? "text-muted-foreground line-through" : "text-foreground",
+            )}
           />
         </div>
 
         {/* Core properties grid */}
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 text-xs">
-          <div>
-            <label
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-background/70 p-3 text-xs">
+          <div className="space-y-1">
+            <Label
               htmlFor="inspector-status"
-              className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
+              className="text-[11px] text-muted-foreground"
             >
               {t("inspector.status")}
-            </label>
-            <select
-              id="inspector-status"
+            </Label>
+            <Select
               value={task.status}
-              onChange={(e) =>
-                void onPatchTask(task.id, {
-                  status: e.target.value as TaskStatus,
-                })
+              onValueChange={(next) =>
+                void onPatchTask(task.id, { status: next as TaskStatus })
               }
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              {statusOptions.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id="inspector-status" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {statusOptions.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: s.dotColor }}
+                      />
+                      <span>{s.label}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div>
-            <label
+          <div className="space-y-1">
+            <Label
               htmlFor="inspector-priority"
-              className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
+              className="text-[11px] text-muted-foreground"
             >
               {t("inspector.priority")}
-            </label>
-            <select
-              id="inspector-priority"
+            </Label>
+            <Select
               value={task.priority}
-              onChange={(e) =>
-                void onPatchTask(task.id, {
-                  priority: e.target.value as TaskPriority,
-                })
+              onValueChange={(next) =>
+                void onPatchTask(task.id, { priority: next as TaskPriority })
               }
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              {priorityOptions.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id="inspector-priority" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {priorityOptions.map((p) => (
+                  <SelectItem key={p.value} value={p.value}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: p.dotColor }}
+                      />
+                      <span>{p.label}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div>
-            <label
+          <div className="space-y-1">
+            <Label
               htmlFor="inspector-assignee"
-              className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
+              className="text-[11px] text-muted-foreground"
             >
               {t("inspector.assignee")}
-            </label>
-            <select
-              id="inspector-assignee"
-              value={task.assigneeId ?? ""}
-              onChange={(e) =>
+            </Label>
+            <Select
+              value={task.assigneeId ?? UNASSIGNED_SENTINEL}
+              onValueChange={(next) =>
                 void onPatchTask(task.id, {
-                  assigneeId: e.target.value || null,
+                  assigneeId: next === UNASSIGNED_SENTINEL ? null : next,
                 })
               }
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              <option value="">{t("header.unassigned")}</option>
-              {members.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.displayName}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id="inspector-assignee" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={UNASSIGNED_SENTINEL}>
+                  {t("header.unassigned")}
+                </SelectItem>
+                {task.assigneeId && !hasAssigneeInMembers && (
+                  <SelectItem
+                    value={task.assigneeId}
+                    textValue={missingAssigneeLabel}
+                  >
+                    <span className="truncate text-muted-foreground">
+                      {missingAssigneeLabel}
+                    </span>
+                  </SelectItem>
+                )}
+                {members.map((m) => (
+                  <SelectItem
+                    key={m.userId}
+                    value={m.userId}
+                    textValue={m.displayName}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Avatar
+                        name={m.displayName}
+                        color={m.avatarColor}
+                        size="xs"
+                        aria-hidden="true"
+                        className="h-4 w-4 text-[9px]"
+                      />
+                      <span className="truncate">{m.displayName}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div>
-            <label
+          <div className="space-y-1">
+            <Label
               htmlFor="inspector-project"
-              className="mb-1 block text-[11px] font-medium text-[var(--text-muted)]"
+              className="text-[11px] text-muted-foreground"
             >
               {t("inspector.project")}
-            </label>
-            <select
-              id="inspector-project"
-              value={task.projectId ?? ""}
-              onChange={(e) =>
+            </Label>
+            <Select
+              value={task.projectId ?? INBOX_SENTINEL}
+              onValueChange={(next) =>
                 void onPatchTask(task.id, {
-                  projectId: e.target.value || null,
+                  projectId: next === INBOX_SENTINEL ? null : next,
                 })
               }
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              <option value="">{t("inspector.inboxNoProject")}</option>
-              {activeProjects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id="inspector-project" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={INBOX_SENTINEL}>
+                  {t("inspector.inboxNoProject")}
+                </SelectItem>
+                {task.projectId && !hasProjectInOptions && (
+                  <SelectItem
+                    value={task.projectId}
+                    textValue={t("inspector.unknownProject")}
+                  >
+                    <span className="truncate text-muted-foreground">
+                      {t("inspector.unknownProject")}
+                    </span>
+                  </SelectItem>
+                )}
+                {activeProjects.map((p) => {
+                  const projectLabel = p.isArchived
+                    ? t("quickAdd.archivedSuffix", { name: p.name })
+                    : p.name;
+                  return (
+                    <SelectItem key={p.id} value={p.id} textValue={projectLabel}>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: p.color }}
+                        />
+                        <span className="truncate">{projectLabel}</span>
+                      </span>
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
         {/* Tags */}
         <div>
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             <Hash className="h-3 w-3" />
             {t("inspector.tags")}
           </div>
           {tags.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">
+            <p className="text-xs text-muted-foreground">
               {t("inspector.noTags")}
             </p>
           ) : (
@@ -715,12 +738,14 @@ export function TaskInspector({
                   <button
                     key={tag.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => void handleToggleTag(tag.id)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                       active
-                        ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                        : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                    }`}
+                        ? "border-primary bg-brand-soft font-medium text-primary"
+                        : "border-border bg-background text-text-secondary hover:border-input",
+                    )}
                   >
                     <span
                       className="h-1.5 w-1.5 rounded-full"
@@ -735,161 +760,160 @@ export function TaskInspector({
         </div>
 
         {/* Due Date & Time */}
-        <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3">
+        <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
           <div className="flex items-center justify-between">
-            <label
+            <Label
               htmlFor="inspector-due"
-              className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+              className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
             >
               <Calendar className="h-3 w-3" />
               {t("inspector.dueDate")}
-            </label>
+            </Label>
             {task.dueAt && (
-              <button
-                type="button"
-                onClick={() => void applyDuePreset(null)}
-                className="text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)]"
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => void onPatchTask(task.id, { dueAt: null })}
+                className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
               >
                 {t("common.clear")}
-              </button>
+              </Button>
             )}
           </div>
-          <input
+          <DateTimePicker
             id="inspector-due"
-            type="datetime-local"
-            value={dueDraft}
-            onChange={(e) => setDueDraft(e.target.value)}
-            onBlur={() => void commitDueDraft()}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void commitDueDraft();
-              }
-            }}
-            className="tabular-nums w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            value={task.dueAt}
+            defaultTime="23:59"
+            popoverAriaLabel={t("inspector.dueDate")}
+            onCommit={(iso) => void onPatchTask(task.id, { dueAt: iso })}
           />
           <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => void applyDuePreset(getTodayEndOfDayIso())}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() =>
+                void onPatchTask(task.id, { dueAt: getTodayEndOfDayIso() })
+              }
+              className="font-normal text-text-secondary"
             >
               {t("quickAdd.dueToday")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void applyDuePreset(getTomorrowEndOfDayIso())}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() =>
+                void onPatchTask(task.id, { dueAt: getTomorrowEndOfDayIso() })
+              }
+              className="font-normal text-text-secondary"
             >
               {t("quickAdd.dueTomorrow")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void applyDuePreset(getNextWeekEndOfDayIso())}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() =>
+                void onPatchTask(task.id, { dueAt: getNextWeekEndOfDayIso() })
+              }
+              className="font-normal text-text-secondary"
             >
               {t("quickAdd.dueNextWeek")}
-            </button>
+            </Button>
           </div>
         </div>
 
         {/* Reminder & Quick Snooze */}
-        <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3">
+        <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
           <div className="flex items-center justify-between">
-            <label
+            <Label
               htmlFor="inspector-remind"
-              className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+              className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
             >
               <Bell className="h-3 w-3" />
               {t("inspector.reminder")}
-            </label>
+            </Label>
             {task.remindAt && (
-              <button
-                type="button"
-                onClick={() => void applyRemindPreset(null)}
-                className="text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)]"
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => void onPatchTask(task.id, { remindAt: null })}
+                className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
               >
                 {t("common.clear")}
-              </button>
+              </Button>
             )}
           </div>
-          <input
+          <DateTimePicker
             id="inspector-remind"
-            type="datetime-local"
-            value={remindDraft}
-            onChange={(e) => setRemindDraft(e.target.value)}
-            onBlur={() => void commitRemindDraft()}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void commitRemindDraft();
-              }
-            }}
-            className="tabular-nums w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            value={task.remindAt}
+            defaultTime="09:00"
+            popoverAriaLabel={t("inspector.reminder")}
+            onCommit={(iso) => void onPatchTask(task.id, { remindAt: iso })}
           />
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[10px] text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
               <AlarmClock className="h-3 w-3" />
               {t("inspector.snooze")}
             </span>
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="xs"
               disabled={busyAction === "snooze-15"}
               onClick={() => void handleSnooze(15, "snooze-15")}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="font-normal text-text-secondary"
             >
               {t("inspector.snooze15m")}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
               disabled={busyAction === "snooze-60"}
               onClick={() => void handleSnooze(60, "snooze-60")}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="font-normal text-text-secondary"
             >
               {t("inspector.snooze1h")}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
               disabled={busyAction === "snooze-tmrw"}
               onClick={() =>
                 void handleSnooze(getMinutesUntilTomorrow9am(), "snooze-tmrw")
               }
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="font-normal text-text-secondary"
             >
               {t("inspector.snoozeTomorrow")}
-            </button>
+            </Button>
             {!task.remindAt && (
-              <button
-                type="button"
+              <Button
+                variant="link"
+                size="xs"
                 onClick={() =>
-                  void applyRemindPreset(getReminderPresetIso("in1h"))
+                  void onPatchTask(task.id, {
+                    remindAt: getReminderPresetIso("in1h"),
+                  })
                 }
-                className="ml-auto text-[11px] font-medium text-[var(--accent)] hover:underline"
+                className="ml-auto px-1 text-[11px]"
               >
                 {t("inspector.setReminder1h")}
-              </button>
+              </Button>
             )}
           </div>
         </div>
 
         {/* Recurrence Editor */}
-        <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+        <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
             <Repeat className="h-3 w-3" />
             {t("inspector.recurrence")}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <select
-              aria-label={t("inspector.recurrenceRuleAria")}
+            <Select
               value={task.recurrenceRule}
-              onChange={(e) => {
-                const rule = e.target.value as RecurrenceRule;
+              onValueChange={(next) => {
+                const rule = next as RecurrenceRule;
                 if (rule === "none") {
                   setRecurrenceIntervalDraft("1");
-                  setRecurrenceEndDraft("");
                 }
                 void onPatchTask(
                   task.id,
@@ -908,17 +932,34 @@ export function TaskInspector({
                       },
                 );
               }}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >
-              <option value="none">{t("inspector.recurrenceNone")}</option>
-              <option value="daily">{t("inspector.recurrenceDaily")}</option>
-              <option value="weekly">{t("inspector.recurrenceWeekly")}</option>
-              <option value="monthly">{t("inspector.recurrenceMonthly")}</option>
-            </select>
+              <SelectTrigger
+                aria-label={t("inspector.recurrenceRuleAria")}
+                className="w-full"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">
+                  {t("inspector.recurrenceNone")}
+                </SelectItem>
+                <SelectItem value="daily">
+                  {t("inspector.recurrenceDaily")}
+                </SelectItem>
+                <SelectItem value="weekly">
+                  {t("inspector.recurrenceWeekly")}
+                </SelectItem>
+                <SelectItem value="monthly">
+                  {t("inspector.recurrenceMonthly")}
+                </SelectItem>
+              </SelectContent>
+            </Select>
 
             {task.recurrenceRule !== "none" && (
-              <label className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-[var(--text-secondary)]">
-                <span className="shrink-0">{t("inspector.recurrenceEvery")}</span>
+              <label className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs text-text-secondary shadow-[var(--shadow-sm)] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25">
+                <span className="shrink-0">
+                  {t("inspector.recurrenceEvery")}
+                </span>
                 <input
                   aria-label={t("inspector.recurrenceIntervalAria")}
                   type="number"
@@ -934,7 +975,7 @@ export function TaskInspector({
                       void commitRecurrenceInterval();
                     }
                   }}
-                  className="tabular-nums w-12 min-w-0 bg-transparent text-center font-medium text-[var(--text-primary)] focus:outline-none"
+                  className="tabular-nums w-12 min-w-0 bg-transparent text-center font-medium text-foreground focus:outline-none"
                 />
                 {recurrenceUnit && (
                   <span className="shrink-0">{recurrenceUnit}</span>
@@ -945,111 +986,101 @@ export function TaskInspector({
 
           {task.recurrenceRule !== "none" && (
             <div className="flex items-center gap-2 pt-0.5">
-              <label
+              <Label
                 htmlFor="inspector-recurrence-end"
-                className="text-[11px] text-[var(--text-muted)]"
+                className="shrink-0 text-[11px] text-muted-foreground"
               >
                 {t("inspector.endsOn")}
-              </label>
-              <input
+              </Label>
+              <DatePicker
                 id="inspector-recurrence-end"
-                type="date"
-                value={recurrenceEndDraft}
-                onChange={(e) => setRecurrenceEndDraft(e.target.value)}
-                onBlur={() => void commitRecurrenceEndDraft()}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void commitRecurrenceEndDraft();
-                  }
-                }}
-                className="tabular-nums flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                value={task.recurrenceEndAt}
+                popoverAriaLabel={t("inspector.endsOn")}
+                onChange={(ymd) =>
+                  void onPatchTask(task.id, {
+                    recurrenceEndAt: ymd ? fromDateInputEndOfDay(ymd) : null,
+                  })
+                }
+                className="flex-1"
               />
               {task.recurrenceEndAt && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRecurrenceEndDraft("");
-                    void onPatchTask(task.id, { recurrenceEndAt: null });
-                  }}
-                  className="text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)]"
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() =>
+                    void onPatchTask(task.id, { recurrenceEndAt: null })
+                  }
+                  className="shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
                 >
                   {t("common.clear")}
-                </button>
+                </Button>
               )}
             </div>
           )}
         </div>
 
         {/* Markdown Notes */}
-        <div>
+        <Tabs
+          value={notesTab}
+          onValueChange={(next) => {
+            if (next === "preview") {
+              void commitDescription();
+            }
+            setNotesTab(next as "write" | "preview");
+          }}
+        >
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {t("inspector.notesMarkdown")}
             </span>
-            <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => setNotesTab("write")}
-                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
-                  notesTab === "write"
-                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
+            <TabsList className="h-auto border border-border bg-background p-0.5">
+              <TabsTrigger
+                value="write"
+                className="gap-1 rounded px-2 py-0.5 text-[11px]"
               >
                 <FileEdit className="h-3 w-3" />
                 {t("inspector.write")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void commitDescription();
-                  setNotesTab("preview");
-                }}
-                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
-                  notesTab === "preview"
-                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
+              </TabsTrigger>
+              <TabsTrigger
+                value="preview"
+                className="gap-1 rounded px-2 py-0.5 text-[11px]"
               >
                 <Eye className="h-3 w-3" />
                 {t("inspector.preview")}
-              </button>
-            </div>
+              </TabsTrigger>
+            </TabsList>
           </div>
 
-          {notesTab === "write" ? (
-            <div>
-              <textarea
-                aria-label={t("inspector.taskNotesAria")}
-                rows={5}
-                value={descDraft}
-                onChange={(e) => setDescDraft(e.target.value)}
-                onBlur={() => void commitDescription()}
-                placeholder={t("inspector.notesPlaceholder")}
-                className="w-full resize-y rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-              />
-              {descDraft !== task.description && (
-                <div className="mt-1.5 flex justify-end">
-                  <button
-                    type="button"
-                    disabled={busyAction === "notes"}
-                    onClick={() => void commitDescription()}
-                    className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)]"
-                  >
-                    {busyAction === "notes" && (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    )}
-                    {t("inspector.saveNotes")}
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
+          <TabsContent value="write">
+            <Textarea
+              aria-label={t("inspector.taskNotesAria")}
+              rows={5}
+              value={descDraft}
+              onChange={(e) => setDescDraft(e.target.value)}
+              onBlur={() => void commitDescription()}
+              placeholder={t("inspector.notesPlaceholder")}
+              className="resize-y rounded-xl py-2.5"
+            />
+            {descDraft !== task.description && (
+              <div className="mt-1.5 flex justify-end">
+                <Button
+                  size="xs"
+                  disabled={busyAction === "notes"}
+                  onClick={() => void commitDescription()}
+                >
+                  {busyAction === "notes" && (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  )}
+                  {t("inspector.saveNotes")}
+                </Button>
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="preview">
             <div
               onClick={() => setNotesTab("write")}
-              className="min-h-[84px] cursor-text rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 px-3 py-2.5"
+              className="min-h-[84px] cursor-text rounded-xl border border-border bg-background/50 px-3 py-2.5"
             >
               {descDraft.trim() ? (
                 <div className="prose-nexttodo">
@@ -1069,23 +1100,23 @@ export function TaskInspector({
                   </ReactMarkdown>
                 </div>
               ) : (
-                <p className="text-xs italic text-[var(--text-muted)]">
+                <p className="text-xs italic text-muted-foreground">
                   {t("inspector.clickToAddNotes")}
                 </p>
               )}
             </div>
-          )}
-        </div>
+          </TabsContent>
+        </Tabs>
 
         {/* Subtasks Checklist */}
         <div>
           <div className="mb-2 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               <ListChecks className="h-3.5 w-3.5" />
               {t("inspector.subtasks")}
             </span>
             {sortedSubtasks.length > 0 && (
-              <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+              <span className="tabular-nums text-[11px] text-muted-foreground">
                 {t("inspector.subtasksDone", {
                   completed: completedSubtaskCount,
                   total: sortedSubtasks.length,
@@ -1095,9 +1126,9 @@ export function TaskInspector({
           </div>
 
           {sortedSubtasks.length > 0 && (
-            <div className="mb-2.5 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-hover)]">
+            <div className="mb-2.5 h-1 w-full overflow-hidden rounded-full bg-accent">
               <div
-                className="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
+                className="h-full rounded-full bg-primary transition-all duration-200"
                 style={{
                   width: `${Math.round((completedSubtaskCount / sortedSubtasks.length) * 100)}%`,
                 }}
@@ -1108,7 +1139,9 @@ export function TaskInspector({
           <DndContext
             sensors={subtaskSensors}
             collisionDetection={(args) =>
-              args.pointerCoordinates ? pointerWithin(args) : closestCenter(args)
+              args.pointerCoordinates
+                ? pointerWithin(args)
+                : closestCenter(args)
             }
             accessibility={subtaskDragAccessibility}
             onDragStart={() => {
@@ -1143,11 +1176,12 @@ export function TaskInspector({
                           isCompleted: !subtask.isCompleted,
                         })
                       }
-                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                      className={cn(
+                        "flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                         subtask.isCompleted
-                          ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]"
-                          : "border-[var(--border-strong)] hover:border-[var(--accent)]"
-                      }`}
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-input hover:border-primary",
+                      )}
                     >
                       {subtask.isCompleted && (
                         <Check className="h-2.5 w-2.5 stroke-[3]" />
@@ -1156,13 +1190,16 @@ export function TaskInspector({
 
                     {editingSubtaskId === subtask.id ? (
                       <input
+                        ref={renameInputRef}
                         type="text"
                         autoFocus
                         value={editingSubtaskTitle}
                         onChange={(e) => setEditingSubtaskTitle(e.target.value)}
                         onBlur={() => void handleSaveSubtaskRename(subtask)}
                         onKeyDown={(e) => {
-                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                            return;
+                          }
                           if (e.key === "Enter") {
                             e.preventDefault();
                             void handleSaveSubtaskRename(subtask);
@@ -1172,7 +1209,7 @@ export function TaskInspector({
                             setEditingSubtaskId(null);
                           }
                         }}
-                        className="min-w-0 flex-1 rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-xs text-[var(--text-primary)] ring-1 ring-[var(--accent)] focus:outline-none"
+                        className="min-w-0 flex-1 rounded bg-card px-1.5 py-0.5 text-xs text-foreground ring-1 ring-ring focus:outline-none"
                       />
                     ) : (
                       <button
@@ -1181,11 +1218,12 @@ export function TaskInspector({
                           setEditingSubtaskId(subtask.id);
                           setEditingSubtaskTitle(subtask.title);
                         }}
-                        className={`min-w-0 flex-1 truncate text-left text-xs ${
+                        className={cn(
+                          "min-w-0 flex-1 truncate text-left text-xs",
                           subtask.isCompleted
-                            ? "text-[var(--text-muted)] line-through"
-                            : "text-[var(--text-primary)]"
-                        }`}
+                            ? "text-muted-foreground line-through"
+                            : "text-foreground",
+                        )}
                       >
                         {subtask.title}
                       </button>
@@ -1197,18 +1235,19 @@ export function TaskInspector({
                         disabled={isSavingSubtaskOrder || index === 0}
                         aria-label={t("inspector.moveSubtaskUpAria")}
                         onClick={() => void handleMoveSubtask(index, index - 1)}
-                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
                       >
                         <ArrowUp className="h-3 w-3" />
                       </button>
                       <button
                         type="button"
                         disabled={
-                          isSavingSubtaskOrder || index === subtaskIds.length - 1
+                          isSavingSubtaskOrder ||
+                          index === subtaskIds.length - 1
                         }
                         aria-label={t("inspector.moveSubtaskDownAria")}
                         onClick={() => void handleMoveSubtask(index, index + 1)}
-                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
                       >
                         <ArrowDown className="h-3 w-3" />
                       </button>
@@ -1218,7 +1257,7 @@ export function TaskInspector({
                           title: subtask.title,
                         })}
                         onClick={() => void onDeleteSubtask(task.id, subtask.id)}
-                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                        className="rounded p-0.5 text-muted-foreground hover:bg-destructive-soft hover:text-destructive"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -1230,7 +1269,7 @@ export function TaskInspector({
           </DndContext>
 
           <form onSubmit={handleAddSubtask} className="mt-2 flex gap-1.5">
-            <input
+            <Input
               type="text"
               value={newSubtaskTitle}
               onChange={(e) => setNewSubtaskTitle(e.target.value)}
@@ -1253,23 +1292,24 @@ export function TaskInspector({
                 }
               }}
               placeholder={t("inspector.addSubtaskPlaceholder")}
-              className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              className="h-8 flex-1 px-2.5 text-xs"
             />
-            <button
+            <Button
               type="submit"
+              variant="outline"
+              size="default"
               disabled={!newSubtaskTitle.trim() || busyAction === "add-subtask"}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5" />
               {t("common.add")}
-            </button>
+            </Button>
           </form>
         </div>
       </div>
 
       {/* Footer: timestamps & role-aware delete */}
-      <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-5 py-3">
-        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+      <div className="shrink-0 border-t border-border bg-background/70 px-5 py-3">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <span className="tabular-nums">
             {t("inspector.updatedAt", {
               time: formatDateTimeShort(task.updatedAt, locale),
@@ -1277,42 +1317,53 @@ export function TaskInspector({
           </span>
 
           {canDelete ? (
-            confirmDelete ? (
-              <div className="flex items-center gap-1.5">
-                <button
+            <AlertDialog
+              open={deleteDialogOpen}
+              onOpenChange={setDeleteDialogOpen}
+            >
+              <AlertDialogTrigger asChild>
+                <Button
                   type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="rounded px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                >
-                  {t("common.cancel")}
-                </button>
-                <button
-                  type="button"
+                  variant="destructive-ghost"
+                  size="sm"
+                  data-testid="delete-task-button"
                   disabled={busyAction === "delete"}
-                  onClick={() => void handleDelete()}
-                  className="inline-flex items-center gap-1 rounded-md bg-[var(--danger)] px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
                 >
-                  {busyAction === "delete" && (
-                    <Loader2 className="h-3 w-3 animate-spin" />
+                  {busyAction === "delete" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
                   )}
-                  {t("inspector.confirmDelete")}
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                data-testid="delete-task-button"
-                onClick={() => setConfirmDelete(true)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)]"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t("inspector.deleteTask")}
-              </button>
-            )
+                  {t("inspector.deleteTask")}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {t("inspector.deleteDialogTitle")}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {t("inspector.deleteDialogDesc", { title: task.title })}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+                  <AlertDialogAction
+                    disabled={busyAction === "delete"}
+                    onClick={() => void handleDelete()}
+                  >
+                    {busyAction === "delete" && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    {t("inspector.confirmDelete")}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           ) : (
             <span
               data-testid="delete-restricted-note"
-              className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]"
+              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
             >
               <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
               {t("inspector.deleteRestricted")}
@@ -1320,29 +1371,64 @@ export function TaskInspector({
           )}
         </div>
       </div>
-    </div>
+    </>
   );
 
+  if (placement === "right") {
+    return (
+      <Sheet
+        open
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) onClose();
+        }}
+      >
+        <SheetContent
+          side="right"
+          aria-label={t("inspector.asideAria")}
+          aria-describedby={undefined}
+          data-placement="right"
+          data-width={width}
+          onOpenAutoFocus={handleOpenAutoFocus}
+          onEscapeKeyDown={handleEscapeKeyDown}
+          overlayClassName="bg-black/25 backdrop-blur-none"
+          className={cn(
+            "flex h-full min-h-0 w-full flex-col overflow-hidden p-0",
+            TASK_DETAILS_MAX_WIDTH.right[width],
+          )}
+        >
+          <VisuallyHidden.Root>
+            <SheetTitle>{t("inspector.asideAria")}</SheetTitle>
+          </VisuallyHidden.Root>
+          {innerBody}
+        </SheetContent>
+      </Sheet>
+    );
+  }
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("inspector.asideAria")}
-      className={`fixed inset-0 z-50 flex overflow-hidden ${
-        opensFromRight
-          ? "justify-end pl-6 sm:pl-0"
-          : "items-center justify-center p-3 sm:p-6"
-      }`}
-      onKeyDown={handleDialogKeyDown}
+    <Dialog
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
     >
-      <div
-        aria-hidden="true"
-        className={`absolute inset-0 ${
-          opensFromRight ? "bg-black/25" : "bg-black/45 backdrop-blur-[2px]"
-        }`}
-        onClick={onClose}
-      />
-      {content}
-    </div>
+      <DialogContent
+        aria-label={t("inspector.asideAria")}
+        aria-describedby={undefined}
+        data-placement="center"
+        data-width={width}
+        onOpenAutoFocus={handleOpenAutoFocus}
+        onEscapeKeyDown={handleEscapeKeyDown}
+        className={cn(
+          "flex max-h-[calc(100vh-1.5rem)] min-h-0 flex-col gap-0 overflow-hidden p-0 sm:max-h-[calc(100vh-3rem)]",
+          TASK_DETAILS_MAX_WIDTH.center[width],
+        )}
+      >
+        <VisuallyHidden.Root>
+          <DialogTitle>{t("inspector.asideAria")}</DialogTitle>
+        </VisuallyHidden.Root>
+        {innerBody}
+      </DialogContent>
+    </Dialog>
   );
 }

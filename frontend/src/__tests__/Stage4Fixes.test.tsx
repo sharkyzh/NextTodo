@@ -155,10 +155,11 @@ function okJson(data: unknown): Response {
 
 describe("Stage 4 frontend fixes", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it("renders status facet filter in WorkspaceHeader with board-only Done option, hidden in Completed, and counts in Clear button", async () => {
+  it("offers Done in the Today board, hides the status filter in Completed, and counts active filters", async () => {
     const user = userEvent.setup();
     const onChangeFilters = vi.fn();
 
@@ -180,12 +181,15 @@ describe("Stage 4 frontend fixes", () => {
       />,
     );
 
-    const statusSelect = screen.getByLabelText("按状态筛选");
-    expect(statusSelect).toHaveValue("in_progress");
-    expect(within(statusSelect).getByRole("option", { name: "全部状态" })).toBeInTheDocument();
-    expect(within(statusSelect).getByRole("option", { name: "待办" })).toBeInTheDocument();
-    expect(within(statusSelect).getByRole("option", { name: "进行中" })).toBeInTheDocument();
-    expect(within(statusSelect).queryByRole("option", { name: "已完成" })).not.toBeInTheDocument();
+    const statusSelect = screen.getByRole("combobox", { name: "按状态筛选" });
+    expect(statusSelect).toHaveTextContent("进行中");
+    await user.click(statusSelect);
+    const listBox = screen.getByRole("listbox");
+    expect(within(listBox).getByRole("option", { name: "全部状态" })).toBeInTheDocument();
+    expect(within(listBox).getByRole("option", { name: "待办" })).toBeInTheDocument();
+    expect(within(listBox).getByRole("option", { name: "进行中" })).toBeInTheDocument();
+    expect(within(listBox).queryByRole("option", { name: "已完成" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     const clearButton = screen.getByRole("button", { name: /清除 \(2\)/i });
     await user.click(clearButton);
@@ -209,11 +213,13 @@ describe("Stage 4 frontend fixes", () => {
         onOpenMobileSidebar={vi.fn()}
       />,
     );
+    await user.click(screen.getByRole("combobox", { name: "按状态筛选" }));
     expect(
-      within(screen.getByLabelText("按状态筛选")).getByRole("option", {
+      within(screen.getByRole("listbox")).getByRole("option", {
         name: "已完成",
       }),
     ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     // Completed view hides the status filter completely
     rerender(
@@ -233,7 +239,7 @@ describe("Stage 4 frontend fixes", () => {
         onOpenMobileSidebar={vi.fn()}
       />,
     );
-    expect(screen.queryByLabelText("按状态筛选")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "按状态筛选" })).not.toBeInTheDocument();
   });
 
   it("disables DnD completely in completed TaskListView and enforces same-status-only reordering in open views", () => {
@@ -254,7 +260,7 @@ describe("Stage 4 frontend fixes", () => {
         hasActiveFilters={false}
         loading={false}
         onSelectTask={vi.fn()}
-        onToggleComplete={vi.fn()}
+        onChangeTaskStatus={vi.fn()}
         onReorderTasks={vi.fn()}
         onResetFilters={vi.fn()}
       />,
@@ -272,7 +278,7 @@ describe("Stage 4 frontend fixes", () => {
         hasActiveFilters={false}
         loading={false}
         onSelectTask={vi.fn()}
-        onToggleComplete={vi.fn()}
+        onChangeTaskStatus={vi.fn()}
         onReorderTasks={vi.fn()}
         onResetFilters={vi.fn()}
       />,
@@ -318,12 +324,27 @@ describe("Stage 4 frontend fixes", () => {
     window.addEventListener("keydown", onWindowKeyDown);
 
     try {
+      const initialDueAt = new Date(2026, 5, 10, 9, 0, 0, 0).toISOString();
+      const initialRemindAt = new Date(2026, 5, 10, 8, 0, 0, 0).toISOString();
+      const initialRecurrenceEndAt = new Date(
+        2026,
+        5,
+        25,
+        23,
+        59,
+        0,
+        0,
+      ).toISOString();
+
       const taskWithMarkdown = makeTask({
         id: "t-a",
         title: "Task A",
         description: "Check [NextTodo Docs](https://example.com/docs)",
+        dueAt: initialDueAt,
+        remindAt: initialRemindAt,
         recurrenceRule: "weekly",
         recurrenceInterval: 2,
+        recurrenceEndAt: initialRecurrenceEndAt,
         subtasks: [
           {
             id: "st-1",
@@ -376,20 +397,65 @@ describe("Stage 4 frontend fixes", () => {
 
       await user.type(intervalInput, "9999");
       expect(onPatchTask).not.toHaveBeenCalled();
-      fireEvent.blur(intervalInput);
+      await user.tab();
       expect(onPatchTask).toHaveBeenCalledWith("t-a", {
         recurrenceInterval: 3650,
       });
 
-      // Buffered dueAt: onChange alone does not patch until blur
+      // Buffered dueAt via localized DateTimePicker: selecting day & editing time does not patch until Apply
       onPatchTask.mockClear();
-      const dueInput = screen.getByLabelText("截止时间");
-      fireEvent.change(dueInput, { target: { value: "2026-06-15T14:30" } });
+      const dueTrigger = screen.getByLabelText("截止时间");
+      expect(dueTrigger).toHaveTextContent("2026年6月10日 09:00");
+      await user.click(dueTrigger);
+      const duePopover = screen.getByRole("dialog", { name: "截止时间" });
+      const calendarGrid = within(duePopover).getByRole("grid");
+      const june15Btn = within(calendarGrid).getByRole("button", {
+        name: /2026年6月15日/,
+      });
+      await user.click(june15Btn);
+      const timeInput = within(duePopover).getByLabelText("时间");
+      fireEvent.change(timeInput, { target: { value: "14:30" } });
       expect(onPatchTask).not.toHaveBeenCalled();
-      fireEvent.blur(dueInput);
+      await user.click(within(duePopover).getByRole("button", { name: "确定" }));
       expect(onPatchTask).toHaveBeenCalledTimes(1);
-      expect(onPatchTask.mock.calls[0][0]).toBe("t-a");
-      expect(onPatchTask.mock.calls[0][1].dueAt).toMatch(/^2026-06-15T/);
+      expect(onPatchTask).toHaveBeenCalledWith("t-a", {
+        dueAt: new Date(2026, 5, 15, 14, 30, 0, 0).toISOString(),
+      });
+
+      // Buffered remindAt via localized DateTimePicker commits exact local ISO
+      onPatchTask.mockClear();
+      const remindTrigger = screen.getByLabelText("提醒");
+      expect(remindTrigger).toHaveTextContent("2026年6月10日 08:00");
+      await user.click(remindTrigger);
+      const remindPopover = screen.getByRole("dialog", { name: "提醒" });
+      await user.click(
+        within(remindPopover).getByRole("button", { name: /2026年6月16日/ }),
+      );
+      fireEvent.change(within(remindPopover).getByLabelText("时间"), {
+        target: { value: "08:15" },
+      });
+      expect(onPatchTask).not.toHaveBeenCalled();
+      await user.click(
+        within(remindPopover).getByRole("button", { name: "确定" }),
+      );
+      expect(onPatchTask).toHaveBeenCalledTimes(1);
+      expect(onPatchTask).toHaveBeenCalledWith("t-a", {
+        remindAt: new Date(2026, 5, 16, 8, 15, 0, 0).toISOString(),
+      });
+
+      // Recurrence end DatePicker displays local June 25 (even in negative UTC offsets) and commits exact end-of-day ISO
+      onPatchTask.mockClear();
+      const endsOnTrigger = screen.getByLabelText("结束日期");
+      expect(endsOnTrigger).toHaveTextContent("2026年6月25日");
+      await user.click(endsOnTrigger);
+      const endsOnPopover = screen.getByRole("dialog", { name: "结束日期" });
+      await user.click(
+        within(endsOnPopover).getByRole("button", { name: /2026年6月20日/ }),
+      );
+      expect(onPatchTask).toHaveBeenCalledTimes(1);
+      expect(onPatchTask).toHaveBeenCalledWith("t-a", {
+        recurrenceEndAt: new Date(2026, 5, 20, 23, 59, 0, 0).toISOString(),
+      });
 
       // Nested Escape on subtask rename does NOT bubble to window
       await user.click(screen.getByRole("button", { name: "Original subtask" }));
@@ -434,6 +500,7 @@ describe("Stage 4 frontend fixes", () => {
 
   it("defaults QuickAddBar to tomorrow in Upcoming view, includes selected archived project, and preserves draft on failure", async () => {
     const user = userEvent.setup();
+    vi.setSystemTime(new Date(2026, 11, 8, 10));
     const inputRef = createRef<HTMLInputElement>();
     const onCreateTask = vi
       .fn()
@@ -452,13 +519,17 @@ describe("Stage 4 frontend fixes", () => {
 
     const input = screen.getByPlaceholderText(/添加即将到来的任务/i);
     await user.type(input, "Prepare quarterly roadmap");
-    expect(screen.getByLabelText("快速添加截止日期")).toHaveValue("tomorrow");
+    expect(screen.getByRole("button", { name: "快速添加截止日期" })).toHaveTextContent(
+      "2026年12月9日 23:59",
+    );
 
     // Failed submit preserves user's draft text without unhandled rejection
     await user.click(screen.getByRole("button", { name: /^添加$/i }));
     await waitFor(() => expect(onCreateTask).toHaveBeenCalledTimes(1));
     expect(input).toHaveValue("Prepare quarterly roadmap");
-    expect(onCreateTask.mock.calls[0][0].dueAt).toBeTruthy();
+    expect(onCreateTask.mock.calls[0][0].dueAt).toBe(
+      new Date(2026, 11, 9, 23, 59).toISOString(),
+    );
 
     // Navigating to an archived project includes it in the project select
     rerender(
@@ -470,14 +541,97 @@ describe("Stage 4 frontend fixes", () => {
         onCreateTask={onCreateTask}
       />,
     );
-    expect(screen.getByLabelText("快速添加项目")).toHaveValue(
-      ARCHIVED_PROJECT.id,
-    );
+    const projectSelect = screen.getByRole("combobox", { name: "快速添加项目" });
+    expect(projectSelect).toHaveTextContent(/Legacy Archive（已归档）/i);
+    await user.click(projectSelect);
     expect(
-      within(screen.getByLabelText("快速添加项目")).getByRole("option", {
+      within(screen.getByRole("listbox")).getByRole("option", {
         name: /Legacy Archive（已归档）/i,
       }),
     ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+  });
+
+  it("saves a specific date and time from QuickAddBar and resets the deadline after creating the task", async () => {
+    const user = userEvent.setup();
+    vi.setSystemTime(new Date(2026, 11, 8, 10));
+    const onCreateTask = vi.fn().mockResolvedValue(undefined);
+    render(
+      <QuickAddBar
+        inputRef={createRef<HTMLInputElement>()}
+        navigation={{ kind: "view", view: "inbox" }}
+        projects={[]}
+        members={[]}
+        onCreateTask={onCreateTask}
+      />,
+    );
+
+    await user.type(screen.getByRole("textbox"), "Prepare handover");
+    const trigger = screen.getByRole("button", { name: "快速添加截止日期" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "下周" }));
+    expect(trigger).toHaveTextContent("2026年12月15日 23:59");
+
+    await user.click(trigger);
+    const picker = within(screen.getByRole("dialog", { name: "快速添加截止日期" }));
+    await user.click(picker.getByRole("button", { name: /2026年12月16日/ }));
+    fireEvent.change(picker.getByLabelText("时间"), { target: { value: "14:35" } });
+    await user.click(picker.getByRole("button", { name: "确定" }));
+    expect(trigger).toHaveTextContent("2026年12月16日 14:35");
+    expect(onCreateTask).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "添加" }));
+    expect(onCreateTask).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Prepare handover",
+      dueAt: new Date(2026, 11, 16, 14, 35).toISOString(),
+    }));
+    expect(trigger).toHaveTextContent("无截止日期");
+  });
+
+  it("saves a specific deadline in a Kanban column and allows clearing the next task's default deadline", async () => {
+    const user = userEvent.setup();
+    vi.setSystemTime(new Date(2026, 11, 8, 10));
+    const onCreateTask = vi.fn().mockResolvedValue(undefined);
+    render(
+      <KanbanBoardView
+        tasks={[]}
+        projectsById={new Map()}
+        navigation={{ kind: "view", view: "today" }}
+        selectedTaskId={null}
+        loading={false}
+        onSelectTask={vi.fn()}
+        onToggleComplete={vi.fn()}
+        onCreateTask={onCreateTask}
+        onReorderTasks={vi.fn()}
+      />,
+    );
+
+    const column = within(screen.getByRole("region", { name: "进行中列" }));
+    await user.click(column.getByRole("button", { name: "向进行中列添加任务" }));
+    await user.type(column.getByRole("textbox"), "Review release");
+    await user.click(column.getByRole("button", { name: "截止时间" }));
+    const picker = within(screen.getByRole("dialog", { name: "截止时间" }));
+    await user.click(picker.getByRole("button", { name: /2026年12月9日/ }));
+    fireEvent.change(picker.getByLabelText("时间"), { target: { value: "00:00" } });
+    await user.click(picker.getByRole("button", { name: "确定" }));
+    await user.click(column.getByRole("button", { name: "添加" }));
+    expect(onCreateTask).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      title: "Review release",
+      status: "in_progress",
+      dueAt: new Date(2026, 11, 9, 0, 0).toISOString(),
+    }));
+
+    await user.click(column.getByRole("button", { name: "向进行中列添加任务" }));
+    await user.type(column.getByRole("textbox"), "Schedule a follow-up");
+    const trigger = column.getByRole("button", { name: "截止时间" });
+    expect(trigger).toHaveTextContent("2026年12月8日 23:59");
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "清除" }));
+    await user.click(column.getByRole("button", { name: "添加" }));
+    expect(onCreateTask).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      title: "Schedule a follow-up",
+      dueAt: null,
+    }));
   });
 
   it("hides + Add task on Todo/In Progress columns in Completed board view and avoids nested interactive controls on Kanban cards", () => {
@@ -555,6 +709,142 @@ describe("Stage 4 frontend fixes", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows completed tasks when filtering a project in list mode", async () => {
+    const user = userEvent.setup();
+    const openTask = makeTask();
+    const doneTask = makeTask({
+      id: "t-done",
+      title: "Publish launch notes",
+      status: "done",
+      completedAt: "2026-01-03T00:00:00Z",
+    });
+    let taskQuery = new URLSearchParams();
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const { pathname, searchParams } = new URL(
+        String(input),
+        window.location.origin,
+      );
+      if (pathname.endsWith("/summary")) return okJson(SUMMARY);
+      if (pathname.endsWith("/projects"))
+        return okJson({ items: [ACTIVE_PROJECT] });
+      if (pathname.endsWith("/tags")) return okJson({ items: TAGS });
+      if (pathname.endsWith("/members")) return okJson({ items: MEMBERS });
+      if (pathname.endsWith("/notifications"))
+        return okJson({ items: [], unreadCount: 0 });
+      if (pathname.endsWith("/tasks")) {
+        taskQuery = searchParams;
+        if (taskQuery.get("projectId") !== ACTIVE_PROJECT.id) {
+          return okJson({ items: [] });
+        }
+        const task = taskQuery.get("status") === "done" ? doneTask : openTask;
+        return okJson({ items: [task] });
+      }
+      return okJson({});
+    });
+
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceShell
+            user={ADMIN_USER}
+            workspaces={[WORKSPACE]}
+            activeWorkspace={WORKSPACE}
+            onSelectWorkspace={vi.fn()}
+            onWorkspaceUpdated={vi.fn()}
+            onWorkspaceCreatedOrJoined={vi.fn()}
+            onLeftWorkspace={vi.fn()}
+            onRefreshWorkspaces={vi.fn().mockResolvedValue(undefined)}
+            onLogout={vi.fn()}
+          />
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: /^Product Launch/ }),
+    );
+    expect(await screen.findByText(openTask.title)).toBeInTheDocument();
+    expect(screen.queryByText(doneTask.title)).not.toBeInTheDocument();
+
+    const statusSelect = screen.getByRole("combobox", { name: "按状态筛选" });
+    await user.click(statusSelect);
+    await user.click(screen.getByRole("option", { name: "已完成" }));
+
+    expect(await screen.findByText(doneTask.title)).toBeInTheDocument();
+    expect(screen.queryByText(openTask.title)).not.toBeInTheDocument();
+    expect(taskQuery.get("projectId")).toBe(ACTIVE_PROJECT.id);
+    expect(taskQuery.get("status")).toBe("done");
+
+    await user.click(screen.getByRole("button", { name: "看板" }));
+    await user.click(screen.getByRole("button", { name: "列表" }));
+    expect(statusSelect).toHaveTextContent("已完成");
+    expect(await screen.findByText(doneTask.title)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^今天/ }));
+    expect(statusSelect).toHaveTextContent("全部状态");
+    await waitFor(() => expect(taskQuery.get("view")).toBe("today"));
+    expect(taskQuery.has("status")).toBe(false);
+  });
+
+  it("moves an existing task from Todo to In Progress using its list row", async () => {
+    const user = userEvent.setup();
+    let task = makeTask();
+    const updateTask = vi.fn();
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname } = new URL(String(input), window.location.origin);
+      if (pathname.endsWith("/summary")) return okJson(SUMMARY);
+      if (pathname.endsWith("/projects")) {
+        return okJson({ items: [ACTIVE_PROJECT] });
+      }
+      if (pathname.endsWith("/tags")) return okJson({ items: TAGS });
+      if (pathname.endsWith("/members")) return okJson({ items: MEMBERS });
+      if (pathname.endsWith("/notifications")) {
+        return okJson({ items: [], unreadCount: 0 });
+      }
+      if (pathname.endsWith("/tasks")) return okJson({ items: [task] });
+      if (pathname.endsWith(`/tasks/${task.id}`) && init?.method === "PATCH") {
+        updateTask(JSON.parse(String(init.body)));
+        task = { ...task, status: "in_progress" };
+        return okJson({ task, spawnedRecurringTask: null });
+      }
+      return okJson({});
+    });
+
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceShell
+            user={ADMIN_USER}
+            workspaces={[WORKSPACE]}
+            activeWorkspace={WORKSPACE}
+            onSelectWorkspace={vi.fn()}
+            onWorkspaceUpdated={vi.fn()}
+            onWorkspaceCreatedOrJoined={vi.fn()}
+            onLeftWorkspace={vi.fn()}
+            onLogout={vi.fn()}
+          />
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    const statusName = { name: `修改「${task.title}」的状态` };
+    const status = await screen.findByRole("combobox", statusName);
+    expect(status).toHaveTextContent("待办");
+    await user.click(status);
+    await user.click(screen.getByRole("option", { name: "进行中" }));
+
+    expect(updateTask).toHaveBeenCalledExactlyOnceWith({
+      status: "in_progress",
+    });
+    const group = await screen.findByRole("region", { name: "进行中任务" });
+    const movedStatus = within(group).getByRole("combobox", statusName);
+    expect(movedStatus).toHaveTextContent("进行中");
+    await waitFor(() => expect(movedStatus).toHaveFocus());
+    expect(screen.queryByRole("dialog", { name: "任务详情面板" })).toBeNull();
+  });
+
   it("passes status filter in WorkspaceShell GET /tasks and aborts in-flight task fetch on unmount", async () => {
     const user = userEvent.setup();
     const taskRequests: { url: string; signal?: AbortSignal | null }[] = [];
@@ -595,10 +885,8 @@ describe("Stage 4 frontend fixes", () => {
     await waitFor(() => expect(taskRequests.length).toBeGreaterThan(0));
     expect(taskRequests[0].signal).toBeInstanceOf(AbortSignal);
 
-    await user.selectOptions(
-      screen.getByLabelText("按状态筛选"),
-      "in_progress",
-    );
+    await user.click(screen.getByRole("combobox", { name: "按状态筛选" }));
+    await user.click(screen.getByRole("option", { name: "进行中" }));
 
     await waitFor(() => {
       expect(

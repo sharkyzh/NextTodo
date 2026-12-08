@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -11,8 +12,19 @@ import type {
   TaskPriority,
   WorkspaceMemberDto,
 } from "@contracts/api";
-import { Calendar, Flag, Folder, Loader2, Plus, User } from "lucide-react";
+import { Flag, Folder, Loader2, Plus, User } from "lucide-react";
+import { Avatar } from "@/components/ui/Avatar";
+import { Button } from "@/components/ui/button";
+import { DateTimePicker } from "@/components/ui/date-picker";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  getDefaultTaskDueAt,
   getNextWeekEndOfDayIso,
   getTodayEndOfDayIso,
   getTomorrowEndOfDayIso,
@@ -21,7 +33,8 @@ import { useI18n } from "@/lib/i18n";
 import { getPriorityOptions, getSmartViewMeta } from "@/lib/taskMeta";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
-type DuePreset = "none" | "today" | "tomorrow" | "next_week";
+const UNASSIGNED_SENTINEL = "__unassigned__";
+const INBOX_SENTINEL = "__inbox__";
 
 interface QuickAddBarProps {
   inputRef: RefObject<HTMLInputElement | null>;
@@ -29,16 +42,6 @@ interface QuickAddBarProps {
   projects: ProjectDto[];
   members: WorkspaceMemberDto[];
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
-}
-
-function getDefaultDuePreset(navigation: NavigationSelection): DuePreset {
-  if (navigation.kind === "view" && navigation.view === "today") {
-    return "today";
-  }
-  if (navigation.kind === "view" && navigation.view === "upcoming") {
-    return "tomorrow";
-  }
-  return "none";
 }
 
 export function QuickAddBar({
@@ -52,32 +55,54 @@ export function QuickAddBar({
   const priorityOptions = getPriorityOptions(locale);
   const defaultProjectId =
     navigation.kind === "project" ? navigation.projectId : "";
-  const defaultDuePreset = getDefaultDuePreset(navigation);
+  const view = navigation.kind === "view" ? navigation.view : undefined;
 
   const [title, setTitle] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("none");
-  const [duePreset, setDuePreset] = useState<DuePreset>(defaultDuePreset);
+  const [draftDueAt, setDraftDueAt] = useState<string | null>();
   const [assigneeId, setAssigneeId] = useState<string>("");
   const [projectId, setProjectId] = useState<string>(defaultProjectId);
   const [expanded, setExpanded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const isComposingRef = useRef(false);
 
+  const duePresets = useMemo(
+    () => [
+      { label: t("quickAdd.dueToday"), getValue: getTodayEndOfDayIso },
+      { label: t("quickAdd.dueTomorrow"), getValue: getTomorrowEndOfDayIso },
+      { label: t("quickAdd.dueNextWeek"), getValue: getNextWeekEndOfDayIso },
+    ],
+    [t],
+  );
+
+  const dueAt = draftDueAt === undefined ? getDefaultTaskDueAt(view) : draftDueAt;
+  const effectiveProjectId =
+    projectId && projects.some((p) => p.id === projectId) ? projectId : "";
+  const effectiveAssigneeId =
+    assigneeId && members.some((m) => m.userId === assigneeId)
+      ? assigneeId
+      : "";
+
   const selectableProjects = projects.filter(
-    (p) => !p.isArchived || p.id === projectId,
+    (p) => !p.isArchived || p.id === effectiveProjectId,
   );
 
   useEffect(() => {
     setProjectId(navigation.kind === "project" ? navigation.projectId : "");
-    setDuePreset(getDefaultDuePreset(navigation));
+    setDraftDueAt(undefined);
   }, [navigation]);
 
-  const resolveDueAt = (preset: DuePreset): string | null => {
-    if (preset === "today") return getTodayEndOfDayIso();
-    if (preset === "tomorrow") return getTomorrowEndOfDayIso();
-    if (preset === "next_week") return getNextWeekEndOfDayIso();
-    return null;
-  };
+  useEffect(() => {
+    if (projectId && !projects.some((p) => p.id === projectId)) {
+      setProjectId("");
+    }
+  }, [projectId, projects]);
+
+  useEffect(() => {
+    if (assigneeId && !members.some((m) => m.userId === assigneeId)) {
+      setAssigneeId("");
+    }
+  }, [assigneeId, members]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -90,15 +115,19 @@ export function QuickAddBar({
       await onCreateTask({
         title: trimmed,
         priority,
-        projectId: projectId || null,
-        assigneeId: assigneeId || null,
-        dueAt: resolveDueAt(duePreset),
+        projectId: effectiveProjectId || null,
+        assigneeId: effectiveAssigneeId || null,
+        dueAt,
       });
       setTitle("");
       setPriority("none");
       setAssigneeId("");
-      setDuePreset(defaultDuePreset);
-      setProjectId(defaultProjectId);
+      setDraftDueAt(undefined);
+      setProjectId(
+        defaultProjectId && projects.some((p) => p.id === defaultProjectId)
+          ? defaultProjectId
+          : "",
+      );
     } catch {
       // Error toast is already handled by WorkspaceShell; preserve user's draft text
     } finally {
@@ -109,10 +138,10 @@ export function QuickAddBar({
   return (
     <form
       onSubmit={handleSubmit}
-      className="mb-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-sm)] transition-colors focus-within:border-[var(--accent)]"
+      className="mb-4 rounded-xl border border-border bg-card shadow-[var(--shadow-sm)] transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
     >
       <div className="flex items-center gap-2.5 px-3.5 py-2.5">
-        <Plus className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+        <Plus className="h-4 w-4 shrink-0 text-primary" />
         <input
           ref={inputRef}
           type="text"
@@ -144,86 +173,133 @@ export function QuickAddBar({
                 ? t("quickAdd.placeholderUpcoming")
                 : t("quickAdd.placeholderDefault")
           }
-          className="min-w-0 flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
         />
-        <button
+        <Button
           type="submit"
+          size="sm"
           disabled={!title.trim() || submitting}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-medium text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+          className="shrink-0"
         >
           {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
           {t("common.add")}
-        </button>
+        </Button>
       </div>
 
       {(expanded || title.length > 0) && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 px-3.5 py-2 text-xs">
-          <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-secondary)]">
-            <Flag className="h-3 w-3 text-[var(--text-muted)]" />
-            <select
+        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-background/60 px-3.5 py-2 text-xs">
+          <Select
+            value={priority}
+            onValueChange={(next) => setPriority(next as TaskPriority)}
+          >
+            <SelectTrigger
+              size="sm"
               aria-label={t("quickAdd.priorityAria")}
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as TaskPriority)}
-              className="bg-transparent text-xs focus:outline-none"
+              className="h-7 gap-1.5 text-text-secondary"
             >
+              <Flag className="h-3 w-3 shrink-0 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
               {priorityOptions.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.shortLabel}
-                </option>
+                <SelectItem key={p.value} value={p.value}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: p.dotColor }}
+                    />
+                    <span>{p.shortLabel}</span>
+                  </span>
+                </SelectItem>
               ))}
-            </select>
-          </label>
+            </SelectContent>
+          </Select>
 
-          <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-secondary)]">
-            <Calendar className="h-3 w-3 text-[var(--text-muted)]" />
-            <select
-              aria-label={t("quickAdd.dueAria")}
-              value={duePreset}
-              onChange={(e) => setDuePreset(e.target.value as DuePreset)}
-              className="bg-transparent text-xs focus:outline-none"
-            >
-              <option value="none">{t("quickAdd.dueNone")}</option>
-              <option value="today">{t("quickAdd.dueToday")}</option>
-              <option value="tomorrow">{t("quickAdd.dueTomorrow")}</option>
-              <option value="next_week">{t("quickAdd.dueNextWeek")}</option>
-            </select>
-          </label>
+          <DateTimePicker
+            value={dueAt}
+            onCommit={setDraftDueAt}
+            placeholder={t("quickAdd.dueNone")}
+            ariaLabel={t("quickAdd.dueAria")}
+            disabled={submitting}
+            className="h-7 w-auto max-w-full"
+            presets={duePresets}
+          />
 
-          <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-secondary)]">
-            <User className="h-3 w-3 text-[var(--text-muted)]" />
-            <select
+          <Select
+            value={effectiveAssigneeId || UNASSIGNED_SENTINEL}
+            onValueChange={(next) =>
+              setAssigneeId(next === UNASSIGNED_SENTINEL ? "" : next)
+            }
+          >
+            <SelectTrigger
+              size="sm"
               aria-label={t("quickAdd.assigneeAria")}
-              value={assigneeId}
-              onChange={(e) => setAssigneeId(e.target.value)}
-              className="max-w-[130px] bg-transparent text-xs focus:outline-none"
+              className="h-7 max-w-[160px] gap-1.5 text-text-secondary"
             >
-              <option value="">{t("header.unassigned")}</option>
+              <User className="h-3 w-3 shrink-0 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={UNASSIGNED_SENTINEL}>
+                {t("header.unassigned")}
+              </SelectItem>
               {members.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.displayName}
-                </option>
+                <SelectItem
+                  key={m.userId}
+                  value={m.userId}
+                  textValue={m.displayName}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Avatar
+                      name={m.displayName}
+                      color={m.avatarColor}
+                      size="xs"
+                      aria-hidden="true"
+                      className="h-4 w-4 text-[9px]"
+                    />
+                    <span className="truncate">{m.displayName}</span>
+                  </span>
+                </SelectItem>
               ))}
-            </select>
-          </label>
+            </SelectContent>
+          </Select>
 
-          <label className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-secondary)]">
-            <Folder className="h-3 w-3 text-[var(--text-muted)]" />
-            <select
+          <Select
+            value={effectiveProjectId || INBOX_SENTINEL}
+            onValueChange={(next) =>
+              setProjectId(next === INBOX_SENTINEL ? "" : next)
+            }
+          >
+            <SelectTrigger
+              size="sm"
               aria-label={t("quickAdd.projectAria")}
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              className="max-w-[140px] bg-transparent text-xs focus:outline-none"
+              className="h-7 max-w-[180px] gap-1.5 text-text-secondary"
             >
-              <option value="">{getSmartViewMeta("inbox", locale).label}</option>
-              {selectableProjects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.isArchived
-                    ? t("quickAdd.archivedSuffix", { name: p.name })
-                    : p.name}
-                </option>
-              ))}
-            </select>
-          </label>
+              <Folder className="h-3 w-3 shrink-0 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={INBOX_SENTINEL}>
+                {getSmartViewMeta("inbox", locale).label}
+              </SelectItem>
+              {selectableProjects.map((p) => {
+                const label = p.isArchived
+                  ? t("quickAdd.archivedSuffix", { name: p.name })
+                  : p.name;
+                return (
+                  <SelectItem key={p.id} value={p.id} textValue={label}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: p.color }}
+                      />
+                      <span className="truncate">{label}</span>
+                    </span>
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
         </div>
       )}
     </form>

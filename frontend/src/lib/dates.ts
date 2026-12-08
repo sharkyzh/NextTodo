@@ -1,6 +1,7 @@
 import {
   DEFAULT_LOCALE,
   type AppLocale,
+  type SmartView,
   type TaskDto,
 } from "@contracts/api";
 
@@ -8,11 +9,15 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
+function pad4(n: number): string {
+  return String(n).padStart(4, "0");
+}
+
 export function toDateTimeLocalValue(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return `${pad4(d.getFullYear())}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
 export function fromDateTimeLocalValue(value: string): string | null {
@@ -26,15 +31,27 @@ export function toDateInputValue(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  return `${pad4(d.getFullYear())}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
 export function fromDateInputEndOfDay(value: string): string | null {
   if (!value.trim()) return null;
-  const [y, m, day] = value.split("-").map(Number);
-  if (!y || !m || !day) return null;
-  const d = new Date(y, m - 1, day, 23, 59, 0, 0);
-  if (Number.isNaN(d.getTime())) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const day = Number(match[3]);
+  const d = new Date(0);
+  d.setFullYear(y, m - 1, day);
+  d.setHours(23, 59, 0, 0);
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getFullYear() !== y ||
+    d.getMonth() !== m - 1 ||
+    d.getDate() !== day
+  ) {
+    return null;
+  }
   return d.toISOString();
 }
 
@@ -62,6 +79,12 @@ export function getTomorrowEndOfDayIso(): string {
 
 export function getNextWeekEndOfDayIso(): string {
   return getEndOfDayIso(7);
+}
+
+export function getDefaultTaskDueAt(view?: SmartView): string | null {
+  if (view === "today") return getTodayEndOfDayIso();
+  if (view === "upcoming") return getTomorrowEndOfDayIso();
+  return null;
 }
 
 export function getReminderPresetIso(

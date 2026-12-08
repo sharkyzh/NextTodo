@@ -41,10 +41,18 @@ import {
   Repeat,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { DateTimePicker } from "@/components/ui/date-picker";
+import { Input } from "@/components/ui/input";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   formatDueDate,
-  getTodayEndOfDayIso,
-  getTomorrowEndOfDayIso,
+  getDefaultTaskDueAt,
   isTaskOverdue,
 } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
@@ -54,6 +62,7 @@ import {
   getStatusMeta,
   getStatusOptions,
 } from "@/lib/taskMeta";
+import { cn } from "@/lib/utils";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
 interface KanbanBoardViewProps {
@@ -121,13 +130,14 @@ function KanbanCardContent({
   return (
     <div
       onClick={onSelect}
-      className={`group cursor-pointer rounded-xl border p-3 transition-all ${
+      className={cn(
+        "group cursor-pointer rounded-xl border p-3 transition-all",
         isOverlay
-          ? "rotate-[1deg] border-[var(--accent)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]"
+          ? "rotate-[1deg] border-primary bg-popover shadow-[var(--shadow-lg)]"
           : selected
-            ? "border-[var(--accent)] bg-[var(--bg-active)]/45 shadow-[var(--shadow-sm)]"
-            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] shadow-[var(--shadow-sm)]"
-      }`}
+            ? "border-primary bg-active-surface/45 shadow-[var(--shadow-sm)]"
+            : "border-border bg-card shadow-[var(--shadow-sm)] hover:border-input",
+      )}
     >
       <div className="flex items-start gap-1.5">
         {dragHandle ? (
@@ -138,14 +148,14 @@ function KanbanCardContent({
             aria-roledescription={t("dnd.sortableRoleDescription")}
             {...dragHandle.listeners}
             onClick={(e) => e.stopPropagation()}
-            className="mt-0.5 cursor-grab touch-none rounded p-0.5 text-[var(--text-muted)] opacity-55 transition-opacity hover:text-[var(--text-secondary)] active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100"
+            className="mt-0.5 cursor-grab touch-none rounded p-0.5 text-muted-foreground opacity-55 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100"
           >
             <GripVertical className="h-3.5 w-3.5" />
           </button>
         ) : (
           <span
             aria-hidden="true"
-            className="mt-0.5 rounded p-0.5 text-[var(--text-muted)] opacity-70"
+            className="mt-0.5 rounded p-0.5 text-muted-foreground opacity-70"
           >
             <GripVertical className="h-3.5 w-3.5" />
           </span>
@@ -160,11 +170,12 @@ function KanbanCardContent({
             e.stopPropagation();
             onToggleComplete?.();
           }}
-          className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-[1.75px] transition-colors ${
+          className={cn(
+            "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-[1.75px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
             isDone
-              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]"
-              : "border-[var(--border-strong)] hover:border-[var(--accent)]"
-          }`}
+              ? "animate-check-pop border-primary bg-primary text-primary-foreground"
+              : "border-input hover:border-primary",
+          )}
         >
           {isDone && <Check className="h-2.5 w-2.5 stroke-[3]" />}
         </button>
@@ -175,11 +186,10 @@ function KanbanCardContent({
             e.stopPropagation();
             onSelect?.();
           }}
-          className={`flex-1 text-left text-[13px] font-medium leading-snug focus:outline-none focus-visible:underline ${
-            isDone
-              ? "text-[var(--text-muted)] line-through"
-              : "text-[var(--text-primary)]"
-          }`}
+          className={cn(
+            "flex-1 text-left text-[13px] font-medium leading-snug focus:outline-none focus-visible:underline",
+            isDone ? "text-muted-foreground line-through" : "text-foreground",
+          )}
         >
           {task.title}
         </button>
@@ -188,19 +198,23 @@ function KanbanCardContent({
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           {task.priority !== "none" && (
-            <span
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.25 text-[10px] font-medium ${priorityInfo.badgeClass}`}
+            <Badge
+              variant="secondary"
+              className={cn(
+                "rounded px-1.5 py-0 text-[10px] font-medium",
+                priorityInfo.badgeClass,
+              )}
             >
               <span
                 className="h-1.5 w-1.5 rounded-full"
                 style={{ backgroundColor: priorityInfo.dotColor }}
               />
               {priorityInfo.shortLabel}
-            </span>
+            </Badge>
           )}
 
           {showProject && project && (
-            <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1 text-muted-foreground">
               <span
                 className="h-2 w-2 rounded-full"
                 style={{ backgroundColor: project.color }}
@@ -211,11 +225,10 @@ function KanbanCardContent({
 
           {task.dueAt && (
             <span
-              className={`tabular-nums inline-flex items-center gap-1 ${
-                overdue
-                  ? "font-medium text-[var(--danger)]"
-                  : "text-[var(--text-muted)]"
-              }`}
+              className={cn(
+                "tabular-nums inline-flex items-center gap-1",
+                overdue ? "font-medium text-destructive" : "text-muted-foreground",
+              )}
             >
               <Calendar className="h-3 w-3" />
               {formatDueDate(task.dueAt, undefined, locale)}
@@ -223,22 +236,31 @@ function KanbanCardContent({
           )}
 
           {recurrenceLabel && (
-            <span
-              title={t("taskList.repeatsTitle", { label: recurrenceLabel })}
-              className="text-[var(--text-muted)]"
-            >
-              <Repeat className="h-3 w-3" />
-            </span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="text-muted-foreground">
+                  <Repeat className="h-3 w-3" />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t("taskList.repeatsTitle", { label: recurrenceLabel })}
+              </TooltipContent>
+            </Tooltip>
           )}
 
           {task.remindAt && (
-            <span title={t("kanban.reminderSet")} className="text-[var(--text-muted)]">
-              <Bell className="h-3 w-3" />
-            </span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="text-muted-foreground">
+                  <Bell className="h-3 w-3" />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{t("kanban.reminderSet")}</TooltipContent>
+            </Tooltip>
           )}
 
           {totalSubtasks > 0 && (
-            <span className="tabular-nums inline-flex items-center gap-0.5 text-[var(--text-muted)]">
+            <span className="tabular-nums inline-flex items-center gap-0.5 text-muted-foreground">
               <ListChecks className="h-3 w-3" />
               {completedSubtasks}/{totalSubtasks}
             </span>
@@ -257,16 +279,17 @@ function KanbanCardContent({
       {task.tags.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
           {task.tags.slice(0, 3).map((tag) => (
-            <span
+            <Badge
               key={tag.id}
-              className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-hover)] px-1.5 py-0.25 text-[10px] text-[var(--text-secondary)]"
+              variant="secondary"
+              className="px-1.5 py-0 text-[10px] font-normal"
             >
               <span
                 className="h-1.5 w-1.5 rounded-full"
                 style={{ backgroundColor: tag.color }}
               />
               {tag.name}
-            </span>
+            </Badge>
           ))}
         </div>
       )}
@@ -341,15 +364,22 @@ function KanbanColumn({
   canAddTask: boolean;
   onSelectTask: (taskId: string) => void;
   onToggleComplete: (task: TaskDto) => void;
-  onCreateInColumn: (status: TaskStatus, title: string) => Promise<void>;
+  onCreateInColumn: (
+    status: TaskStatus,
+    title: string,
+    dueAt: string | null,
+  ) => Promise<void>;
 }) {
   const { locale, t } = useI18n();
   const { setNodeRef, isOver } = useDroppable({ id: toColumnId(status) });
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
+  const [draftDueAt, setDraftDueAt] = useState<string | null>();
   const [saving, setSaving] = useState(false);
   const isComposingRef = useRef(false);
 
+  const view = navigation.kind === "view" ? navigation.view : undefined;
+  const dueAt = draftDueAt === undefined ? getDefaultTaskDueAt(view) : draftDueAt;
   const ids = useMemo(() => tasks.map((t) => t.id), [tasks]);
 
   useEffect(() => {
@@ -358,6 +388,12 @@ function KanbanColumn({
     }
   }, [canAddTask]);
 
+  const resetDraft = () => {
+    setAdding(false);
+    setDraft("");
+    setDraftDueAt(undefined);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (isComposingRef.current) return;
@@ -365,9 +401,8 @@ function KanbanColumn({
     if (!trimmed || saving) return;
     setSaving(true);
     try {
-      await onCreateInColumn(status, trimmed);
-      setDraft("");
-      setAdding(false);
+      await onCreateInColumn(status, trimmed, dueAt);
+      resetDraft();
     } catch {
       // Error toast is already surfaced by WorkspaceShell; preserve user's draft text
     } finally {
@@ -379,11 +414,12 @@ function KanbanColumn({
     <section
       ref={setNodeRef}
       aria-label={t("kanban.columnAria", { label })}
-      className={`flex min-h-[380px] w-full flex-col rounded-2xl border p-3 transition-colors lg:min-w-[270px] lg:flex-1 ${
+      className={cn(
+        "flex min-h-[380px] w-full flex-col rounded-2xl border p-3 transition-colors lg:min-w-[270px] lg:flex-1",
         isOver
-          ? "border-[var(--accent)] bg-[var(--accent-soft)]/35"
-          : "border-[var(--border-subtle)] bg-[var(--bg-sidebar)]/70"
-      }`}
+          ? "border-primary bg-brand-soft/35"
+          : "border-border bg-sidebar/70",
+      )}
     >
       <div className="mb-3 flex items-center justify-between px-1">
         <div className="flex items-center gap-2">
@@ -391,22 +427,21 @@ function KanbanColumn({
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: dotColor }}
           />
-          <h2 className="text-xs font-semibold text-[var(--text-primary)]">
-            {label}
-          </h2>
-          <span className="tabular-nums rounded-full bg-[var(--bg-hover)] px-1.5 py-0.25 text-[11px] font-medium text-[var(--text-muted)]">
+          <h2 className="text-xs font-semibold text-foreground">{label}</h2>
+          <Badge variant="muted" className="tabular-nums px-1.5 py-0 text-[11px]">
             {tasks.length}
-          </span>
+          </Badge>
         </div>
         {canAddTask && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-xs"
             onClick={() => setAdding(true)}
             aria-label={t("kanban.addTaskToColumnAria", { label })}
-            className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="text-muted-foreground hover:text-foreground"
           >
             <Plus className="h-3.5 w-3.5" />
-          </button>
+          </Button>
         )}
       </div>
 
@@ -426,7 +461,7 @@ function KanbanColumn({
             />
           ))}
           {tasks.length === 0 && !adding && (
-            <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-6 text-center text-xs text-[var(--text-muted)]">
+            <div className="rounded-xl border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
               {t("kanban.dropHere")}
             </div>
           )}
@@ -436,7 +471,7 @@ function KanbanColumn({
       {canAddTask &&
         (adding ? (
           <form onSubmit={handleSubmit} className="mt-2.5 space-y-1.5">
-            <input
+            <Input
               type="text"
               autoFocus
               value={draft}
@@ -461,45 +496,52 @@ function KanbanColumn({
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
-                  setAdding(false);
-                  setDraft("");
+                  resetDraft();
                 }
               }}
               placeholder={t("kanban.newColumnTaskPlaceholder", {
                 label: locale === "en" ? label.toLowerCase() : label,
               })}
-              className="w-full rounded-lg border border-[var(--accent)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
+              className="h-8 border-primary bg-card px-2.5 text-xs"
+            />
+            <DateTimePicker
+              value={dueAt}
+              onCommit={setDraftDueAt}
+              placeholder={t("inspector.dueDate")}
+              ariaLabel={t("inspector.dueDate")}
+              disabled={saving}
             />
             <div className="flex items-center justify-end gap-1.5">
-              <button
+              <Button
                 type="button"
-                onClick={() => {
-                  setAdding(false);
-                  setDraft("");
-                }}
-                className="rounded-md px-2 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                variant="ghost"
+                size="xs"
+                onClick={resetDraft}
+                className="text-muted-foreground"
               >
                 {t("common.cancel")}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
+                size="xs"
                 disabled={!draft.trim() || saving}
-                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
                 {saving && <Loader2 className="h-3 w-3 animate-spin" />}
                 {t("common.add")}
-              </button>
+              </Button>
             </div>
           </form>
         ) : (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={() => setAdding(true)}
-            className="mt-2.5 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="mt-2.5 w-full justify-start text-muted-foreground hover:text-foreground"
           >
             <Plus className="h-3.5 w-3.5" />
             {t("kanban.addTask")}
-          </button>
+          </Button>
         ))}
     </section>
   );
@@ -698,14 +740,11 @@ export function KanbanBoardView({
     );
   };
 
-  const handleCreateInColumn = async (status: TaskStatus, title: string) => {
-    const dueAt =
-      navigation.kind === "view" && navigation.view === "today"
-        ? getTodayEndOfDayIso()
-        : navigation.kind === "view" && navigation.view === "upcoming"
-          ? getTomorrowEndOfDayIso()
-          : null;
-
+  const handleCreateInColumn = async (
+    status: TaskStatus,
+    title: string,
+    dueAt: string | null,
+  ) => {
     await onCreateTask({
       title,
       status,
@@ -720,7 +759,7 @@ export function KanbanBoardView({
         {[0, 1, 2].map((col) => (
           <div
             key={col}
-            className="h-80 animate-pulse rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-sidebar)]"
+            className="h-80 animate-pulse rounded-2xl border border-border bg-sidebar"
           />
         ))}
       </div>

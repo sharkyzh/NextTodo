@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectDto, SmartView, TaskDto } from "@contracts/api";
 import {
   Bell,
@@ -23,18 +23,36 @@ import { isAbortError } from "@/api/client";
 import { formatDueDate } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
 import { getSmartViewMeta, getStatusMeta } from "@/lib/taskMeta";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  Command,
+  CommandDialog,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandShortcut,
+} from "@/components/ui/command";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 import type { DisplayMode } from "@/components/tasks/WorkspaceHeader";
+import {
+  isFocusableLiveElement,
+  resolveFocusTarget,
+  type FocusTargetResolver,
+} from "@/lib/focusRestore";
 
 interface CommandPaletteProps {
   open: boolean;
   workspaceId: string;
   projects: ProjectDto[];
   displayMode: DisplayMode;
+  returnFocusTo?: FocusTargetResolver;
   onClose: () => void;
   onSelectTask: (task: TaskDto) => void;
   onSelectNavigation: (nav: NavigationSelection) => void;
   onQuickAdd: () => void;
+  onQuickAddFocus?: () => void;
   onToggleDisplayMode: () => void;
   onCycleTheme: () => void;
   onToggleLanguage?: () => void;
@@ -56,6 +74,27 @@ interface PaletteItem {
   onRun: () => void;
 }
 
+interface TaskSearchState {
+  query: string;
+  workspaceId: string;
+  items: TaskDto[];
+}
+
+const EMPTY_TASK_SEARCH_STATE: TaskSearchState = {
+  query: "",
+  workspaceId: "",
+  items: [],
+};
+
+const IME_GUARDED_KEYS = new Set([
+  "ArrowDown",
+  "ArrowUp",
+  "Home",
+  "End",
+  "Enter",
+  "Escape",
+]);
+
 const VIEW_ITEMS: { view: SmartView; icon: typeof Inbox }[] = [
   { view: "inbox", icon: Inbox },
   { view: "today", icon: Calendar },
@@ -69,10 +108,12 @@ export function CommandPalette({
   workspaceId,
   projects,
   displayMode,
+  returnFocusTo,
   onClose,
   onSelectTask,
   onSelectNavigation,
   onQuickAdd,
+  onQuickAddFocus,
   onToggleDisplayMode,
   onCycleTheme,
   onToggleLanguage,
@@ -81,28 +122,43 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const { locale, toggleLocale, t } = useI18n();
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<TaskDto[]>([]);
+  const [resultsState, setResultsState] = useState<TaskSearchState>(
+    EMPTY_TASK_SEARCH_STATE,
+  );
   const [searching, setSearching] = useState(false);
-  const [settledQuery, setSettledQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [selectedValue, setSelectedValue] = useState("");
+  const isComposingRef = useRef(false);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const pendingFocusHandoffRef = useRef<"none" | "quickAdd" | "overlay">(
+    "none",
+  );
+
+  if (open && !wasOpenRef.current) {
+    const active =
+      typeof document !== "undefined" ? document.activeElement : null;
+    openerRef.current = isFocusableLiveElement(active) ? active : null;
+  }
+  wasOpenRef.current = open;
 
   useEffect(() => {
-    if (!open) {
-      setQuery("");
-      setResults([]);
-      setSearching(false);
-      setSettledQuery("");
-      setActiveIndex(0);
+    if (open) {
+      pendingFocusHandoffRef.current = "none";
+      return;
     }
+    setQuery("");
+    setResultsState(EMPTY_TASK_SEARCH_STATE);
+    setSearching(false);
+    setSelectedValue("");
+    isComposingRef.current = false;
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
     if (!trimmed) {
-      setResults([]);
+      setResultsState(EMPTY_TASK_SEARCH_STATE);
       setSearching(false);
-      setSettledQuery("");
       return;
     }
 
@@ -116,13 +172,19 @@ export function CommandPalette({
           controller.signal,
         );
         if (!controller.signal.aborted) {
-          setResults(res.items);
-          setSettledQuery(trimmed);
+          setResultsState({
+            query: trimmed,
+            workspaceId,
+            items: res.items,
+          });
         }
       } catch (err) {
         if (!isAbortError(err) && !controller.signal.aborted) {
-          setResults([]);
-          setSettledQuery(trimmed);
+          setResultsState({
+            query: trimmed,
+            workspaceId,
+            items: [],
+          });
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -137,11 +199,18 @@ export function CommandPalette({
     };
   }, [open, query, workspaceId]);
 
+  const trimmedQuery = query.trim();
+  const hasFreshTaskResults =
+    Boolean(trimmedQuery) &&
+    resultsState.query === trimmedQuery &&
+    resultsState.workspaceId === workspaceId;
+  const freshTaskResults = hasFreshTaskResults ? resultsState.items : [];
+
   const items = useMemo<PaletteItem[]>(() => {
-    const q = query.trim().toLowerCase();
+    const q = trimmedQuery.toLowerCase();
     const list: PaletteItem[] = [];
 
-    for (const task of results.slice(0, 8)) {
+    for (const task of freshTaskResults.slice(0, 8)) {
       list.push({
         id: `task-${task.id}`,
         section: "tasks",
@@ -154,6 +223,7 @@ export function CommandPalette({
         completed: task.status === "done",
         icon: CheckCircle2,
         onRun: () => {
+          pendingFocusHandoffRef.current = "overlay";
           onSelectTask(task);
           onClose();
         },
@@ -201,8 +271,9 @@ export function CommandPalette({
         subtitle: t("palette.shortcutN"),
         icon: Plus,
         onRun: () => {
-          onClose();
+          pendingFocusHandoffRef.current = "quickAdd";
           onQuickAdd();
+          onClose();
         },
       },
       {
@@ -254,6 +325,7 @@ export function CommandPalette({
         title: t("palette.openNotifications"),
         icon: Bell,
         onRun: () => {
+          pendingFocusHandoffRef.current = "overlay";
           onClose();
           onOpenNotifications();
         },
@@ -264,6 +336,7 @@ export function CommandPalette({
         title: t("palette.openTeamSettings"),
         icon: Settings,
         onRun: () => {
+          pendingFocusHandoffRef.current = "overlay";
           onClose();
           onOpenTeamSettings();
         },
@@ -279,8 +352,8 @@ export function CommandPalette({
 
     return list;
   }, [
-    query,
-    results,
+    trimmedQuery,
+    freshTaskResults,
     projects,
     displayMode,
     locale,
@@ -297,15 +370,19 @@ export function CommandPalette({
     onOpenTeamSettings,
   ]);
 
+  // Keep active command anchored to the top match whenever results or query update
+  const firstItemId = items[0]?.id ?? "";
   useEffect(() => {
-    setActiveIndex(0);
-  }, [items.length, query]);
+    if (!open) return;
+    setSelectedValue(firstItemId);
+  }, [open, trimmedQuery, firstItemId]);
 
-  if (!open) return null;
+  const effectiveSelectedValue = items.some((i) => i.id === selectedValue)
+    ? selectedValue
+    : firstItemId;
 
-  const trimmedQuery = query.trim();
   const isSearchPending =
-    Boolean(trimmedQuery) && (searching || settledQuery !== trimmedQuery);
+    Boolean(trimmedQuery) && (searching || !hasFreshTaskResults);
 
   const sections: { id: PaletteSection; label: string }[] = [
     { id: "tasks", label: t("palette.sectionTasks") },
@@ -313,68 +390,92 @@ export function CommandPalette({
     { id: "actions", label: t("palette.sectionActions") },
   ];
 
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("palette.dialogAria")}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[12vh] backdrop-blur-[2px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="animate-scale-in w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-lg)]">
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] px-4 py-3">
-          <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-          <input
-            type="text"
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) {
-                return;
-              }
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setActiveIndex((prev) =>
-                  items.length === 0 ? 0 : (prev + 1) % items.length,
-                );
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setActiveIndex((prev) =>
-                  items.length === 0
-                    ? 0
-                    : (prev - 1 + items.length) % items.length,
-                );
-              } else if (e.key === "Enter" && items[activeIndex]) {
-                e.preventDefault();
-                items[activeIndex].onRun();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                onClose();
-              }
-            }}
-            placeholder={t("palette.placeholder")}
-            className="min-w-0 flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-          />
-          {isSearchPending && (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--text-muted)]" />
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("palette.closeAria")}
-            className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+  const handleImeKeyGuard = (e: React.KeyboardEvent) => {
+    const isComposing =
+      isComposingRef.current ||
+      e.nativeEvent.isComposing ||
+      e.keyCode === 229 ||
+      e.nativeEvent.keyCode === 229;
+    if (isComposing && IME_GUARDED_KEYS.has(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
 
-        <div className="max-h-[55vh] overflow-y-auto p-2">
+  return (
+    <CommandDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+      onEscapeKeyDown={(event) => {
+        if (
+          isComposingRef.current ||
+          event.isComposing ||
+          event.keyCode === 229
+        ) {
+          event.preventDefault();
+        }
+      }}
+      onCloseAutoFocus={(event) => {
+        const handoff = pendingFocusHandoffRef.current;
+        pendingFocusHandoffRef.current = "none";
+        if (handoff !== "none") {
+          event.preventDefault();
+          if (handoff === "quickAdd") {
+            onQuickAddFocus?.();
+          }
+          return;
+        }
+        const target = resolveFocusTarget([returnFocusTo, openerRef.current]);
+        if (target) {
+          event.preventDefault();
+          target.focus({ preventScroll: true });
+        }
+      }}
+      title={t("palette.dialogAria")}
+      description={t("palette.placeholder")}
+    >
+      <Command
+        shouldFilter={false}
+        loop
+        value={effectiveSelectedValue}
+        onValueChange={setSelectedValue}
+        onKeyDownCapture={handleImeKeyGuard}
+        label={t("palette.dialogAria")}
+      >
+        <CommandInput
+          autoFocus
+          value={query}
+          onValueChange={setQuery}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            isComposingRef.current = false;
+          }}
+          onKeyDown={handleImeKeyGuard}
+          placeholder={t("palette.placeholder")}
+          trailing={
+            <div className="flex items-center gap-1">
+              {isSearchPending && (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+              )}
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={onClose}
+                aria-label={t("palette.closeAria")}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          }
+        />
+
+        <CommandList>
           {items.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
+            <div className="px-4 py-8 text-center text-xs text-muted-foreground">
               {isSearchPending
                 ? t("palette.searching")
                 : t("palette.noMatches", { query })}
@@ -387,25 +488,15 @@ export function CommandPalette({
               if (sectionItems.length === 0) return null;
 
               return (
-                <div key={section.id} className="mb-2 last:mb-0">
-                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    {section.label}
-                  </div>
+                <CommandGroup key={section.id} heading={section.label}>
                   {sectionItems.map((item) => {
-                    const globalIdx = items.indexOf(item);
-                    const isActive = globalIdx === activeIndex;
                     const Icon = item.icon;
+                    const isSelected = effectiveSelectedValue === item.id;
                     return (
-                      <button
+                      <CommandItem
                         key={item.id}
-                        type="button"
-                        onMouseEnter={() => setActiveIndex(globalIdx)}
-                        onClick={item.onRun}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
-                          isActive
-                            ? "bg-[var(--bg-active)] text-[var(--text-primary)]"
-                            : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                        }`}
+                        value={item.id}
+                        onSelect={item.onRun}
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
                           {item.dotColor ? (
@@ -415,42 +506,41 @@ export function CommandPalette({
                             />
                           ) : (
                             <Icon
-                              className={`h-3.5 w-3.5 shrink-0 ${
-                                isActive
-                                  ? "text-[var(--accent)]"
-                                  : "text-[var(--text-muted)]"
-                              }`}
+                              className={cn(
+                                "h-3.5 w-3.5 shrink-0",
+                                isSelected
+                                  ? "text-primary"
+                                  : "text-muted-foreground",
+                              )}
                             />
                           )}
                           <span
-                            className={`truncate font-medium ${
-                              item.completed
-                                ? "text-[var(--text-muted)] line-through"
-                                : ""
-                            }`}
+                            className={cn(
+                              "truncate font-medium",
+                              item.completed &&
+                                "text-muted-foreground line-through",
+                            )}
                           >
                             {item.title}
                           </span>
                         </span>
                         {item.subtitle && (
-                          <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
-                            {item.subtitle}
-                          </span>
+                          <CommandShortcut>{item.subtitle}</CommandShortcut>
                         )}
-                      </button>
+                      </CommandItem>
                     );
                   })}
-                </div>
+                </CommandGroup>
               );
             })
           )}
-        </div>
+        </CommandList>
 
-        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2 text-[10px] text-[var(--text-muted)]">
+        <div className="flex items-center justify-between border-t border-border bg-sidebar px-4 py-2 text-[10px] text-muted-foreground">
           <span>{t("palette.footerNav")}</span>
           <span>{t("palette.footerEsc")}</span>
         </div>
-      </div>
-    </div>
+      </Command>
+    </CommandDialog>
   );
 }

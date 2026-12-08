@@ -25,8 +25,16 @@ import { AlertCircle, RefreshCw } from "lucide-react";
 import { api } from "@/api/endpoints";
 import { getErrorMessage, isAbortError } from "@/api/client";
 import { formatNotificationContent, useI18n } from "@/lib/i18n";
+import {
+  isFocusableLiveElement,
+  queryLiveSidebarTrigger,
+  resolveFocusTarget,
+  restoreFocusIfLost,
+} from "@/lib/focusRestore";
 import { useTheme } from "@/lib/theme";
 import { isTypingTarget } from "@/lib/taskMeta";
+import { useIsDesktop } from "@/lib/useMediaQuery";
+import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/ToastProvider";
 import {
   Sidebar,
@@ -110,6 +118,7 @@ export function WorkspaceShell({
   const { locale, setLocale, toggleLocale, t } = useI18n();
   const { cycleTheme } = useTheme();
   const { pushToast } = useToast();
+  const isDesktopViewport = useIsDesktop();
 
   const tRef = useRef(t);
   tRef.current = t;
@@ -203,6 +212,8 @@ export function WorkspaceShell({
   // Overlays & modals
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [notificationAnchorEl, setNotificationAnchorEl] =
+    useState<HTMLButtonElement | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [teamModal, setTeamModal] = useState<{
     open: boolean;
@@ -218,6 +229,17 @@ export function WorkspaceShell({
   }>({ open: false, editing: null });
 
   const quickAddRef = useRef<HTMLInputElement | null>(null);
+  const pendingQuickAddFocusRef = useRef(false);
+  const [quickAddFocusSeq, setQuickAddFocusSeq] = useState(0);
+  const headerMobileMenuRef = useRef<HTMLButtonElement | null>(null);
+  const settingsMobileMenuRef = useRef<HTMLButtonElement | null>(null);
+  const headerExpandSidebarRef = useRef<HTMLButtonElement | null>(null);
+  const settingsExpandSidebarRef = useRef<HTMLButtonElement | null>(null);
+  const commandPaletteOpenerRef = useRef<HTMLElement | null>(null);
+  const notificationReturnFocusRef = useRef<HTMLElement | null>(null);
+  const teamModalReturnFocusRef = useRef<HTMLElement | null>(null);
+  const projectModalReturnFocusRef = useRef<HTMLElement | null>(null);
+  const tagModalReturnFocusRef = useRef<HTMLElement | null>(null);
 
   // Lifecycle, cancellation, and concurrency refs
   const isMountedRef = useRef(true);
@@ -284,12 +306,21 @@ export function WorkspaceShell({
       filters.tagId,
   );
 
-  const handleSelectNavigation = useCallback((nextNav: NavigationSelection) => {
-    setNavigation(nextNav);
-    if (nextNav.kind === "view" && nextNav.view === "completed") {
-      setFilters((prev) => (prev.status ? { ...prev, status: "" } : prev));
-    }
-  }, []);
+  const handleSelectNavigation = useCallback(
+    (nextNav: NavigationSelection) => {
+      setNavigation(nextNav);
+      if (nextNav.kind === "view") {
+        setFilters((prev) =>
+          prev.status &&
+          (nextNav.view === "completed" ||
+            (displayMode === "list" && prev.status === "done"))
+            ? { ...prev, status: "" }
+            : prev,
+        );
+      }
+    },
+    [displayMode],
+  );
 
   useEffect(() => {
     const syncPage = () => {
@@ -341,13 +372,13 @@ export function WorkspaceShell({
       } catch {
         // ignore storage errors
       }
-      if (mode === "list") {
+      if (mode === "list" && navigation.kind === "view") {
         setFilters((prev) =>
           prev.status === "done" ? { ...prev, status: "" } : prev,
         );
       }
     },
-    [displayModeStorageKey],
+    [displayModeStorageKey, navigation.kind],
   );
 
   const handleTaskDetailsPlacementChange = (placement: TaskDetailsPlacement) => {
@@ -457,18 +488,11 @@ export function WorkspaceShell({
   }, [workspaceId]);
 
   const buildTaskQuery = useCallback((): TaskQueryParams => {
-    const completedNav =
-      navigation.kind === "view" && navigation.view === "completed";
-    const effectiveStatus =
-      completedNav || (displayMode === "list" && filters.status === "done")
-        ? undefined
-        : filters.status || undefined;
-
     const query: TaskQueryParams = {
       includeCompleted: displayMode === "board" ? true : undefined,
       assigneeId: filters.assigneeId || undefined,
       priority: filters.priority || undefined,
-      status: effectiveStatus,
+      status: isCompletedView ? undefined : filters.status || undefined,
       tagId: filters.tagId || undefined,
     };
     if (navigation.kind === "project") {
@@ -477,7 +501,7 @@ export function WorkspaceShell({
       query.view = navigation.view;
     }
     return query;
-  }, [displayMode, filters, navigation]);
+  }, [displayMode, filters, isCompletedView, navigation]);
 
   const refreshTasks = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -615,8 +639,82 @@ export function WorkspaceShell({
     };
   }, [pollNotifications]);
 
-  // Global keyboard shortcuts
+  const focusQuickAddInput = useCallback(() => {
+    if (quickAddRef.current && quickAddRef.current.isConnected) {
+      quickAddRef.current.focus();
+      pendingQuickAddFocusRef.current = false;
+    }
+  }, []);
+
+  const focusNewTask = useCallback(() => {
+    if (settingsPageOpen) {
+      showTaskPage();
+    }
+    if (isCompletedView) {
+      handleSelectNavigation({ kind: "view", view: "inbox" });
+    }
+    if (displayMode !== "list") {
+      handleChangeDisplayMode("list");
+    }
+    pendingQuickAddFocusRef.current = true;
+    setQuickAddFocusSeq((seq) => seq + 1);
+  }, [
+    settingsPageOpen,
+    showTaskPage,
+    isCompletedView,
+    handleSelectNavigation,
+    displayMode,
+    handleChangeDisplayMode,
+  ]);
+
   useEffect(() => {
+    if (!pendingQuickAddFocusRef.current) return;
+    if (
+      commandPaletteOpen ||
+      settingsPageOpen ||
+      displayMode !== "list" ||
+      isCompletedView
+    ) {
+      return;
+    }
+    focusQuickAddInput();
+    const rafId = window.requestAnimationFrame(focusQuickAddInput);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    quickAddFocusSeq,
+    commandPaletteOpen,
+    settingsPageOpen,
+    displayMode,
+    isCompletedView,
+    focusQuickAddInput,
+  ]);
+
+  const openCommandPalette = useCallback(() => {
+    const active = document.activeElement;
+    commandPaletteOpenerRef.current = isFocusableLiveElement(active)
+      ? active
+      : null;
+    setCommandPaletteOpen(true);
+  }, []);
+
+  // Global keyboard shortcuts (Escape is handled cleanly in LIFO order by Radix overlays)
+  useEffect(() => {
+    const hasOpenOverlayLayer = () =>
+      document.querySelector(
+        [
+          '[role="dialog"]',
+          '[role="alertdialog"]',
+          '[role="menu"]',
+          '[role="listbox"]',
+          '[data-slot="select-content"][data-state="open"]',
+          '[data-slot="dropdown-menu-content"][data-state="open"]',
+          '[data-slot="popover-content"][data-state="open"]',
+          '[data-slot="dialog-content"][data-state="open"]',
+          '[data-slot="sheet-content"][data-state="open"]',
+          '[data-slot="alert-dialog-content"][data-state="open"]',
+        ].join(", "),
+      ) !== null;
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) {
         return;
@@ -624,50 +722,57 @@ export function WorkspaceShell({
       const mod = e.metaKey || e.ctrlKey;
 
       if (mod && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        if (!taskDetailsOpen) setCommandPaletteOpen((prev) => !prev);
-        return;
-      }
+        const otherOverlayOpen =
+          taskDetailsOpen ||
+          notificationsOpen ||
+          mobileSidebarOpen ||
+          teamModal.open ||
+          projectModal.open ||
+          tagModal.open;
 
-      if (e.key === "Escape") {
-        if (e.defaultPrevented) {
+        if (otherOverlayOpen) {
           return;
         }
+
         if (commandPaletteOpen) {
+          const hasExternalListbox = Array.from(
+            document.querySelectorAll('[role="listbox"]'),
+          ).some((node) => !node.closest('[data-slot="command"]'));
+          const extraBlockingLayer =
+            hasExternalListbox ||
+            document.querySelector(
+              [
+                '[role="alertdialog"]',
+                '[role="menu"]',
+                '[data-slot="select-content"][data-state="open"]',
+                '[data-slot="dropdown-menu-content"][data-state="open"]',
+                '[data-slot="popover-content"][data-state="open"]',
+                '[data-slot="sheet-content"][data-state="open"]',
+                '[data-slot="alert-dialog-content"][data-state="open"]',
+              ].join(", "),
+            ) !== null ||
+            document.querySelectorAll('[role="dialog"]').length > 1;
+          if (extraBlockingLayer) {
+            return;
+          }
+          e.preventDefault();
           setCommandPaletteOpen(false);
           return;
         }
-        if (notificationsOpen) {
-          setNotificationsOpen(false);
+
+        if (hasOpenOverlayLayer()) {
           return;
         }
-        if (teamModal.open) {
-          setTeamModal((prev) => ({ ...prev, open: false }));
-          return;
-        }
-        if (projectModal.open) {
-          setProjectModal({ open: false, editing: null });
-          return;
-        }
-        if (tagModal.open) {
-          setTagModal({ open: false, editing: null });
-          return;
-        }
-        if (mobileSidebarOpen) {
-          setMobileSidebarOpen(false);
-          return;
-        }
-        if (!settingsPageOpen && selectedTaskId) {
-          setSelectedTaskId(null);
-          return;
-        }
+        e.preventDefault();
+        openCommandPalette();
+        return;
       }
 
       if (mod || e.altKey || isTypingTarget(e.target)) {
         return;
       }
 
-      // Ignore single-key shortcuts when any modal, drawer, or overlay is open
+      // Ignore single-key shortcuts when any modal, drawer, menu, popover, or overlay is open
       if (
         taskDetailsOpen ||
         settingsPageOpen ||
@@ -676,7 +781,8 @@ export function WorkspaceShell({
         mobileSidebarOpen ||
         teamModal.open ||
         projectModal.open ||
-        tagModal.open
+        tagModal.open ||
+        hasOpenOverlayLayer()
       ) {
         return;
       }
@@ -684,12 +790,7 @@ export function WorkspaceShell({
       const key = e.key.toLowerCase();
       if (key === "n") {
         e.preventDefault();
-        if (displayMode !== "list") {
-          handleChangeDisplayMode("list");
-          window.setTimeout(() => quickAddRef.current?.focus(), 20);
-        } else {
-          quickAddRef.current?.focus();
-        }
+        focusNewTask();
         return;
       }
 
@@ -722,11 +823,12 @@ export function WorkspaceShell({
     teamModal.open,
     projectModal.open,
     tagModal.open,
-    selectedTaskId,
     taskDetailsOpen,
     displayMode,
+    focusNewTask,
     handleChangeDisplayMode,
     handleSelectNavigation,
+    openCommandPalette,
   ]);
 
   const notifyRecurringSpawn = useCallback(
@@ -1409,6 +1511,45 @@ export function WorkspaceShell({
     }
   }, [workspaceId, pushToast]);
 
+  const getLiveMobileMenuTrigger = useCallback(
+    () =>
+      settingsPageOpen
+        ? settingsMobileMenuRef.current
+        : headerMobileMenuRef.current,
+    [settingsPageOpen],
+  );
+
+  const getLiveExpandSidebarTrigger = useCallback(
+    () =>
+      settingsPageOpen
+        ? settingsExpandSidebarRef.current
+        : headerExpandSidebarRef.current,
+    [settingsPageOpen],
+  );
+
+  const resolveNotificationReturnFocus = useCallback(
+    () =>
+      resolveFocusTarget([
+        notificationReturnFocusRef.current,
+        isDesktopViewport && !desktopSidebarCollapsed
+          ? notificationAnchorEl
+          : null,
+        isDesktopViewport && desktopSidebarCollapsed
+          ? getLiveExpandSidebarTrigger()
+          : null,
+        !isDesktopViewport ? getLiveMobileMenuTrigger() : null,
+        getLiveExpandSidebarTrigger(),
+        getLiveMobileMenuTrigger(),
+      ]),
+    [
+      isDesktopViewport,
+      desktopSidebarCollapsed,
+      notificationAnchorEl,
+      getLiveExpandSidebarTrigger,
+      getLiveMobileMenuTrigger,
+    ],
+  );
+
   const handleJumpToNotificationTask = useCallback(
     async (notification: NotificationDto) => {
       if (!notification.isRead) {
@@ -1439,24 +1580,39 @@ export function WorkspaceShell({
             description: getErrorMessage(err),
             tone: "error",
           });
+          restoreFocusIfLost([resolveNotificationReturnFocus]);
         }
       }
     },
-    [workspaceId, handleMarkNotificationRead, pushToast, showTaskPage],
+    [
+      workspaceId,
+      handleMarkNotificationRead,
+      pushToast,
+      showTaskPage,
+      resolveNotificationReturnFocus,
+    ],
   );
 
-  const focusNewTask = () => {
-    if (settingsPageOpen || displayMode !== "list") {
-      showTaskPage();
-      if (displayMode !== "list") handleChangeDisplayMode("list");
-      window.setTimeout(() => quickAddRef.current?.focus(), 25);
-    } else {
-      quickAddRef.current?.focus();
+  const getActiveSidebarTrigger = (
+    selector: string,
+    matchAttr?: { name: string; value: string },
+  ): HTMLElement | null => {
+    const surface = mobileSidebarOpen
+      ? '[data-sidebar-surface="mobile"]'
+      : isDesktopViewport
+        ? '[data-sidebar-surface="desktop"]'
+        : null;
+    if (surface) {
+      const scoped = queryLiveSidebarTrigger(`${surface} ${selector}`, matchAttr);
+      if (scoped) return scoped;
     }
+    return isDesktopViewport
+      ? queryLiveSidebarTrigger(selector, matchAttr)
+      : null;
   };
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
       <Sidebar
         user={user}
         workspaces={workspaces}
@@ -1470,6 +1626,8 @@ export function WorkspaceShell({
         isCollapsedDesktop={desktopSidebarCollapsed}
         isOpenMobile={mobileSidebarOpen}
         settingsPageOpen={settingsPageOpen}
+        notificationTriggerRef={setNotificationAnchorEl}
+        mobileReturnFocusTo={getLiveMobileMenuTrigger}
         onToggleCollapseDesktop={() =>
           setDesktopSidebarCollapsed((prev) => !prev)
         }
@@ -1486,21 +1644,54 @@ export function WorkspaceShell({
             tagId: prev.tagId === tagId ? "" : tagId,
           }));
         }}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenCommandPalette={openCommandPalette}
         onOpenNotifications={() => {
+          const fromMobile = mobileSidebarOpen || !isDesktopViewport;
+          notificationReturnFocusRef.current = fromMobile
+            ? getLiveMobileMenuTrigger()
+            : notificationAnchorEl;
+          setMobileSidebarOpen(false);
           setNotificationsOpen(true);
           void pollNotifications();
         }}
         onOpenSettings={openSettingsPage}
-        onOpenTeamModal={(tab) => setTeamModal({ open: true, tab })}
-        onCreateProject={() => setProjectModal({ open: true, editing: null })}
-        onEditProject={(project) =>
-          setProjectModal({ open: true, editing: project })
-        }
+        onOpenTeamModal={(tab) => {
+          teamModalReturnFocusRef.current =
+            tab === "general"
+              ? getActiveSidebarTrigger('[data-sidebar-trigger="team-settings"]')
+              : getActiveSidebarTrigger(
+                  '[data-sidebar-trigger="workspace-switcher"]',
+                );
+          setTeamModal({ open: true, tab });
+        }}
+        onCreateProject={() => {
+          projectModalReturnFocusRef.current = getActiveSidebarTrigger(
+            '[data-sidebar-trigger="new-project"]',
+          );
+          setProjectModal({ open: true, editing: null });
+        }}
+        onEditProject={(project) => {
+          projectModalReturnFocusRef.current = getActiveSidebarTrigger(
+            "[data-project-options-trigger]",
+            { name: "data-project-options-trigger", value: project.id },
+          );
+          setProjectModal({ open: true, editing: project });
+        }}
         onToggleArchiveProject={(p) => void handleToggleArchiveProject(p)}
         onDeleteProject={(p) => void handleDeleteProject(p)}
-        onCreateTag={() => setTagModal({ open: true, editing: null })}
-        onEditTag={(tag) => setTagModal({ open: true, editing: tag })}
+        onCreateTag={() => {
+          tagModalReturnFocusRef.current = getActiveSidebarTrigger(
+            '[data-sidebar-trigger="new-tag"]',
+          );
+          setTagModal({ open: true, editing: null });
+        }}
+        onEditTag={(tag) => {
+          tagModalReturnFocusRef.current = getActiveSidebarTrigger(
+            "[data-tag-edit-trigger]",
+            { name: "data-tag-edit-trigger", value: tag.id },
+          );
+          setTagModal({ open: true, editing: tag });
+        }}
         onDeleteTag={(t) => void handleDeleteTag(t)}
         onChangeLocale={handleLocaleChange}
         onToggleLocale={handleLocaleToggle}
@@ -1528,26 +1719,29 @@ export function WorkspaceShell({
           onChangeFilters={setFilters}
           onNewTaskClick={focusNewTask}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+          mobileMenuTriggerRef={headerMobileMenuRef}
+          expandSidebarTriggerRef={headerExpandSidebarRef}
         />
 
         <div className="flex-1 overflow-y-auto px-4 pt-4 sm:px-6">
           {tasksError && (
             <div
               role="alert"
-              className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-red-500/25 bg-[var(--danger-soft)] px-4 py-3 text-xs text-[var(--danger)]"
+              className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive-soft px-4 py-3 text-xs text-destructive"
             >
               <span className="flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 {tasksError}
               </span>
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="xs"
                 onClick={() => void refreshTasks()}
-                className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] shadow-[var(--shadow-sm)] hover:bg-[var(--bg-hover)]"
+                className="h-7 px-2.5 text-xs"
               >
                 <RefreshCw className="h-3 w-3" />
                 {t("common.retry")}
-              </button>
+              </Button>
             </div>
           )}
 
@@ -1573,7 +1767,9 @@ export function WorkspaceShell({
                 hasActiveFilters={hasActiveFilters}
                 loading={tasksLoading}
                 onSelectTask={(id) => setSelectedTaskId(id)}
-                onToggleComplete={handleToggleComplete}
+                onChangeTaskStatus={(id, status) =>
+                  void handlePatchTask(id, { status })
+                }
                 onReorderTasks={(req, optimistic) =>
                   void handleReorderTasks(req, optimistic)
                 }
@@ -1609,6 +1805,8 @@ export function WorkspaceShell({
           onBack={returnToTasks}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
+          mobileMenuTriggerRef={settingsMobileMenuRef}
+          expandSidebarTriggerRef={settingsExpandSidebarRef}
         />
       )}
 
@@ -1641,6 +1839,14 @@ export function WorkspaceShell({
         workspaceId={workspaceId}
         projects={projects}
         displayMode={displayMode}
+        returnFocusTo={() =>
+          resolveFocusTarget([
+            commandPaletteOpenerRef.current,
+            getActiveSidebarTrigger('[data-sidebar-trigger="command-palette"]'),
+            getLiveExpandSidebarTrigger(),
+            getLiveMobileMenuTrigger(),
+          ])
+        }
         onClose={() => setCommandPaletteOpen(false)}
         onSelectTask={(task) => {
           showTaskPage();
@@ -1649,14 +1855,19 @@ export function WorkspaceShell({
         }}
         onSelectNavigation={navigateToTasks}
         onQuickAdd={focusNewTask}
+        onQuickAddFocus={focusQuickAddInput}
         onToggleDisplayMode={() => {
           showTaskPage();
           handleChangeDisplayMode(displayMode === "list" ? "board" : "list");
         }}
         onCycleTheme={cycleTheme}
         onToggleLanguage={handleLocaleToggle}
-        onOpenTeamSettings={() => setTeamModal({ open: true, tab: "general" })}
+        onOpenTeamSettings={() => {
+          teamModalReturnFocusRef.current = commandPaletteOpenerRef.current;
+          setTeamModal({ open: true, tab: "general" });
+        }}
         onOpenNotifications={() => {
+          notificationReturnFocusRef.current = commandPaletteOpenerRef.current;
           setNotificationsOpen(true);
           void pollNotifications();
         }}
@@ -1671,6 +1882,9 @@ export function WorkspaceShell({
           desktopPermission !== "unsupported" && desktopPermission !== "insecure"
         }
         desktopPermission={desktopPermission}
+        anchorEl={notificationAnchorEl}
+        sidebarCollapsedDesktop={desktopSidebarCollapsed}
+        returnFocusTo={resolveNotificationReturnFocus}
         onClose={() => setNotificationsOpen(false)}
         onToggleDesktop={handleToggleDesktopNotifications}
         onMarkRead={handleMarkNotificationRead}
@@ -1685,6 +1899,16 @@ export function WorkspaceShell({
         user={user}
         workspace={activeWorkspace}
         members={members}
+        returnFocusTo={() =>
+          resolveFocusTarget([
+            teamModalReturnFocusRef.current,
+            getActiveSidebarTrigger(
+              '[data-sidebar-trigger="workspace-switcher"]',
+            ),
+            getLiveExpandSidebarTrigger(),
+            getLiveMobileMenuTrigger(),
+          ])
+        }
         onClose={() => setTeamModal((prev) => ({ ...prev, open: false }))}
         onWorkspaceUpdated={onWorkspaceUpdated}
         onWorkspaceCreatedOrJoined={onWorkspaceCreatedOrJoined}
@@ -1698,6 +1922,22 @@ export function WorkspaceShell({
         open={projectModal.open}
         workspaceId={workspaceId}
         editingProject={projectModal.editing}
+        returnFocusTo={() =>
+          resolveFocusTarget([
+            projectModalReturnFocusRef.current,
+            projectModal.editing
+              ? getActiveSidebarTrigger("[data-project-options-trigger]", {
+                  name: "data-project-options-trigger",
+                  value: projectModal.editing.id,
+                })
+              : getActiveSidebarTrigger('[data-sidebar-trigger="new-project"]'),
+            getActiveSidebarTrigger(
+              '[data-sidebar-trigger="workspace-switcher"]',
+            ),
+            getLiveExpandSidebarTrigger(),
+            getLiveMobileMenuTrigger(),
+          ])
+        }
         onClose={() => setProjectModal({ open: false, editing: null })}
         onSaved={(project, isNew) => {
           setProjects((prev) =>
@@ -1721,6 +1961,22 @@ export function WorkspaceShell({
         open={tagModal.open}
         workspaceId={workspaceId}
         editingTag={tagModal.editing}
+        returnFocusTo={() =>
+          resolveFocusTarget([
+            tagModalReturnFocusRef.current,
+            tagModal.editing
+              ? getActiveSidebarTrigger("[data-tag-edit-trigger]", {
+                  name: "data-tag-edit-trigger",
+                  value: tagModal.editing.id,
+                })
+              : getActiveSidebarTrigger('[data-sidebar-trigger="new-tag"]'),
+            getActiveSidebarTrigger(
+              '[data-sidebar-trigger="workspace-switcher"]',
+            ),
+            getLiveExpandSidebarTrigger(),
+            getLiveMobileMenuTrigger(),
+          ])
+        }
         onClose={() => setTagModal({ open: false, editing: null })}
         onSaved={(tag, isNew) => {
           mutationSeqRef.current++;

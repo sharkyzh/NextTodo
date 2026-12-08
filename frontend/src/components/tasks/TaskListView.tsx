@@ -39,13 +39,29 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { formatDueDate, isTaskOverdue } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
 import {
   formatRecurrenceSummary,
   getPriorityMeta,
   getStatusMeta,
+  getStatusOptions,
 } from "@/lib/taskMeta";
+import { cn } from "@/lib/utils";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
 interface TaskListViewProps {
@@ -56,7 +72,7 @@ interface TaskListViewProps {
   hasActiveFilters: boolean;
   loading: boolean;
   onSelectTask: (taskId: string) => void;
-  onToggleComplete: (task: TaskDto) => void;
+  onChangeTaskStatus: (taskId: string, status: TaskStatus) => void;
   onReorderTasks: (req: ReorderTasksRequest, optimisticTasks: TaskDto[]) => void;
   onResetFilters: () => void;
 }
@@ -106,7 +122,7 @@ export function computeSameStatusListReorder(
 
 function getCheckboxRingClass(priority: TaskPriority, done: boolean): string {
   if (done) {
-    return "border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]";
+    return "border-primary bg-primary text-primary-foreground";
   }
   switch (priority) {
     case "urgent":
@@ -116,7 +132,7 @@ function getCheckboxRingClass(priority: TaskPriority, done: boolean): string {
     case "medium":
       return "border-blue-500/70 hover:border-blue-500 hover:bg-blue-500/10";
     default:
-      return "border-[var(--border-strong)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]";
+      return "border-input hover:border-primary hover:bg-brand-soft";
   }
 }
 
@@ -133,7 +149,7 @@ interface TaskRowViewProps {
     listeners: SyntheticListenerMap | undefined;
   };
   onSelect: () => void;
-  onToggleComplete: () => void;
+  onChangeStatus: (status: TaskStatus) => void;
 }
 
 function TaskRowView({
@@ -146,9 +162,10 @@ function TaskRowView({
   style,
   dragHandle,
   onSelect,
-  onToggleComplete,
+  onChangeStatus,
 }: TaskRowViewProps) {
   const { locale, t } = useI18n();
+  const statusTriggerId = `task-list-status-${task.id}`;
   const isDone = task.status === "done";
   const overdue = isTaskOverdue(task);
   const recurrenceLabel = formatRecurrenceSummary(
@@ -165,13 +182,14 @@ function TaskRowView({
       ref={rowRef}
       style={style}
       data-testid={`task-row-${task.id}`}
-      className={`group flex items-start gap-2 rounded-xl border px-2.5 py-2.5 transition-all ${
+      className={cn(
+        "group flex items-start gap-2 rounded-xl border px-2.5 py-2.5 transition-all",
         isDragging
-          ? "z-20 border-[var(--accent)] bg-[var(--bg-elevated)] opacity-90 shadow-[var(--shadow-md)]"
+          ? "z-20 border-primary bg-popover opacity-90 shadow-[var(--shadow-md)]"
           : selected
-            ? "border-[var(--accent)]/60 bg-[var(--bg-active)]/55 shadow-[var(--shadow-sm)]"
-            : "border-transparent bg-[var(--bg-surface)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-surface)] shadow-[0_1px_0_var(--border-subtle)]"
-      }`}
+            ? "border-primary/60 bg-active-surface/55 shadow-[var(--shadow-sm)]"
+            : "border-transparent bg-card shadow-[0_1px_0_var(--border-subtle)] hover:border-border",
+      )}
     >
       {/* Drag handle (rendered only when sortable reordering is enabled) */}
       {dragHandle && (
@@ -181,7 +199,7 @@ function TaskRowView({
           {...dragHandle.attributes}
           aria-roledescription={t("dnd.sortableRoleDescription")}
           {...dragHandle.listeners}
-          className="mt-0.5 cursor-grab touch-none rounded p-0.5 text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--text-secondary)] active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100"
+          className="mt-0.5 cursor-grab touch-none rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100"
         >
           <GripVertical className="h-3.5 w-3.5" />
         </button>
@@ -199,12 +217,13 @@ function TaskRowView({
         }
         onClick={(e) => {
           e.stopPropagation();
-          onToggleComplete();
+          onChangeStatus(isDone ? "todo" : "done");
         }}
-        className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-[1.75px] transition-all ${getCheckboxRingClass(
-          task.priority,
-          isDone,
-        )} ${isDone ? "animate-check-pop" : ""}`}
+        className={cn(
+          "mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-[1.75px] transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          getCheckboxRingClass(task.priority, isDone),
+          isDone && "animate-check-pop",
+        )}
       >
         {isDone && <Check className="h-2.5 w-2.5 stroke-[3]" />}
       </button>
@@ -220,54 +239,59 @@ function TaskRowView({
             onSelect();
           }
         }}
-        className="min-w-0 flex-1 cursor-pointer text-left focus:outline-none"
+        className="min-w-0 flex-1 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <div className="flex items-center justify-between gap-2">
           <span
-            className={`truncate text-sm font-medium transition-colors ${
-              isDone
-                ? "text-[var(--text-muted)] line-through"
-                : "text-[var(--text-primary)]"
-            }`}
+            className={cn(
+              "truncate text-sm font-medium transition-colors",
+              isDone ? "text-muted-foreground line-through" : "text-foreground",
+            )}
           >
             {task.title}
           </span>
 
           {task.assignee && (
-            <Avatar
-              name={task.assignee.displayName}
-              color={task.assignee.avatarColor}
-              size="xs"
-              title={t("taskList.assignedTo", {
-                name: task.assignee.displayName,
-              })}
-            />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span>
+                  <Avatar
+                    name={task.assignee.displayName}
+                    color={task.assignee.avatarColor}
+                    size="xs"
+                    title={t("taskList.assignedTo", {
+                      name: task.assignee.displayName,
+                    })}
+                  />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t("taskList.assignedTo", { name: task.assignee.displayName })}
+              </TooltipContent>
+            </Tooltip>
           )}
         </div>
 
         {/* Metadata strip */}
-        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--text-muted)]">
-          {task.status === "in_progress" && (
-            <span className="inline-flex items-center gap-1 font-medium text-[var(--accent)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-              {getStatusMeta("in_progress", locale).label}
-            </span>
-          )}
-
+        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
           {task.priority !== "none" && (
-            <span
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.25 text-[10px] font-medium ${priorityInfo.badgeClass}`}
+            <Badge
+              variant="secondary"
+              className={cn(
+                "rounded px-1.5 py-0 text-[10px] font-medium",
+                priorityInfo.badgeClass,
+              )}
             >
               <span
                 className="h-1.5 w-1.5 rounded-full"
                 style={{ backgroundColor: priorityInfo.dotColor }}
               />
               {priorityInfo.shortLabel}
-            </span>
+            </Badge>
           )}
 
           {showProjectBadge && project && (
-            <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-1 text-text-secondary">
               <span
                 className="h-2 w-2 rounded-full"
                 style={{ backgroundColor: project.color }}
@@ -278,11 +302,10 @@ function TaskRowView({
 
           {task.dueAt && (
             <span
-              className={`tabular-nums inline-flex items-center gap-1 ${
-                overdue
-                  ? "font-medium text-[var(--danger)]"
-                  : "text-[var(--text-secondary)]"
-              }`}
+              className={cn(
+                "tabular-nums inline-flex items-center gap-1",
+                overdue ? "font-medium text-destructive" : "text-text-secondary",
+              )}
             >
               <Calendar className="h-3 w-3" />
               {formatDueDate(task.dueAt, undefined, locale)}
@@ -290,50 +313,92 @@ function TaskRowView({
           )}
 
           {recurrenceLabel && (
-            <span
-              title={t("taskList.repeatsTitle", { label: recurrenceLabel })}
-              className="inline-flex items-center gap-1 text-[var(--text-muted)]"
-            >
-              <Repeat className="h-3 w-3" />
-              <span>{recurrenceLabel}</span>
-            </span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <Repeat className="h-3 w-3" />
+                  <span>{recurrenceLabel}</span>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t("taskList.repeatsTitle", { label: recurrenceLabel })}
+              </TooltipContent>
+            </Tooltip>
           )}
 
           {task.remindAt && (
-            <span
-              title={t("taskList.reminderScheduled")}
-              className="inline-flex items-center text-[var(--text-muted)]"
-            >
-              <Bell className="h-3 w-3" />
-            </span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex items-center text-muted-foreground">
+                  <Bell className="h-3 w-3" />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{t("taskList.reminderScheduled")}</TooltipContent>
+            </Tooltip>
           )}
 
           {totalSubtasks > 0 && (
-            <span className="tabular-nums inline-flex items-center gap-1 text-[var(--text-muted)]">
+            <span className="tabular-nums inline-flex items-center gap-1 text-muted-foreground">
               <ListChecks className="h-3 w-3" />
               {completedSubtasks}/{totalSubtasks}
             </span>
           )}
 
           {task.tags.slice(0, 3).map((tag) => (
-            <span
+            <Badge
               key={tag.id}
-              className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-hover)] px-1.5 py-0.25 text-[10px] text-[var(--text-secondary)]"
+              variant="secondary"
+              className="px-1.5 py-0 text-[10px] font-normal"
             >
               <span
                 className="h-1.5 w-1.5 rounded-full"
                 style={{ backgroundColor: tag.color }}
               />
               {tag.name}
-            </span>
+            </Badge>
           ))}
           {task.tags.length > 3 && (
-            <span className="text-[10px] text-[var(--text-muted)]">
+            <span className="text-[10px] text-muted-foreground">
               +{task.tags.length - 3}
             </span>
           )}
         </div>
       </div>
+
+      <Select
+        value={task.status}
+        onValueChange={(value) => onChangeStatus(value as TaskStatus)}
+      >
+        <SelectTrigger
+          id={statusTriggerId}
+          aria-label={t("taskList.changeStatusAria", { title: task.title })}
+          size="sm"
+          className="shrink-0 self-center"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            // The row can remount in a different status group after a change.
+            event.preventDefault();
+            document.getElementById(statusTriggerId)?.focus({ preventScroll: true });
+          }}
+        >
+          {getStatusOptions(locale).map((status) => (
+            <SelectItem key={status.value} value={status.value}>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: status.dotColor }}
+                />
+                {status.label}
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }
@@ -344,7 +409,7 @@ interface SortableTaskRowProps {
   showProjectBadge: boolean;
   selected: boolean;
   onSelect: () => void;
-  onToggleComplete: () => void;
+  onChangeStatus: (status: TaskStatus) => void;
 }
 
 function SortableTaskRow({
@@ -353,7 +418,7 @@ function SortableTaskRow({
   showProjectBadge,
   selected,
   onSelect,
-  onToggleComplete,
+  onChangeStatus,
 }: SortableTaskRowProps) {
   const {
     attributes,
@@ -380,7 +445,7 @@ function SortableTaskRow({
       style={style}
       dragHandle={{ attributes, listeners }}
       onSelect={onSelect}
-      onToggleComplete={onToggleComplete}
+      onChangeStatus={onChangeStatus}
     />
   );
 }
@@ -393,7 +458,7 @@ export function TaskListView({
   hasActiveFilters,
   loading,
   onSelectTask,
-  onToggleComplete,
+  onChangeTaskStatus,
   onReorderTasks,
   onResetFilters,
 }: TaskListViewProps) {
@@ -482,7 +547,7 @@ export function TaskListView({
         {[0, 1, 2, 3, 4].map((idx) => (
           <div
             key={idx}
-            className="h-14 animate-pulse rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+            className="h-14 animate-pulse rounded-xl border border-border bg-card"
           />
         ))}
       </div>
@@ -499,11 +564,11 @@ export function TaskListView({
         : Sparkles;
 
     return (
-      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/50 px-6 py-14 text-center">
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-hover)] text-[var(--text-muted)]">
+      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-input bg-card/50 px-6 py-14 text-center">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-muted-foreground">
           <EmptyIcon className="h-5 w-5" />
         </div>
-        <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+        <h3 className="text-sm font-semibold text-foreground">
           {hasActiveFilters
             ? t("taskList.emptyFilteredTitle")
             : isCompletedView
@@ -512,7 +577,7 @@ export function TaskListView({
                 ? t("taskList.emptyInboxTitle")
                 : t("taskList.emptyDefaultTitle")}
         </h3>
-        <p className="mt-1 max-w-xs text-xs text-[var(--text-muted)]">
+        <p className="mt-1 max-w-xs text-xs text-muted-foreground">
           {hasActiveFilters
             ? t("taskList.emptyFilteredDesc")
             : isCompletedView
@@ -520,13 +585,14 @@ export function TaskListView({
               : t("taskList.emptyDefaultDesc")}
         </p>
         {hasActiveFilters && (
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={onResetFilters}
-            className="mt-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="mt-3"
           >
             {t("taskList.resetFilters")}
-          </button>
+          </Button>
         )}
       </div>
     );
@@ -547,7 +613,7 @@ export function TaskListView({
             showProjectBadge
             selected={task.id === selectedTaskId}
             onSelect={() => onSelectTask(task.id)}
-            onToggleComplete={() => onToggleComplete(task)}
+            onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
           />
         ))}
       </div>
@@ -568,12 +634,12 @@ export function TaskListView({
               className="h-2 w-2 rounded-full"
               style={{ backgroundColor: group.meta.dotColor }}
             />
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {group.meta.label}
             </h2>
-            <span className="tabular-nums rounded-full bg-[var(--bg-hover)] px-1.5 py-0.25 text-[10px] font-medium text-[var(--text-muted)]">
+            <Badge variant="muted" className="tabular-nums px-1.5 py-0">
               {group.items.length}
-            </span>
+            </Badge>
           </div>
         ) : null;
 
@@ -599,7 +665,7 @@ export function TaskListView({
                     showProjectBadge={navigation.kind !== "project"}
                     selected={task.id === selectedTaskId}
                     onSelect={() => onSelectTask(task.id)}
-                    onToggleComplete={() => onToggleComplete(task)}
+                    onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
                   />
                 ))}
               </div>
@@ -639,7 +705,7 @@ export function TaskListView({
                       showProjectBadge={navigation.kind !== "project"}
                       selected={task.id === selectedTaskId}
                       onSelect={() => onSelectTask(task.id)}
-                      onToggleComplete={() => onToggleComplete(task)}
+                      onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
                     />
                   ))}
                 </div>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type {
   AppLocale,
   UserDto,
@@ -24,10 +24,43 @@ import {
 } from "lucide-react";
 import { api } from "@/api/endpoints";
 import { getErrorMessage } from "@/api/client";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Avatar } from "@/components/ui/Avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/ToastProvider";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  isFocusableLiveElement,
+  resolveFocusTarget,
+  type FocusTargetResolver,
+} from "@/lib/focusRestore";
 import { useI18n } from "@/lib/i18n";
 import { getWorkspaceRoleLabel } from "@/lib/taskMeta";
+import { cn } from "@/lib/utils";
 
 export type TeamModalTab = "general" | "members" | "create" | "join";
 
@@ -37,6 +70,7 @@ interface TeamSettingsModalProps {
   user: UserDto;
   workspace: WorkspaceSummaryDto;
   members: WorkspaceMemberDto[];
+  returnFocusTo?: FocusTargetResolver;
   onClose: () => void;
   onWorkspaceUpdated: (ws: WorkspaceSummaryDto) => void;
   onWorkspaceCreatedOrJoined: (ws: WorkspaceSummaryDto) => void;
@@ -52,6 +86,7 @@ export function TeamSettingsModal({
   user,
   workspace,
   members,
+  returnFocusTo,
   onClose,
   onWorkspaceUpdated,
   onWorkspaceCreatedOrJoined,
@@ -73,9 +108,21 @@ export function TeamSettingsModal({
     string | null
   >(null);
   const removeMemberTriggerRef = useRef<HTMLButtonElement>(null);
-  const removalPromptId = useId();
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  if (open && !wasOpenRef.current) {
+    const active =
+      typeof document !== "undefined" ? document.activeElement : null;
+    openerRef.current = isFocusableLiveElement(active) ? active : null;
+  }
+  wasOpenRef.current = open;
 
   const isAdmin = workspace.role === "admin";
+  const pendingRemovalMember =
+    pendingRemovalUserId !== null
+      ? (members.find((m) => m.userId === pendingRemovalUserId) ?? null)
+      : null;
 
   // Reset active tab & modal forms only when modal opens or initialTab changes
   useEffect(() => {
@@ -93,8 +140,6 @@ export function TeamSettingsModal({
   useEffect(() => {
     setWorkspaceName(workspace.name);
   }, [workspace.name, open]);
-
-  if (!open) return null;
 
   const handleSelectLocale = (nextLocale: AppLocale) => {
     if (onChangeLocale) {
@@ -285,483 +330,486 @@ export function TeamSettingsModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("teamModal.dialogAria")}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="animate-scale-in flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-[var(--shadow-lg)]">
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              {t("teamModal.title")}
-            </h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              {workspace.name} · {getWorkspaceRoleLabel(workspace.role, locale)}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("common.closeModal")}
-            className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Tabs */}
-        <div className="flex gap-1 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-5 py-2">
-          {(
-            [
-              { id: "general", label: t("teamModal.tabGeneral"), icon: KeyRound },
-              {
-                id: "members",
-                label: t("teamModal.tabMembers", { count: members.length }),
-                icon: Users,
-              },
-              { id: "create", label: t("teamModal.tabCreate"), icon: Plus },
-              { id: "join", label: t("teamModal.tabJoin"), icon: UserPlus },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setTab(item.id);
-                  setError(null);
-                  setPendingRemovalUserId(null);
-                }}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  active
-                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5">
-          {error && (
-            <div
-              role="alert"
-              className="mb-4 flex items-start gap-2 rounded-lg border border-red-500/25 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]"
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) onClose();
+        }}
+      >
+        <DialogContent
+          aria-label={t("teamModal.dialogAria")}
+          onCloseAutoFocus={(event) => {
+            const target = resolveFocusTarget([
+              returnFocusTo,
+              openerRef.current,
+            ]);
+            if (target) {
+              event.preventDefault();
+              target.focus({ preventScroll: true });
+            }
+          }}
+          className="flex max-h-[85vh] max-w-lg flex-col gap-0 overflow-hidden p-0"
+        >
+          <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+            <DialogHeader>
+              <DialogTitle>{t("teamModal.title")}</DialogTitle>
+              <DialogDescription>
+                {workspace.name} · {getWorkspaceRoleLabel(workspace.role, locale)}
+              </DialogDescription>
+            </DialogHeader>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={onClose}
+              aria-label={t("common.closeModal")}
             >
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
 
-          {tab === "general" && (
-            <div className="space-y-5">
-              {/* Rename workspace */}
-              <form onSubmit={handleRename} className="space-y-2">
-                <label
-                  htmlFor="workspace-name-input"
-                  className="block text-xs font-medium text-[var(--text-secondary)]"
-                >
-                  {t("teamModal.workspaceNameLabel")}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="workspace-name-input"
-                    type="text"
-                    value={workspaceName}
-                    disabled={!isAdmin || busyKey === "rename"}
-                    onChange={(e) => setWorkspaceName(e.target.value)}
-                    className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
-                  />
-                  {isAdmin && (
-                    <button
-                      type="submit"
-                      disabled={
-                        busyKey === "rename" ||
-                        workspaceName.trim() === workspace.name
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                    >
-                      {busyKey === "rename" && (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      )}
-                      {t("common.save")}
-                    </button>
-                  )}
-                </div>
-                {!isAdmin && (
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    {t("teamModal.onlyAdminsRename")}
-                  </p>
-                )}
-              </form>
-
-              {/* Personal Language Preference (visible to both Admins and Members) */}
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Languages className="h-4 w-4 text-[var(--accent)]" />
-                    <span className="text-xs font-semibold text-[var(--text-primary)]">
-                      {t("teamModal.languageTitle")}
-                    </span>
-                  </div>
-                  <div
-                    role="group"
-                    aria-label={t("teamModal.languageGroupAria")}
-                    className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] p-0.5"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={locale === "zh-CN"}
-                      onClick={() => handleSelectLocale("zh-CN")}
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
-                        locale === "zh-CN"
-                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {t("language.zhCN")}
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={locale === "en"}
-                      onClick={() => handleSelectLocale("en")}
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
-                        locale === "en"
-                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]"
-                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {t("language.en")}
-                    </button>
-                  </div>
-                </div>
-                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
-                  {t("language.syncHint")}
-                </p>
-              </div>
-
-              {/* Invite code (Admin only) */}
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--text-primary)]">
-                    {t("teamModal.inviteCodeTitle")}
+          <Tabs
+            value={tab}
+            onValueChange={(next) => {
+              setTab(next as TeamModalTab);
+              setError(null);
+              setPendingRemovalUserId(null);
+            }}
+            className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          >
+            <div className="border-b border-border bg-sidebar px-5 py-2">
+              <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto bg-transparent p-0">
+                <TabsTrigger value="general" className="shrink-0">
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>{t("teamModal.tabGeneral")}</span>
+                </TabsTrigger>
+                <TabsTrigger value="members" className="shrink-0">
+                  <Users className="h-3.5 w-3.5" />
+                  <span>
+                    {t("teamModal.tabMembers", { count: members.length })}
                   </span>
-                  {isAdmin && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">
-                      <Shield className="h-2.5 w-2.5" />
-                      {t("roles.admin")}
-                    </span>
-                  )}
-                </div>
+                </TabsTrigger>
+                <TabsTrigger value="create" className="shrink-0">
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t("teamModal.tabCreate")}</span>
+                </TabsTrigger>
+                <TabsTrigger value="join" className="shrink-0">
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>{t("teamModal.tabJoin")}</span>
+                </TabsTrigger>
+              </TabsList>
+            </div>
 
-                {isAdmin && workspace.inviteCode ? (
-                  <div className="mt-2.5 space-y-2.5">
-                    <div className="flex items-center gap-2">
-                      <code
-                        data-testid="workspace-invite-code"
-                        className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-sm font-semibold tracking-widest text-[var(--text-primary)]"
-                      >
-                        {workspace.inviteCode}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={handleCopyInvite}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                      >
-                        {copied ? (
-                          <Check className="h-3.5 w-3.5 text-[var(--success)]" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                        {copied ? t("common.copied") : t("common.copy")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleRegenerateInvite}
-                        disabled={busyKey === "regen"}
-                        title={t("teamModal.regenerateInviteTitle")}
-                        aria-label={t("teamModal.regenerateInviteTitle")}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${busyKey === "regen" ? "animate-spin" : ""}`}
-                        />
-                      </button>
-                    </div>
-                    <p className="text-[11px] text-[var(--text-muted)]">
-                      {t("teamModal.inviteShareHint", { name: workspace.name })}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="mt-1.5 text-xs text-[var(--text-muted)]">
-                    {t("teamModal.inviteAdminsOnly")}
-                  </p>
-                )}
-              </div>
-
-              {isAdmin && (
-                <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] p-4">
-                  <div>
-                    <div className="text-xs font-medium text-[var(--text-primary)]">
-                      {t("teamModal.leaveWorkspace")}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)]">
-                      {t("teamModal.leaveWorkspaceDesc")}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyKey === `remove-${user.id}`}
-                    onClick={() => {
-                      const selfMember = members.find(
-                        (m) => m.userId === user.id,
-                      ) ?? {
-                        userId: user.id,
-                        email: user.email,
-                        displayName: user.displayName,
-                        avatarColor: user.avatarColor,
-                        role: workspace.role,
-                        joinedAt: user.createdAt,
-                      };
-                      void handleRemoveMember(selfMember);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger-soft)] disabled:opacity-50"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    {t("teamModal.leave")}
-                  </button>
+            <div className="flex-1 overflow-y-auto p-5">
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-destructive"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{error}</span>
                 </div>
               )}
-            </div>
-          )}
 
-          {tab === "members" && (
-            <div className="space-y-2">
-              {members.map((member) => {
-                const isSelf = member.userId === user.id;
-                const roleBusy = busyKey === `role-${member.userId}`;
-                const removeBusy = busyKey === `remove-${member.userId}`;
-                const confirmRemoval =
-                  isAdmin && !isSelf && pendingRemovalUserId === member.userId;
-
-                return (
-                  <div
-                    key={member.userId}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <Avatar
-                        name={member.displayName}
-                        color={member.avatarColor}
-                        size="md"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-medium text-[var(--text-primary)]">
-                            {member.displayName}
-                          </span>
-                          {isSelf && (
-                            <span className="rounded bg-[var(--bg-hover)] px-1.5 py-0.25 text-[10px] text-[var(--text-muted)]">
-                              {t("teamModal.youBadge")}
-                            </span>
-                          )}
-                        </div>
-                        <div className="truncate text-[11px] text-[var(--text-muted)]">
-                          {member.email}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          member.role === "admin"
-                            ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                            : "bg-[var(--bg-hover)] text-[var(--text-secondary)]"
-                        }`}
+              <TabsContent value="general" className="space-y-5">
+                {/* Rename workspace */}
+                <form onSubmit={handleRename} className="space-y-2">
+                  <Label htmlFor="workspace-name-input">
+                    {t("teamModal.workspaceNameLabel")}
+                  </Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="workspace-name-input"
+                      type="text"
+                      value={workspaceName}
+                      disabled={!isAdmin || busyKey === "rename"}
+                      onChange={(e) => setWorkspaceName(e.target.value)}
+                      className="h-8 flex-1"
+                    />
+                    {isAdmin && (
+                      <Button
+                        type="submit"
+                        disabled={
+                          busyKey === "rename" ||
+                          workspaceName.trim() === workspace.name
+                        }
                       >
-                        {getWorkspaceRoleLabel(member.role, locale)}
-                      </span>
-
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          disabled={roleBusy}
-                          onClick={() => void handleRoleToggle(member)}
-                          className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                        >
-                          {roleBusy ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : member.role === "admin" ? (
-                            t("teamModal.makeMember")
-                          ) : (
-                            t("teamModal.makeAdmin")
-                          )}
-                        </button>
-                      )}
-
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          disabled={isSelf || removeBusy}
-                          title={t("teamModal.removeMemberTitle")}
-                          aria-label={t("teamModal.removeMemberAria", {
-                            name: member.displayName,
-                          })}
-                          aria-expanded={isSelf ? undefined : confirmRemoval}
-                          onClick={(event) => {
-                            removeMemberTriggerRef.current = event.currentTarget;
-                            setPendingRemovalUserId(member.userId);
-                          }}
-                          className="rounded-md p-1.5 text-[var(--text-muted)] enabled:hover:bg-[var(--danger-soft)] enabled:hover:text-[var(--danger)] disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {removeBusy ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-
-                    {confirmRemoval && (
-                      <div
-                        role="group"
-                        aria-labelledby={removalPromptId}
-                        className="col-span-2 space-y-2 border-t border-[var(--border-subtle)] pt-2.5"
-                      >
-                        <p id={removalPromptId} className="break-words text-xs text-[var(--text-primary)]">
-                          {t("teamModal.removeMemberPrompt", {
-                            name: member.displayName,
-                          })}
-                        </p>
-                        <div className="flex justify-end gap-1.5">
-                          <button
-                            type="button"
-                            autoFocus
-                            onClick={() => {
-                              setPendingRemovalUserId(null);
-                              removeMemberTriggerRef.current?.focus();
-                            }}
-                            className="rounded-md px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                          >
-                            {t("common.cancel")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveMember(member)}
-                            className="rounded-md border border-red-500/30 px-2.5 py-1.5 text-xs font-medium text-[var(--danger)] hover:border-[var(--danger)]"
-                          >
-                            {t("teamModal.confirmRemoveMember")}
-                          </button>
-                        </div>
-                      </div>
+                        {busyKey === "rename" && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        )}
+                        {t("common.save")}
+                      </Button>
                     )}
                   </div>
-                );
-              })}
+                  {!isAdmin && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("teamModal.onlyAdminsRename")}
+                    </p>
+                  )}
+                </form>
+
+                {/* Personal Language Preference */}
+                <div className="rounded-xl border border-border bg-background p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Languages className="h-4 w-4 text-primary" />
+                      <span className="text-xs font-semibold text-foreground">
+                        {t("teamModal.languageTitle")}
+                      </span>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label={t("teamModal.languageGroupAria")}
+                      className="inline-flex rounded-lg border border-border bg-sidebar p-0.5"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={locale === "zh-CN"}
+                        onClick={() => handleSelectLocale("zh-CN")}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 text-xs font-medium transition-all",
+                          locale === "zh-CN"
+                            ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
+                            : "text-text-secondary hover:text-foreground",
+                        )}
+                      >
+                        {t("language.zhCN")}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={locale === "en"}
+                        onClick={() => handleSelectLocale("en")}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 text-xs font-medium transition-all",
+                          locale === "en"
+                            ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
+                            : "text-text-secondary hover:text-foreground",
+                        )}
+                      >
+                        {t("language.en")}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] text-muted-foreground">
+                    {t("language.syncHint")}
+                  </p>
+                </div>
+
+                {/* Invite code (Admin only) */}
+                <div className="rounded-xl border border-border bg-background p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-foreground">
+                      {t("teamModal.inviteCodeTitle")}
+                    </span>
+                    {isAdmin && (
+                      <Badge variant="brand">
+                        <Shield className="h-2.5 w-2.5" />
+                        {t("roles.admin")}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {isAdmin && workspace.inviteCode ? (
+                    <div className="mt-2.5 space-y-2.5">
+                      <div className="flex items-center gap-2">
+                        <code
+                          data-testid="workspace-invite-code"
+                          className="flex-1 rounded-lg border border-border bg-card px-3 py-2 font-mono text-sm font-semibold tracking-widest text-foreground"
+                        >
+                          {workspace.inviteCode}
+                        </code>
+                        <Button
+                          variant="outline"
+                          onClick={() => void handleCopyInvite()}
+                          className="h-9"
+                        >
+                          {copied ? (
+                            <Check className="h-3.5 w-3.5 text-success" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          {copied ? t("common.copied") : t("common.copy")}
+                        </Button>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              onClick={() => void handleRegenerateInvite()}
+                              disabled={busyKey === "regen"}
+                              aria-label={t("teamModal.regenerateInviteTitle")}
+                              className="h-9 w-9 text-text-secondary hover:text-foreground"
+                            >
+                              <RefreshCw
+                                className={cn(
+                                  "h-3.5 w-3.5",
+                                  busyKey === "regen" && "animate-spin",
+                                )}
+                              />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {t("teamModal.regenerateInviteTitle")}
+                          </TooltipContent>
+                        </Tooltip>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t("teamModal.inviteShareHint", {
+                          name: workspace.name,
+                        })}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      {t("teamModal.inviteAdminsOnly")}
+                    </p>
+                  )}
+                </div>
+
+                {isAdmin && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-border p-4">
+                    <div>
+                      <div className="text-xs font-medium text-foreground">
+                        {t("teamModal.leaveWorkspace")}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {t("teamModal.leaveWorkspaceDesc")}
+                      </div>
+                    </div>
+                    <Button
+                      variant="destructive-outline"
+                      disabled={busyKey === `remove-${user.id}`}
+                      onClick={() => {
+                        const selfMember = members.find(
+                          (m) => m.userId === user.id,
+                        ) ?? {
+                          userId: user.id,
+                          email: user.email,
+                          displayName: user.displayName,
+                          avatarColor: user.avatarColor,
+                          role: workspace.role,
+                          joinedAt: user.createdAt,
+                        };
+                        void handleRemoveMember(selfMember);
+                      }}
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      {t("teamModal.leave")}
+                    </Button>
+                  </div>
+                )}
+              </TabsContent>
+
+              <TabsContent value="members" className="space-y-2">
+                {members.map((member) => {
+                  const isSelf = member.userId === user.id;
+                  const roleBusy = busyKey === `role-${member.userId}`;
+                  const removeBusy = busyKey === `remove-${member.userId}`;
+
+                  return (
+                    <div
+                      key={member.userId}
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-border bg-background px-3 py-2.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <Avatar
+                          name={member.displayName}
+                          color={member.avatarColor}
+                          size="md"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-medium text-foreground">
+                              {member.displayName}
+                            </span>
+                            {isSelf && (
+                              <Badge variant="muted" className="rounded px-1.5 py-0">
+                                {t("teamModal.youBadge")}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="truncate text-[11px] text-muted-foreground">
+                            {member.email}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <Badge
+                          variant={
+                            member.role === "admin" ? "brand" : "secondary"
+                          }
+                          className="font-semibold"
+                        >
+                          {getWorkspaceRoleLabel(member.role, locale)}
+                        </Badge>
+
+                        {isAdmin && (
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            disabled={roleBusy}
+                            onClick={() => void handleRoleToggle(member)}
+                            className="h-7 px-2 text-[11px] font-normal text-text-secondary hover:text-foreground"
+                          >
+                            {roleBusy ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : member.role === "admin" ? (
+                              t("teamModal.makeMember")
+                            ) : (
+                              t("teamModal.makeAdmin")
+                            )}
+                          </Button>
+                        )}
+
+                        {isAdmin && (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                disabled={isSelf || removeBusy}
+                                aria-label={t("teamModal.removeMemberAria", {
+                                  name: member.displayName,
+                                })}
+                                onClick={(event) => {
+                                  removeMemberTriggerRef.current =
+                                    event.currentTarget;
+                                  setPendingRemovalUserId(member.userId);
+                                }}
+                                className="text-muted-foreground enabled:hover:bg-destructive-soft enabled:hover:text-destructive"
+                              >
+                                {removeBusy ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                )}
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {t("teamModal.removeMemberTitle")}
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </TabsContent>
+
+              <TabsContent value="create">
+                <form onSubmit={handleCreateWorkspace} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="new-team-name">
+                      {t("teamModal.newTeamNameLabel")}
+                    </Label>
+                    <Input
+                      id="new-team-name"
+                      type="text"
+                      autoFocus
+                      value={newTeamName}
+                      onChange={(e) => setNewTeamName(e.target.value)}
+                      placeholder={t("teamModal.newTeamNamePlaceholder")}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("teamModal.newTeamHint")}
+                    </p>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" variant="outline" onClick={onClose}>
+                      {t("common.cancel")}
+                    </Button>
+                    <Button type="submit" disabled={busyKey === "create"}>
+                      {busyKey === "create" && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      {t("teamModal.createTeam")}
+                    </Button>
+                  </div>
+                </form>
+              </TabsContent>
+
+              <TabsContent value="join">
+                <form onSubmit={handleJoinWorkspace} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="join-invite-code">
+                      {t("teamModal.joinCodeLabel")}
+                    </Label>
+                    <Input
+                      id="join-invite-code"
+                      type="text"
+                      autoFocus
+                      value={inviteInput}
+                      onChange={(e) =>
+                        setInviteInput(e.target.value.toUpperCase())
+                      }
+                      placeholder={t("teamModal.joinCodePlaceholder")}
+                      className="font-mono uppercase tracking-wider"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("teamModal.joinHint")}
+                    </p>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" variant="outline" onClick={onClose}>
+                      {t("common.cancel")}
+                    </Button>
+                    <Button type="submit" disabled={busyKey === "join"}>
+                      {busyKey === "join" && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      {t("teamModal.joinTeam")}
+                    </Button>
+                  </div>
+                </form>
+              </TabsContent>
             </div>
-          )}
+          </Tabs>
+        </DialogContent>
+      </Dialog>
 
-          {tab === "create" && (
-            <form onSubmit={handleCreateWorkspace} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="new-team-name"
-                  className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-                >
-                  {t("teamModal.newTeamNameLabel")}
-                </label>
-                <input
-                  id="new-team-name"
-                  type="text"
-                  autoFocus
-                  value={newTeamName}
-                  onChange={(e) => setNewTeamName(e.target.value)}
-                  placeholder={t("teamModal.newTeamNamePlaceholder")}
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                />
-                <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                  {t("teamModal.newTeamHint")}
-                </p>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-lg border border-[var(--border-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                >
-                  {t("common.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={busyKey === "create"}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                >
-                  {busyKey === "create" && (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  )}
-                  {t("teamModal.createTeam")}
-                </button>
-              </div>
-            </form>
-          )}
-
-          {tab === "join" && (
-            <form onSubmit={handleJoinWorkspace} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="join-invite-code"
-                  className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-                >
-                  {t("teamModal.joinCodeLabel")}
-                </label>
-                <input
-                  id="join-invite-code"
-                  type="text"
-                  autoFocus
-                  value={inviteInput}
-                  onChange={(e) => setInviteInput(e.target.value.toUpperCase())}
-                  placeholder={t("teamModal.joinCodePlaceholder")}
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-sm uppercase tracking-wider text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                />
-                <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                  {t("teamModal.joinHint")}
-                </p>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-lg border border-[var(--border-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                >
-                  {t("common.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={busyKey === "join"}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                >
-                  {busyKey === "join" && (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  )}
-                  {t("teamModal.joinTeam")}
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
-      </div>
-    </div>
+      <AlertDialog
+        open={Boolean(pendingRemovalMember)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setPendingRemovalUserId(null);
+          }
+        }}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(e) => {
+            if (isFocusableLiveElement(removeMemberTriggerRef.current)) {
+              e.preventDefault();
+              removeMemberTriggerRef.current.focus();
+            }
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("teamModal.removeMemberDialogTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingRemovalMember
+                ? t("teamModal.removeMemberPrompt", {
+                    name: pendingRemovalMember.displayName,
+                  })
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (pendingRemovalMember) {
+                  void handleRemoveMember(pendingRemovalMember);
+                }
+              }}
+            >
+              {t("teamModal.confirmRemoveMember")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

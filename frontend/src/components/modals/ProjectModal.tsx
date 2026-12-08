@@ -1,15 +1,32 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ProjectDto } from "@contracts/api";
-import { AlertCircle, Loader2, X } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
 import { api } from "@/api/endpoints";
 import { getErrorMessage } from "@/api/client";
+import {
+  isFocusableLiveElement,
+  resolveFocusTarget,
+  type FocusTargetResolver,
+} from "@/lib/focusRestore";
 import { useI18n } from "@/lib/i18n";
 import { COLOR_SWATCHES } from "@/lib/taskMeta";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 
 interface ProjectModalProps {
   open: boolean;
   workspaceId: string;
   editingProject: ProjectDto | null;
+  returnFocusTo?: FocusTargetResolver;
   onClose: () => void;
   onSaved: (project: ProjectDto, isNew: boolean) => void;
 }
@@ -18,6 +35,7 @@ export function ProjectModal({
   open,
   workspaceId,
   editingProject,
+  returnFocusTo,
   onClose,
   onSaved,
 }: ProjectModalProps) {
@@ -27,6 +45,15 @@ export function ProjectModal({
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  if (open && !wasOpenRef.current) {
+    const active =
+      typeof document !== "undefined" ? document.activeElement : null;
+    openerRef.current = isFocusableLiveElement(active) ? active : null;
+  }
+  wasOpenRef.current = open;
 
   useEffect(() => {
     if (open) {
@@ -37,7 +64,9 @@ export function ProjectModal({
     }
   }, [open, editingProject]);
 
-  if (!open) return null;
+  const title = editingProject
+    ? t("projectModal.editTitle")
+    : t("projectModal.newTitle");
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -77,38 +106,37 @@ export function ProjectModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={
-        editingProject ? t("projectModal.editTitle") : t("projectModal.newTitle")
-      }
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
       }}
     >
-      <div className="animate-scale-in w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-lg)]">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-            {editingProject
-              ? t("projectModal.editTitle")
-              : t("projectModal.newTitle")}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("common.closeModal")}
-            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+      <DialogContent
+        aria-label={title}
+        aria-describedby={undefined}
+        showCloseButton
+        closeLabel={t("common.closeModal")}
+        onCloseAutoFocus={(event) => {
+          const target = resolveFocusTarget([
+            returnFocusTo,
+            openerRef.current,
+          ]);
+          if (target) {
+            event.preventDefault();
+            target.focus({ preventScroll: true });
+          }
+        }}
+        className="max-w-md"
+      >
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
 
         {error && (
           <div
             role="alert"
-            className="mb-3 flex items-start gap-2 rounded-lg border border-red-500/25 bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]"
+            className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-destructive"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{error}</span>
@@ -116,26 +144,22 @@ export function ProjectModal({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label
-              htmlFor="project-name-input"
-              className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-            >
+          <div className="space-y-1.5">
+            <Label htmlFor="project-name-input">
               {t("projectModal.nameLabel")}
-            </label>
-            <input
+            </Label>
+            <Input
               id="project-name-input"
               type="text"
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("projectModal.namePlaceholder")}
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
 
-          <div>
-            <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-text-secondary">
               {t("projectModal.colorLabel")}
             </span>
             <div className="flex flex-wrap gap-2">
@@ -144,11 +168,12 @@ export function ProjectModal({
                   key={swatch}
                   type="button"
                   aria-label={t("projectModal.colorAria", { color: swatch })}
+                  aria-pressed={color === swatch}
                   onClick={() => setColor(swatch)}
                   style={{ backgroundColor: swatch }}
-                  className={`h-6 w-6 rounded-full transition-transform ${
+                  className={`h-6 w-6 rounded-full transition-transform outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card ${
                     color === swatch
-                      ? "scale-110 ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]"
+                      ? "scale-110 ring-2 ring-ring ring-offset-2 ring-offset-card"
                       : "hover:scale-105"
                   }`}
                 />
@@ -156,44 +181,33 @@ export function ProjectModal({
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="project-desc-input"
-              className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-            >
+          <div className="space-y-1.5">
+            <Label htmlFor="project-desc-input">
               {t("projectModal.descLabel")}
-            </label>
-            <textarea
+            </Label>
+            <Textarea
               id="project-desc-input"
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={t("projectModal.descPlaceholder")}
-              className="w-full resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              className="resize-none"
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-[var(--border-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-            >
+          <DialogFooter className="pt-1">
+            <Button type="button" variant="outline" onClick={onClose}>
               {t("common.cancel")}
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
-            >
+            </Button>
+            <Button type="submit" disabled={submitting}>
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {editingProject
                 ? t("common.saveChanges")
                 : t("projectModal.create")}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

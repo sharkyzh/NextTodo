@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
+import { VisuallyHidden } from "radix-ui";
 import type {
   AppLocale,
   ProjectDto,
@@ -37,9 +38,32 @@ import {
   X,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
+import {
+  isFocusableLiveElement,
+  resolveFocusTarget,
+  type FocusTargetResolver,
+} from "@/lib/focusRestore";
 import { getSmartViewMeta, getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { useTheme } from "@/lib/theme";
+import { useIsDesktop } from "@/lib/useMediaQuery";
+import { cn } from "@/lib/utils";
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 
 export type NavigationSelection =
@@ -59,6 +83,8 @@ interface SidebarProps {
   isCollapsedDesktop: boolean;
   isOpenMobile: boolean;
   settingsPageOpen?: boolean;
+  notificationTriggerRef?: Ref<HTMLButtonElement>;
+  mobileReturnFocusTo?: FocusTargetResolver;
   onToggleCollapseDesktop: () => void;
   onCloseMobile: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
@@ -105,6 +131,8 @@ export function Sidebar({
   isCollapsedDesktop,
   isOpenMobile,
   settingsPageOpen = false,
+  notificationTriggerRef,
+  mobileReturnFocusTo,
   onToggleCollapseDesktop,
   onCloseMobile,
   onSelectWorkspace,
@@ -127,31 +155,36 @@ export function Sidebar({
 }: SidebarProps) {
   const { locale, toggleLocale, t } = useI18n();
   const { theme, cycleTheme } = useTheme();
-  const [wsDropdownOpen, setWsDropdownOpen] = useState(false);
+  const isDesktopViewport = useIsDesktop();
   const [showArchived, setShowArchived] = useState(false);
-  const [openProjectMenuId, setOpenProjectMenuId] = useState<string | null>(
-    null,
-  );
-  const desktopDropdownRef = useRef<HTMLDivElement>(null);
-  const mobileDropdownRef = useRef<HTMLDivElement>(null);
+  const suppressMenuCloseFocusRef = useRef(false);
+  const suppressMobileCloseFocusRef = useRef(false);
+  const mobileOpenerRef = useRef<HTMLElement | null>(null);
+  const wasMobileOpenRef = useRef(false);
+  const mobileDrawerOpen = isOpenMobile && !isDesktopViewport;
+
+  if (mobileDrawerOpen && !wasMobileOpenRef.current) {
+    const active =
+      typeof document !== "undefined" ? document.activeElement : null;
+    mobileOpenerRef.current = isFocusableLiveElement(active) ? active : null;
+  }
+  wasMobileOpenRef.current = mobileDrawerOpen;
+
+  useEffect(() => {
+    if (isDesktopViewport && isOpenMobile) {
+      onCloseMobile();
+    }
+  }, [isDesktopViewport, isOpenMobile, onCloseMobile]);
+
+  useEffect(() => {
+    if (isOpenMobile) {
+      suppressMobileCloseFocusRef.current = false;
+    }
+  }, [isOpenMobile]);
 
   const isAdmin = activeWorkspace.role === "admin";
   const activeProjects = projects.filter((p) => !p.isArchived);
   const archivedProjects = projects.filter((p) => p.isArchived);
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as Node;
-      const inDesktop = desktopDropdownRef.current?.contains(target) ?? false;
-      const inMobile = mobileDropdownRef.current?.contains(target) ?? false;
-      if (!inDesktop && !inMobile) {
-        setWsDropdownOpen(false);
-      }
-      setOpenProjectMenuId(null);
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
 
   const getCountForView = (view: SmartView): number | null => {
     if (!summary) return null;
@@ -186,160 +219,188 @@ export function Sidebar({
     }
   };
 
-  const renderSidebarContent = (
-    wsDropdownRef: RefObject<HTMLDivElement | null>,
-  ) => (
-    <aside className="flex h-full w-64 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none">
+  const renderSidebarContent = (isDesktop: boolean) => (
+    <aside
+      data-sidebar-surface={isDesktop ? "desktop" : "mobile"}
+      className="flex h-full w-64 flex-col border-r border-border bg-sidebar select-none"
+    >
       {/* Workspace switcher header */}
-      <div className="relative px-3 pt-3 pb-2" ref={wsDropdownRef}>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setWsDropdownOpen((v) => !v)}
-            className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent)] text-xs font-semibold text-[var(--on-accent)]">
-                {(Array.from(activeWorkspace.name.trim())[0] ?? "?").toUpperCase()}
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                  {activeWorkspace.name}
-                </div>
-              </div>
-            </div>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenTeamModal("general")}
-            title={t("sidebar.teamSettings")}
-            aria-label={t("sidebar.teamSettings")}
-            className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleCollapseDesktop}
-            title={t("sidebar.collapse")}
-            aria-label={t("sidebar.collapse")}
-            className="hidden rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] lg:inline-flex"
-          >
-            <PanelLeftClose className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onCloseMobile}
-            aria-label={t("sidebar.close")}
-            className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] lg:hidden"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {wsDropdownOpen && (
-          <div className="animate-scale-in absolute left-3 right-3 top-12 z-40 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-lg)]">
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              {t("sidebar.workspaces")}
-            </div>
-            <div className="max-h-48 overflow-y-auto">
-              {workspaces.map((ws) => {
-                const selected = ws.id === activeWorkspace.id;
-                const roleLabel = getWorkspaceRoleLabel(ws.role, locale);
-                const memberCountLabel =
-                  ws.memberCount === 1
-                    ? t("sidebar.memberCountSingular", {
-                        count: ws.memberCount,
-                      })
-                    : t("sidebar.memberCountPlural", { count: ws.memberCount });
-
-                return (
-                  <button
-                    key={ws.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectWorkspace(ws.id);
-                      setWsDropdownOpen(false);
-                      onCloseMobile();
-                    }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
-                      selected
-                        ? "bg-[var(--bg-active)] font-medium text-[var(--text-primary)]"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate">{ws.name}</div>
-                      <div className="text-[10px] text-[var(--text-muted)]">
-                        {roleLabel} · {memberCountLabel}
-                      </div>
+      <div className="px-3 pt-3 pb-2">
+        <div className="flex items-center gap-1">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-sidebar-trigger="workspace-switcher"
+                className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground">
+                    {(
+                      Array.from(activeWorkspace.name.trim())[0] ?? "?"
+                    ).toUpperCase()}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-foreground">
+                      {activeWorkspace.name}
                     </div>
-                    {selected && (
-                      <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+                  </div>
+                </div>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              onCloseAutoFocus={(event) => {
+                if (suppressMenuCloseFocusRef.current) {
+                  suppressMenuCloseFocusRef.current = false;
+                  event.preventDefault();
+                }
+              }}
+              className="w-[232px]"
+            >
+              <DropdownMenuLabel>{t("sidebar.workspaces")}</DropdownMenuLabel>
+              <div className="max-h-48 overflow-y-auto">
+                {workspaces.map((ws) => {
+                  const selected = ws.id === activeWorkspace.id;
+                  const roleLabel = getWorkspaceRoleLabel(ws.role, locale);
+                  const memberCountLabel =
+                    ws.memberCount === 1
+                      ? t("sidebar.memberCountSingular", {
+                          count: ws.memberCount,
+                        })
+                      : t("sidebar.memberCountPlural", {
+                          count: ws.memberCount,
+                        });
 
-            <div className="my-1 border-t border-[var(--border-subtle)]" />
+                  return (
+                    <DropdownMenuItem
+                      key={ws.id}
+                      onSelect={() => {
+                        onSelectWorkspace(ws.id);
+                        onCloseMobile();
+                      }}
+                      className={cn(
+                        "justify-between py-1.5",
+                        selected && "bg-active-surface font-medium text-foreground",
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate">{ws.name}</div>
+                        <div className="text-[10px] font-normal text-muted-foreground">
+                          {roleLabel} · {memberCountLabel}
+                        </div>
+                      </div>
+                      {selected && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      )}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setWsDropdownOpen(false);
-                onOpenTeamModal("create");
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              <DropdownMenuSeparator />
+
+              <DropdownMenuItem
+                onSelect={() => {
+                  suppressMenuCloseFocusRef.current = true;
+                  onOpenTeamModal("create");
+                }}
+                className="text-text-secondary"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{t("sidebar.createTeam")}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  suppressMenuCloseFocusRef.current = true;
+                  onOpenTeamModal("join");
+                }}
+                className="text-text-secondary"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>{t("sidebar.joinByInviteCode")}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  suppressMenuCloseFocusRef.current = true;
+                  onOpenTeamModal("members");
+                }}
+                className="text-text-secondary"
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span>{t("sidebar.teamAndMembers")}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                data-sidebar-trigger="team-settings"
+                onClick={() => onOpenTeamModal("general")}
+                aria-label={t("sidebar.teamSettings")}
+              >
+                <Settings className="h-4 w-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("sidebar.teamSettings")}</TooltipContent>
+          </Tooltip>
+
+          {isDesktop ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={onToggleCollapseDesktop}
+                  aria-label={t("sidebar.collapse")}
+                  className="hidden lg:inline-flex"
+                >
+                  <PanelLeftClose className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("sidebar.collapse")}</TooltipContent>
+            </Tooltip>
+          ) : (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={onCloseMobile}
+              aria-label={t("sidebar.close")}
+              className="lg:hidden"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{t("sidebar.createTeam")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setWsDropdownOpen(false);
-                onOpenTeamModal("join");
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>{t("sidebar.joinByInviteCode")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setWsDropdownOpen(false);
-                onOpenTeamModal("members");
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span>{t("sidebar.teamAndMembers")}</span>
-            </button>
-          </div>
-        )}
+              <X className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Global search trigger */}
       <div className="px-3 pb-2">
-        <button
+        <Button
           type="button"
-          onClick={onOpenCommandPalette}
-          className="flex w-full items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-secondary)]"
+          variant="outline"
+          data-sidebar-trigger="command-palette"
+          onClick={() => {
+            if (!isDesktop) {
+              suppressMobileCloseFocusRef.current = true;
+              onCloseMobile();
+            }
+            onOpenCommandPalette();
+          }}
+          className="h-8 w-full justify-between px-2.5 text-xs font-normal text-muted-foreground hover:text-text-secondary"
         >
           <span className="flex items-center gap-2">
             <Search className="h-3.5 w-3.5" />
             <span>{t("sidebar.searchTasks")}</span>
           </span>
-          <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-1.5 py-0.5 font-sans text-[10px] font-medium text-[var(--text-muted)]">
+          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground">
             ⌘K
           </kbd>
-        </button>
+        </Button>
       </div>
 
       {/* Scrollable navigation area */}
@@ -365,33 +426,36 @@ export function Sidebar({
                   onSelectNavigation({ kind: "view", view: item.id });
                   onCloseMobile();
                 }}
-                className={`group flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
+                className={cn(
+                  "group flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                   isSelected
-                    ? "bg-[var(--bg-active)] font-medium text-[var(--text-primary)]"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                }`}
+                    ? "bg-active-surface font-medium text-foreground"
+                    : "text-text-secondary hover:bg-accent hover:text-foreground",
+                )}
               >
                 <span className="flex items-center gap-2.5">
                   <Icon
-                    className={`h-4 w-4 ${
+                    className={cn(
+                      "h-4 w-4",
                       isSelected
-                        ? "text-[var(--accent)]"
-                        : "text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]"
-                    }`}
+                        ? "text-primary"
+                        : "text-muted-foreground group-hover:text-text-secondary",
+                    )}
                   />
                   <span>{meta.sidebarLabel}</span>
                 </span>
                 <span className="flex items-center gap-1.5 tabular-nums">
                   {overdueCount > 0 && (
-                    <span
+                    <Badge
+                      variant="destructive"
                       title={t("sidebar.overdueCount", { count: overdueCount })}
-                      className="rounded-full bg-[var(--danger-soft)] px-1.5 py-0.25 text-[10px] font-semibold text-[var(--danger)]"
+                      className="px-1.5 py-0 text-[10px] font-semibold"
                     >
                       {overdueCount}
-                    </span>
+                    </Badge>
                   )}
                   {count !== null && count > 0 && (
-                    <span className="text-xs text-[var(--text-muted)]">
+                    <span className="text-xs text-muted-foreground">
                       {count}
                     </span>
                   )}
@@ -404,24 +468,30 @@ export function Sidebar({
         {/* Projects */}
         <div className="mt-5">
           <div className="mb-1.5 flex items-center justify-between px-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {t("sidebar.projects")}
             </span>
             {isAdmin && (
-              <button
-                type="button"
-                onClick={onCreateProject}
-                title={t("sidebar.newProject")}
-                aria-label={t("sidebar.newProject")}
-                className="rounded p-0.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    data-sidebar-trigger="new-project"
+                    onClick={onCreateProject}
+                    aria-label={t("sidebar.newProject")}
+                    className="h-5 w-5 text-muted-foreground hover:text-foreground"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("sidebar.newProject")}</TooltipContent>
+              </Tooltip>
             )}
           </div>
 
           {activeProjects.length === 0 ? (
-            <p className="px-2.5 py-1 text-xs text-[var(--text-muted)]">
+            <p className="px-2.5 py-1 text-xs text-muted-foreground">
               {t("sidebar.noProjects")}
             </p>
           ) : (
@@ -431,10 +501,12 @@ export function Sidebar({
                   !settingsPageOpen &&
                   navigation.kind === "project" &&
                   navigation.projectId === project.id;
-                const menuOpen = openProjectMenuId === project.id;
 
                 return (
-                  <div key={project.id} className="group relative flex items-center">
+                  <div
+                    key={project.id}
+                    className="group relative flex items-center"
+                  >
                     <button
                       type="button"
                       onClick={() => {
@@ -444,11 +516,12 @@ export function Sidebar({
                         });
                         onCloseMobile();
                       }}
-                      className={`flex min-w-0 flex-1 items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                         isSelected
-                          ? "bg-[var(--bg-active)] font-medium text-[var(--text-primary)]"
-                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                      }`}
+                          ? "bg-active-surface font-medium text-foreground"
+                          : "text-text-secondary hover:bg-accent hover:text-foreground",
+                      )}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <span
@@ -460,9 +533,10 @@ export function Sidebar({
                       <span className="ml-2 flex items-center gap-1 tabular-nums">
                         {project.openTaskCount > 0 && (
                           <span
-                            className={`text-xs text-[var(--text-muted)] ${
-                              isAdmin ? "group-hover:opacity-0" : ""
-                            }`}
+                            className={cn(
+                              "text-xs text-muted-foreground",
+                              isAdmin && "group-hover:opacity-0",
+                            )}
                           >
                             {project.openTaskCount}
                           </span>
@@ -471,65 +545,54 @@ export function Sidebar({
                     </button>
 
                     {isAdmin && (
-                      <button
-                        type="button"
-                        aria-label={t("sidebar.projectOptionsAria", {
-                          name: project.name,
-                        })}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenProjectMenuId(menuOpen ? null : project.id);
-                        }}
-                        className={`absolute right-1.5 rounded p-1 text-[var(--text-muted)] transition-opacity hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] ${
-                          menuOpen
-                            ? "opacity-100"
-                            : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 max-lg:opacity-100"
-                        }`}
-                      >
-                        <MoreHorizontal className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-
-                    {isAdmin && menuOpen && (
-                      <div
-                        onMouseDown={(e) => e.stopPropagation()}
-                        className="animate-scale-in absolute right-1 top-8 z-40 w-36 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-md)]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenProjectMenuId(null);
-                            onEditProject(project);
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            data-project-options-trigger={project.id}
+                            aria-label={t("sidebar.projectOptionsAria", {
+                              name: project.name,
+                            })}
+                            className="absolute right-1.5 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity outline-none hover:bg-card hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 max-lg:opacity-100"
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="end"
+                          onCloseAutoFocus={(event) => {
+                            if (suppressMenuCloseFocusRef.current) {
+                              suppressMenuCloseFocusRef.current = false;
+                              event.preventDefault();
+                            }
                           }}
-                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                          className="w-36"
                         >
-                          <Pencil className="h-3 w-3" />
-                          {t("common.edit")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenProjectMenuId(null);
-                            onToggleArchiveProject(project);
-                          }}
-                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                        >
-                          <Archive className="h-3 w-3" />
-                          {t("sidebar.archive")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenProjectMenuId(null);
-                            onDeleteProject(project);
-                          }}
-                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-[var(--danger)] hover:bg-[var(--danger-soft)]"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          {t("common.delete")}
-                        </button>
-                      </div>
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              suppressMenuCloseFocusRef.current = true;
+                              onEditProject(project);
+                            }}
+                          >
+                            <Pencil className="h-3 w-3" />
+                            {t("common.edit")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => onToggleArchiveProject(project)}
+                          >
+                            <Archive className="h-3 w-3" />
+                            {t("sidebar.archive")}
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() => onDeleteProject(project)}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            {t("common.delete")}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     )}
                   </div>
                 );
@@ -542,7 +605,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={() => setShowArchived((v) => !v)}
-                className="flex w-full items-center gap-1.5 px-2.5 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] text-muted-foreground hover:text-text-secondary"
               >
                 <Archive className="h-3 w-3" />
                 <span>
@@ -560,7 +623,7 @@ export function Sidebar({
                   {archivedProjects.map((project) => (
                     <div
                       key={project.id}
-                      className="flex items-center justify-between rounded-lg px-2.5 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                      className="flex items-center justify-between rounded-lg px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent"
                     >
                       <button
                         type="button"
@@ -583,7 +646,7 @@ export function Sidebar({
                         <button
                           type="button"
                           onClick={() => onToggleArchiveProject(project)}
-                          className="ml-1 text-[10px] text-[var(--accent)] hover:underline"
+                          className="ml-1 text-[10px] font-medium text-primary hover:underline"
                         >
                           {t("sidebar.restore")}
                         </button>
@@ -599,24 +662,30 @@ export function Sidebar({
         {/* Tags */}
         <div className="mt-5 pb-3">
           <div className="mb-1.5 flex items-center justify-between px-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {t("sidebar.tags")}
             </span>
             {isAdmin && (
-              <button
-                type="button"
-                onClick={onCreateTag}
-                title={t("sidebar.newTag")}
-                aria-label={t("sidebar.newTag")}
-                className="rounded p-0.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    data-sidebar-trigger="new-tag"
+                    onClick={onCreateTag}
+                    aria-label={t("sidebar.newTag")}
+                    className="h-5 w-5 text-muted-foreground hover:text-foreground"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("sidebar.newTag")}</TooltipContent>
+              </Tooltip>
             )}
           </div>
 
           {tags.length === 0 ? (
-            <p className="px-2.5 py-1 text-xs text-[var(--text-muted)]">
+            <p className="px-2.5 py-1 text-xs text-muted-foreground">
               {t("sidebar.noTags")}
             </p>
           ) : (
@@ -624,13 +693,15 @@ export function Sidebar({
               {tags.map((tag) => {
                 const active = selectedTagFilterId === tag.id;
                 return (
-                  <div
+                  <Badge
                     key={tag.id}
-                    className={`group inline-flex items-center rounded-full border text-[11px] transition-colors ${
+                    variant={active ? "brand" : "outline"}
+                    className={cn(
+                      "group gap-0 p-0 text-[11px] font-normal",
                       active
-                        ? "border-[var(--accent)] bg-[var(--accent-soft)] font-medium text-[var(--accent)]"
-                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                    }`}
+                        ? "border-primary font-medium"
+                        : "hover:border-input",
+                    )}
                   >
                     <button
                       type="button"
@@ -638,9 +709,10 @@ export function Sidebar({
                         onToggleTagFilter(tag.id);
                         onCloseMobile();
                       }}
-                      className={`inline-flex items-center gap-1 py-0.5 pl-2 ${
-                        isAdmin ? "pr-1" : "pr-2"
-                      }`}
+                      className={cn(
+                        "inline-flex items-center gap-1 py-0.5 pl-2 outline-none",
+                        isAdmin ? "pr-1" : "pr-2",
+                      )}
                     >
                       <Hash
                         className="h-2.5 w-2.5"
@@ -652,11 +724,12 @@ export function Sidebar({
                       <span className="inline-flex items-center pr-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-lg:opacity-100">
                         <button
                           type="button"
+                          data-tag-edit-trigger={tag.id}
                           aria-label={t("sidebar.editTagAria", {
                             name: tag.name,
                           })}
                           onClick={() => onEditTag(tag)}
-                          className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          className="rounded p-0.5 text-muted-foreground hover:text-foreground"
                         >
                           <Pencil className="h-2.5 w-2.5" />
                         </button>
@@ -666,13 +739,13 @@ export function Sidebar({
                             name: tag.name,
                           })}
                           onClick={() => onDeleteTag(tag)}
-                          className="rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--danger)]"
+                          className="rounded p-0.5 text-muted-foreground hover:text-destructive"
                         >
                           <X className="h-2.5 w-2.5" />
                         </button>
                       </span>
                     )}
-                  </div>
+                  </Badge>
                 );
               })}
             </div>
@@ -681,7 +754,7 @@ export function Sidebar({
       </div>
 
       {/* Bottom utility bar */}
-      <div className="border-t border-[var(--border-subtle)] px-3 py-2.5">
+      <div className="border-t border-border px-3 py-2.5">
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex min-w-0 items-center gap-2">
             <Avatar
@@ -690,80 +763,112 @@ export function Sidebar({
               size="sm"
             />
             <div className="min-w-0">
-              <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+              <div className="truncate text-xs font-medium text-foreground">
                 {user.displayName}
               </div>
-              <div className="truncate text-[10px] text-[var(--text-muted)]">
+              <div className="truncate text-[10px] text-muted-foreground">
                 {getWorkspaceRoleLabel(activeWorkspace.role, locale)}
               </div>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={onOpenNotifications}
-              title={t("sidebar.notifications")}
-              aria-label={t("sidebar.openNotificationsAria")}
-              className="relative rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <Bell className="h-4 w-4" />
-              {unreadNotifications > 0 && (
-                <span className="tabular-nums absolute right-0.5 top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--danger)] px-1 text-[9px] font-semibold text-white">
-                  {unreadNotifications > 9 ? "9+" : unreadNotifications}
-                </span>
-              )}
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  ref={isDesktop ? notificationTriggerRef : undefined}
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => {
+                    if (!isDesktop) {
+                      suppressMobileCloseFocusRef.current = true;
+                      onCloseMobile();
+                    }
+                    onOpenNotifications();
+                  }}
+                  aria-label={t("sidebar.openNotificationsAria")}
+                  className="relative"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotifications > 0 && (
+                    <span className="tabular-nums absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold text-destructive-foreground">
+                      {unreadNotifications > 9 ? "9+" : unreadNotifications}
+                    </span>
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("sidebar.notifications")}</TooltipContent>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={handleToggleLocale}
-              title={switchLocaleLabel}
-              aria-label={switchLocaleLabel}
-              className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <Languages className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                {locale === "zh-CN"
-                  ? t("language.compactZh")
-                  : t("language.compactEn")}
-              </span>
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleToggleLocale}
+                  aria-label={switchLocaleLabel}
+                  className="h-7 gap-0.5 px-1.5 text-[11px]"
+                >
+                  <Languages className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {locale === "zh-CN"
+                      ? t("language.compactZh")
+                      : t("language.compactEn")}
+                  </span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{switchLocaleLabel}</TooltipContent>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={cycleTheme}
-              title={t("theme.clickToSwitch", { theme: themeLabel })}
-              aria-label={t("theme.switchAria", { theme: themeLabel })}
-              className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <ThemeIcon className="h-4 w-4" />
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={cycleTheme}
+                  aria-label={t("theme.switchAria", { theme: themeLabel })}
+                >
+                  <ThemeIcon className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t("theme.clickToSwitch", { theme: themeLabel })}
+              </TooltipContent>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              title={t("settings.title")}
-              aria-label={t("settings.title")}
-              aria-current={settingsPageOpen ? "page" : undefined}
-              className={`rounded-lg p-1.5 transition-colors ${
-                settingsPageOpen
-                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={onOpenSettings}
+                  aria-label={t("settings.title")}
+                  aria-current={settingsPageOpen ? "page" : undefined}
+                  className={cn(
+                    settingsPageOpen &&
+                      "bg-active-surface text-primary hover:bg-active-surface hover:text-primary",
+                  )}
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("settings.title")}</TooltipContent>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={onLogout}
-              title={t("app.signOut")}
-              aria-label={t("app.signOut")}
-              className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={onLogout}
+                  aria-label={t("app.signOut")}
+                  className="hover:text-destructive"
+                >
+                  <LogOut className="h-4 w-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("app.signOut")}</TooltipContent>
+            </Tooltip>
           </div>
         </div>
       </div>
@@ -774,23 +879,47 @@ export function Sidebar({
     <>
       {/* Desktop collapsible sidebar */}
       {!isCollapsedDesktop && (
-        <div className="hidden h-full shrink-0 lg:block">
-          {renderSidebarContent(desktopDropdownRef)}
+        <div
+          data-viewport-only="desktop"
+          className="hidden h-full shrink-0 lg:block"
+        >
+          {renderSidebarContent(true)}
         </div>
       )}
 
       {/* Mobile off-canvas drawer */}
-      {isOpenMobile && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
-            onClick={onCloseMobile}
-          />
-          <div className="relative z-10 h-full">
-            {renderSidebarContent(mobileDropdownRef)}
-          </div>
-        </div>
-      )}
+      <Sheet
+        open={mobileDrawerOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) onCloseMobile();
+        }}
+      >
+        <SheetContent
+          side="left"
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            if (suppressMobileCloseFocusRef.current) {
+              suppressMobileCloseFocusRef.current = false;
+              event.preventDefault();
+              return;
+            }
+            const target = resolveFocusTarget([
+              mobileOpenerRef.current,
+              mobileReturnFocusTo,
+            ]);
+            if (target) {
+              event.preventDefault();
+              target.focus({ preventScroll: true });
+            }
+          }}
+          className="w-64 p-0 lg:hidden"
+        >
+          <VisuallyHidden.Root>
+            <SheetTitle>{t("sidebar.workspaces")}</SheetTitle>
+          </VisuallyHidden.Root>
+          {renderSidebarContent(false)}
+        </SheetContent>
+      </Sheet>
     </>
   );
 }
