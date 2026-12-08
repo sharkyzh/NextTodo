@@ -1,94 +1,118 @@
-import { useEffect, useRef, type Ref } from "react";
-import { ArrowLeft, Menu, PanelLeftOpen } from "lucide-react";
-import { type AppLocale, SUPPORTED_LOCALES } from "@contracts/api";
+import { useEffect, useRef, useState, type Ref } from "react";
+import {
+  DEFAULT_LIST_DENSITY,
+  DEFAULT_SMART_VIEW,
+  DEFAULT_TASK_DETAILS_PLACEMENT,
+  DEFAULT_TASK_DETAILS_WIDTH,
+  type AppLocale,
+  type ChangePasswordRequest,
+  type DefaultSmartView,
+  type ListDensity,
+  type TaskDetailsPlacement,
+  type TaskDetailsWidth,
+  type ThemeMode,
+  type ThemePalette,
+  type UpdateProfileRequest,
+  type UserDto,
+  type WorkspaceSummaryDto,
+} from "@contracts/api";
+import {
+  ArrowLeft,
+  Bell,
+  Building2,
+  Keyboard,
+  Menu,
+  Palette,
+  PanelLeftOpen,
+  SlidersHorizontal,
+  User,
+} from "lucide-react";
+import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 import { Button } from "@/components/ui/button";
-import type {
-  TaskDetailsPlacement,
-  TaskDetailsWidth,
-} from "@/components/tasks/TaskInspector";
 import { useI18n } from "@/lib/i18n";
-import { THEME_PALETTES, type ThemePalette, useTheme } from "@/lib/theme";
+import {
+  readStoredDefaultView,
+  readStoredDefaultViewOrNull,
+  readStoredListDensity,
+  readStoredListDensityOrNull,
+  readStoredTaskDetailsPlacement,
+  readStoredTaskDetailsPlacementOrNull,
+  readStoredTaskDetailsWidth,
+  readStoredTaskDetailsWidthOrNull,
+  writeStoredDefaultView,
+  writeStoredListDensity,
+  writeStoredTaskDetailsPlacement,
+  writeStoredTaskDetailsWidth,
+} from "@/lib/preferences";
 import { cn } from "@/lib/utils";
+import type { SettingsSectionId } from "./settingsNav";
+import { ProfileSection } from "./sections/ProfileSection";
+import { AppearanceSection } from "./sections/AppearanceSection";
+import { WorkspacePrefsSection } from "./sections/WorkspacePrefsSection";
+import {
+  NotificationsSection,
+  type DesktopNotificationPermission,
+} from "./sections/NotificationsSection";
+import { ShortcutsSection } from "./sections/ShortcutsSection";
+import { TeamsSection } from "./sections/TeamsSection";
+
+export type { SettingsSectionId };
 
 interface SettingsPageProps {
-  taskDetailsPlacement: TaskDetailsPlacement;
-  taskDetailsWidth: TaskDetailsWidth;
+  taskDetailsPlacement?: TaskDetailsPlacement;
+  taskDetailsWidth?: TaskDetailsWidth;
   sidebarCollapsedDesktop: boolean;
-  onChangeTaskDetailsPlacement: (placement: TaskDetailsPlacement) => void;
-  onChangeTaskDetailsWidth: (width: TaskDetailsWidth) => void;
+  onChangeTaskDetailsPlacement?: (placement: TaskDetailsPlacement) => void;
+  onChangeTaskDetailsWidth?: (width: TaskDetailsWidth) => void;
   onChangeLocale: (locale: AppLocale) => void;
   onBack: () => void;
   onOpenMobileSidebar: () => void;
   onExpandDesktopSidebar: () => void;
   mobileMenuTriggerRef?: Ref<HTMLButtonElement>;
   expandSidebarTriggerRef?: Ref<HTMLButtonElement>;
+  focusHeadingSeq?: number;
+  restoreFocusOnUnmount?: boolean;
+  // Enhanced Settings Center props (optional for graceful C6 standalone fallback)
+  activeSection?: SettingsSectionId;
+  onSelectSection?: (section: SettingsSectionId) => void;
+  user?: UserDto;
+  workspaces?: WorkspaceSummaryDto[];
+  activeWorkspace?: WorkspaceSummaryDto;
+  listDensity?: ListDensity;
+  defaultView?: DefaultSmartView;
+  desktopNotifEnabled?: boolean;
+  desktopNotifSupported?: boolean;
+  desktopNotifPermission?: DesktopNotificationPermission;
+  unreadNotifications?: number;
+  onChangeThemeMode?: (mode: ThemeMode) => void;
+  onChangeThemePalette?: (palette: ThemePalette) => void;
+  onChangeListDensity?: (density: ListDensity) => void;
+  onChangeDefaultView?: (view: DefaultSmartView) => void;
+  onUpdateProfile?: (patch: UpdateProfileRequest) => Promise<UserDto>;
+  onChangePassword?: (body: ChangePasswordRequest) => Promise<void>;
+  onUserUpdated?: (updatedUser: UserDto) => void;
+  onLogout?: () => void;
+  onToggleDesktopNotifications?: () => Promise<void>;
+  onDesktopPermissionChange?: (permission: DesktopNotificationPermission) => void;
+  onOpenNotifications?: () => void;
+  onSelectWorkspace?: (workspaceId: string) => void;
+  onOpenTeamModal?: (tab: TeamModalTab) => void;
 }
 
-const THEME_OPTIONS = ["system", "light", "dark"] as const;
-const WIDTH_OPTIONS = ["standard", "wide"] as const;
-const preferenceOptionClass =
-  "flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-accent has-checked:border-primary has-checked:bg-brand-soft has-focus-visible:ring-2 has-focus-visible:ring-ring/50";
-
-function ThemePalettePreview({ palette }: { palette: ThemePalette }) {
-  return (
-    <span
-      aria-hidden="true"
-      data-theme-palette={palette}
-      className="flex h-14 overflow-hidden rounded-md border border-border bg-background"
-    >
-      <span className="flex w-1/3 shrink-0 flex-col gap-1.5 border-r border-border bg-sidebar p-2">
-        <span className="h-1.5 w-1/2 rounded-full bg-primary" />
-        <span className="h-1 w-full rounded-full bg-input" />
-        <span className="h-1 w-3/4 rounded-full bg-input" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1.5 p-2">
-        <span className="flex items-center justify-between gap-2">
-          <span className="h-1 w-2/5 rounded-full bg-muted-foreground/55" />
-          <span className="h-1.5 w-4 rounded-full bg-primary" />
-        </span>
-        <span className="h-2.5 rounded-sm border border-border bg-card" />
-        <span className="h-2.5 rounded-sm border border-border bg-card" />
-      </span>
-    </span>
-  );
+interface NavItemDef {
+  id: SettingsSectionId;
+  icon: typeof User;
+  group: "account" | "workspace";
 }
 
-function TaskDetailsPreview({
-  placement,
-}: {
-  placement: TaskDetailsPlacement;
-}) {
-  return (
-    <div
-      aria-hidden="true"
-      className="relative h-20 overflow-hidden rounded-lg border border-border bg-background sm:h-28"
-    >
-      <div className="absolute inset-y-0 left-0 w-1/4 space-y-2 border-r border-border bg-sidebar p-2 sm:p-3">
-        <div className="h-1.5 w-full rounded-full bg-input" />
-        <div className="h-1 w-4/5 rounded-full bg-input" />
-        <div className="h-1 w-3/5 rounded-full bg-input" />
-      </div>
-      <div className="absolute inset-y-0 right-0 left-1/4 space-y-1.5 p-2 sm:space-y-2 sm:p-3">
-        <div className="mb-2 h-1.5 w-2/5 rounded-full bg-input" />
-        <div className="h-3 rounded-sm border border-border bg-card" />
-        <div className="h-3 rounded-sm border border-border bg-card" />
-      </div>
-      <div className="absolute inset-0 bg-black/15" />
-      <div
-        className={cn(
-          "absolute space-y-1.5 overflow-hidden border border-primary bg-card p-2 shadow-[var(--shadow-sm)] sm:p-3",
-          placement === "right"
-            ? "inset-y-0 right-0 w-5/12 rounded-l-md"
-            : "inset-x-1/4 inset-y-1/5 rounded-md",
-        )}
-      >
-        <div className="h-1.5 w-2/3 rounded-full bg-primary/55" />
-        <div className="h-1 w-4/5 rounded-full bg-input" />
-        <div className="h-1 w-3/5 rounded-full bg-input" />
-      </div>
-    </div>
-  );
-}
+const NAV_ITEMS: readonly NavItemDef[] = [
+  { id: "profile", icon: User, group: "account" },
+  { id: "appearance", icon: Palette, group: "account" },
+  { id: "preferences", icon: SlidersHorizontal, group: "account" },
+  { id: "notifications", icon: Bell, group: "account" },
+  { id: "shortcuts", icon: Keyboard, group: "workspace" },
+  { id: "workspaces", icon: Building2, group: "workspace" },
+];
 
 export function SettingsPage({
   taskDetailsPlacement,
@@ -102,14 +126,101 @@ export function SettingsPage({
   onExpandDesktopSidebar,
   mobileMenuTriggerRef,
   expandSidebarTriggerRef,
+  focusHeadingSeq = 0,
+  restoreFocusOnUnmount = true,
+  activeSection,
+  onSelectSection,
+  user,
+  workspaces = [],
+  activeWorkspace,
+  listDensity,
+  defaultView,
+  desktopNotifEnabled = false,
+  desktopNotifSupported = false,
+  desktopNotifPermission = "unsupported",
+  unreadNotifications = 0,
+  onChangeThemeMode,
+  onChangeThemePalette,
+  onChangeListDensity,
+  onChangeDefaultView,
+  onUpdateProfile,
+  onChangePassword,
+  onUserUpdated,
+  onLogout,
+  onToggleDesktopNotifications,
+  onDesktopPermissionChange,
+  onOpenNotifications,
+  onSelectWorkspace,
+  onOpenTeamModal,
 }: SettingsPageProps) {
-  const { locale, t } = useI18n();
-  const { theme, setTheme, palette, setPalette } = useTheme();
+  const { t } = useI18n();
   const headingRef = useRef<HTMLHeadingElement>(null);
 
+  const [uncontrolledSection, setUncontrolledSection] =
+    useState<SettingsSectionId>(() => (user ? "profile" : "appearance"));
+  const [localPlacement, setLocalPlacement] = useState<TaskDetailsPlacement>(
+    () =>
+      onChangeTaskDetailsPlacement
+        ? (taskDetailsPlacement ?? readStoredTaskDetailsPlacement())
+        : (readStoredTaskDetailsPlacementOrNull() ??
+          taskDetailsPlacement ??
+          DEFAULT_TASK_DETAILS_PLACEMENT),
+  );
+  const [localWidth, setLocalWidth] = useState<TaskDetailsWidth>(() =>
+    onChangeTaskDetailsWidth
+      ? (taskDetailsWidth ?? readStoredTaskDetailsWidth())
+      : (readStoredTaskDetailsWidthOrNull() ??
+        taskDetailsWidth ??
+        DEFAULT_TASK_DETAILS_WIDTH),
+  );
+  const [localDensity, setLocalDensity] = useState<ListDensity>(() =>
+    onChangeListDensity
+      ? (listDensity ?? readStoredListDensity())
+      : (readStoredListDensityOrNull() ?? listDensity ?? DEFAULT_LIST_DENSITY),
+  );
+  const [localDefaultView, setLocalDefaultView] = useState<DefaultSmartView>(
+    () =>
+      onChangeDefaultView
+        ? (defaultView ?? readStoredDefaultView())
+        : (readStoredDefaultViewOrNull() ?? defaultView ?? DEFAULT_SMART_VIEW),
+  );
+
+  const effectivePlacement = onChangeTaskDetailsPlacement
+    ? (taskDetailsPlacement ?? localPlacement)
+    : localPlacement;
+  const effectiveWidth = onChangeTaskDetailsWidth
+    ? (taskDetailsWidth ?? localWidth)
+    : localWidth;
+  const effectiveDensity = onChangeListDensity
+    ? (listDensity ?? localDensity)
+    : localDensity;
+  const effectiveDefaultView = onChangeDefaultView
+    ? (defaultView ?? localDefaultView)
+    : localDefaultView;
+
+  const visibleNavItems = user
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => item.id !== "profile");
+
+  const resolvedSection: SettingsSectionId = (() => {
+    const candidate = activeSection ?? uncontrolledSection;
+    if (candidate === "profile" && !user) {
+      return "appearance";
+    }
+    return candidate;
+  })();
+
+  const handleSelectSection = (section: SettingsSectionId) => {
+    if (onSelectSection) {
+      onSelectSection(section);
+    } else {
+      setUncontrolledSection(section);
+    }
+  };
+
   useEffect(() => {
+    if (!restoreFocusOnUnmount) return;
     const opener = document.activeElement;
-    headingRef.current?.focus({ preventScroll: true });
     return () => {
       if (
         opener instanceof HTMLElement &&
@@ -119,29 +230,59 @@ export function SettingsPage({
         opener.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [restoreFocusOnUnmount]);
 
-  const placements = [
-    { value: "center", label: t("settings.center") },
-    { value: "right", label: t("settings.right") },
-  ] as const;
+  useEffect(() => {
+    headingRef.current?.focus({ preventScroll: true });
+  }, [focusHeadingSeq]);
+
+  const accountItems = visibleNavItems.filter((i) => i.group === "account");
+  const workspaceItems = visibleNavItems.filter((i) => i.group === "workspace");
+
+  const renderNavButton = (item: NavItemDef) => {
+    const Icon = item.icon;
+    const isActive = resolvedSection === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        data-settings-nav={item.id}
+        aria-current={isActive ? "page" : undefined}
+        onClick={() => handleSelectSection(item.id)}
+        className={cn(
+          "flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:w-full md:px-2.5",
+          isActive
+            ? "bg-active-surface font-medium text-foreground"
+            : "text-text-secondary hover:bg-accent hover:text-foreground",
+        )}
+      >
+        <Icon
+          className={cn(
+            "h-4 w-4 shrink-0",
+            isActive ? "text-primary" : "text-muted-foreground",
+          )}
+        />
+        <span>{t(`settings.nav.${item.id}`)}</span>
+      </button>
+    );
+  };
 
   return (
     <main
       aria-labelledby="settings-heading"
-      className="min-w-0 flex-1 overflow-y-auto"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <header className="border-b border-border bg-card">
-        <div className="mx-auto max-w-4xl px-4 pt-4 pb-5 sm:px-8 sm:pt-6">
-          <div className="flex items-center gap-1">
+      <div className="mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-3 px-4 pt-3 sm:px-8 md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)] md:gap-x-10 md:pt-6">
+        <div className="flex min-w-0 items-center gap-2 md:col-span-2 lg:col-span-1 lg:block">
+          <div className="flex min-w-0 flex-1 items-center gap-2 lg:px-2.5">
             <Button
               ref={mobileMenuTriggerRef}
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               data-viewport-only="mobile"
               onClick={onOpenMobileSidebar}
               aria-label={t("header.openNavAria")}
-              className="lg:hidden"
+              className="size-11 lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </Button>
@@ -158,169 +299,131 @@ export function SettingsPage({
                 <PanelLeftOpen className="h-4 w-4" />
               </Button>
             )}
-            <Button variant="ghost" size="sm" onClick={onBack} className="px-2">
-              <ArrowLeft className="h-3.5 w-3.5" />
-              {t("settings.backToTasks")}
-            </Button>
-          </div>
-          <h1
-            id="settings-heading"
-            ref={headingRef}
-            tabIndex={-1}
-            className="mt-2 text-2xl font-semibold tracking-tight text-foreground focus:outline-none"
-          >
-            {t("settings.title")}
-          </h1>
-        </div>
-      </header>
-
-      <div className="mx-auto grid max-w-4xl gap-4 px-4 py-5 sm:px-8 sm:py-6 xl:grid-cols-3">
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-[var(--shadow-sm)] sm:p-5 xl:col-span-3">
-          <fieldset>
-            <legend className="mb-3 text-sm font-semibold text-foreground">
-              {t("settings.theme")}
-            </legend>
-            <div className="flex flex-wrap gap-2">
-              {THEME_OPTIONS.map((option) => (
-                <label key={option} className={preferenceOptionClass}>
-                  <input
-                    type="radio"
-                    name="settings-theme"
-                    value={option}
-                    checked={theme === option}
-                    onChange={() => setTheme(option)}
-                    className="shrink-0 accent-[var(--brand)]"
-                  />
-                  {t(`theme.${option}`)}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <div className="mt-4 border-t border-border pt-4">
-            <fieldset
-              aria-describedby="settings-palette-scope"
-              className="min-w-0"
+            <h1
+              id="settings-heading"
+              ref={headingRef}
+              tabIndex={-1}
+              className="text-lg leading-tight font-semibold tracking-tight text-foreground focus:outline-none"
             >
-              <legend className="mb-3 text-sm font-semibold text-foreground">
-                {t("settings.palette")}
-              </legend>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-                {THEME_PALETTES.map((option) => (
-                  <label
-                    key={option}
-                    className="min-w-0 cursor-pointer rounded-xl border border-input p-2 text-sm font-medium text-foreground hover:bg-accent has-checked:border-primary has-checked:bg-brand-soft has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring motion-safe:transition-colors"
-                  >
-                    <ThemePalettePreview palette={option} />
-                    <span className="mt-2 flex items-center justify-between gap-2 px-1">
-                      {t(`settings.palette.${option}`)}
-                      <input
-                        type="radio"
-                        name="settings-theme-palette"
-                        value={option}
-                        checked={palette === option}
-                        onChange={() => setPalette(option)}
-                        className="shrink-0 accent-[var(--brand)]"
-                      />
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <p
-              id="settings-palette-scope"
-              className="mt-3 text-xs text-text-secondary"
-            >
-              {t("settings.paletteScope")}
-            </p>
+              {t("settings.title")}
+            </h1>
           </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onBack}
+            className="h-11 px-2 lg:mt-1 lg:h-7"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {t("settings.backToTasks")}
+          </Button>
         </div>
 
-        <div className="self-start rounded-2xl border border-border bg-card p-4 shadow-[var(--shadow-sm)] sm:p-5">
-          <fieldset aria-describedby="settings-language-scope">
-            <legend className="mb-3 text-sm font-semibold text-foreground">
-              {t("language.label")}
-            </legend>
-            <div className="flex flex-wrap gap-2">
-              {SUPPORTED_LOCALES.map((option) => (
-                <label key={option} className={preferenceOptionClass}>
-                  <input
-                    type="radio"
-                    name="settings-language"
-                    value={option}
-                    checked={locale === option}
-                    onChange={() => onChangeLocale(option)}
-                    className="shrink-0 accent-[var(--brand)]"
-                  />
-                  {t(option === "zh-CN" ? "language.zhCN" : "language.en")}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <p
-            id="settings-language-scope"
-            className="mt-3 text-xs text-text-secondary"
-          >
-            {t("language.syncHint")}
-          </p>
-        </div>
+        <nav
+          aria-label={t("settings.navAria")}
+          className="flex min-h-0 min-w-0 items-center gap-1 overflow-x-auto border-b border-border px-0.5 pt-0.5 pb-3 md:col-start-1 md:row-start-2 md:flex-col md:items-stretch md:gap-0.5 md:overflow-x-hidden md:overflow-y-auto md:border-b-0"
+        >
+          <span className="hidden px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:block">
+            {t("settings.group.account")}
+          </span>
+          {accountItems.map(renderNavButton)}
 
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-[var(--shadow-sm)] sm:p-5 xl:col-span-2">
-          <fieldset aria-describedby="settings-task-details-scope">
-            <legend className="mb-3 text-sm font-semibold text-foreground">
-              {t("settings.taskDetailsPlacement")}
-            </legend>
-            <div className="grid max-w-2xl grid-cols-2 gap-2 sm:gap-3">
-              {placements.map(({ value, label }) => (
-                <label
-                  key={value}
-                  className="min-w-0 cursor-pointer rounded-xl border border-border p-2 text-xs text-foreground transition-colors hover:bg-accent has-checked:border-primary has-checked:bg-brand-soft has-focus-visible:ring-2 has-focus-visible:ring-ring/50 sm:p-3 sm:text-sm"
-                >
-                  <TaskDetailsPreview placement={value} />
-                  <span className="mt-2 flex items-center gap-1.5 font-medium sm:gap-2">
-                    <input
-                      type="radio"
-                      name="task-details-placement"
-                      value={value}
-                      checked={value === taskDetailsPlacement}
-                      onChange={() => onChangeTaskDetailsPlacement(value)}
-                      className="shrink-0 accent-[var(--brand)]"
-                    />
-                    {label}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <fieldset
-            aria-describedby="settings-task-details-scope"
-            className="mt-4"
-          >
-            <legend className="mb-3 text-sm font-semibold text-foreground">
-              {t("settings.taskDetailsWidth")}
-            </legend>
-            <div className="flex flex-wrap gap-2">
-              {WIDTH_OPTIONS.map((option) => (
-                <label key={option} className={preferenceOptionClass}>
-                  <input
-                    type="radio"
-                    name="task-details-width"
-                    value={option}
-                    checked={taskDetailsWidth === option}
-                    onChange={() => onChangeTaskDetailsWidth(option)}
-                    className="shrink-0 accent-[var(--brand)]"
-                  />
-                  {t(`settings.width.${option}`)}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <p
-            id="settings-task-details-scope"
-            className="mt-3 text-xs text-text-secondary"
-          >
-            {t("settings.placementScope")}
-          </p>
-        </div>
+          <span className="hidden px-2.5 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:block">
+            {t("settings.group.workspace")}
+          </span>
+          {workspaceItems.map(renderNavButton)}
+        </nav>
+
+        <section
+          key={resolvedSection}
+          aria-label={t(`settings.nav.${resolvedSection}`)}
+          tabIndex={0}
+          data-settings-section={resolvedSection}
+          className="min-h-0 min-w-0 max-w-3xl overflow-y-auto px-0.5 pb-12 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50 md:col-start-2 md:row-start-2 lg:row-start-1 lg:row-end-3"
+        >
+          {resolvedSection === "profile" && user && (
+            <ProfileSection
+              user={user}
+              activeWorkspace={activeWorkspace}
+              onUpdateProfile={onUpdateProfile}
+              onChangePassword={onChangePassword}
+              onUserUpdated={onUserUpdated}
+              onLogout={onLogout}
+            />
+          )}
+
+          {resolvedSection === "appearance" && (
+            <AppearanceSection
+              onChangeLocale={onChangeLocale}
+              onChangeThemeMode={onChangeThemeMode}
+              onChangeThemePalette={onChangeThemePalette}
+            />
+          )}
+
+          {resolvedSection === "preferences" && (
+            <WorkspacePrefsSection
+              taskDetailsPlacement={effectivePlacement}
+              taskDetailsWidth={effectiveWidth}
+              listDensity={effectiveDensity}
+              defaultView={effectiveDefaultView}
+              onChangeTaskDetailsPlacement={(next) => {
+                if (onChangeTaskDetailsPlacement) {
+                  onChangeTaskDetailsPlacement(next);
+                } else {
+                  setLocalPlacement(next);
+                  writeStoredTaskDetailsPlacement(next);
+                }
+              }}
+              onChangeTaskDetailsWidth={(next) => {
+                if (onChangeTaskDetailsWidth) {
+                  onChangeTaskDetailsWidth(next);
+                } else {
+                  setLocalWidth(next);
+                  writeStoredTaskDetailsWidth(next);
+                }
+              }}
+              onChangeListDensity={(next) => {
+                if (onChangeListDensity) {
+                  onChangeListDensity(next);
+                } else {
+                  setLocalDensity(next);
+                  writeStoredListDensity(next);
+                }
+              }}
+              onChangeDefaultView={(next) => {
+                if (onChangeDefaultView) {
+                  onChangeDefaultView(next);
+                } else {
+                  setLocalDefaultView(next);
+                  writeStoredDefaultView(next);
+                }
+              }}
+            />
+          )}
+
+          {resolvedSection === "notifications" && (
+            <NotificationsSection
+              desktopEnabled={desktopNotifEnabled}
+              desktopSupported={desktopNotifSupported}
+              desktopPermission={desktopNotifPermission}
+              unreadNotifications={unreadNotifications}
+              onToggleDesktop={onToggleDesktopNotifications}
+              onDesktopPermissionChange={onDesktopPermissionChange}
+              onOpenNotifications={onOpenNotifications}
+            />
+          )}
+
+          {resolvedSection === "shortcuts" && <ShortcutsSection />}
+
+          {resolvedSection === "workspaces" && (
+            <TeamsSection
+              workspaces={workspaces}
+              activeWorkspace={activeWorkspace}
+              onSelectWorkspace={onSelectWorkspace}
+              onOpenTeamModal={onOpenTeamModal}
+            />
+          )}
+        </section>
       </div>
     </main>
   );

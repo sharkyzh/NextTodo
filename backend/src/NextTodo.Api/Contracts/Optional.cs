@@ -54,6 +54,12 @@ public sealed class OptionalJsonConverterFactory : JsonConverterFactory
                 return new Optional<T>(default!);
             }
 
+            // Report the outer JSON property path for a string type mismatch.
+            if (typeof(T) == typeof(string) && reader.TokenType != JsonTokenType.String)
+            {
+                throw new JsonException("Expected a JSON string.");
+            }
+
             var value = JsonSerializer.Deserialize<T>(ref reader, options);
             return new Optional<T>(value!);
         }

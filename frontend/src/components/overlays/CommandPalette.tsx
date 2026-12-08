@@ -16,6 +16,7 @@ import {
   Plus,
   Search,
   Settings,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { api } from "@/api/endpoints";
@@ -56,6 +57,8 @@ interface CommandPaletteProps {
   onToggleDisplayMode: () => void;
   onCycleTheme: () => void;
   onToggleLanguage?: () => void;
+  onOpenSettings?: () => void;
+  onSettingsFocus?: () => void;
   onOpenTeamSettings: () => void;
   onOpenNotifications: () => void;
 }
@@ -117,6 +120,8 @@ export function CommandPalette({
   onToggleDisplayMode,
   onCycleTheme,
   onToggleLanguage,
+  onOpenSettings,
+  onSettingsFocus,
   onOpenTeamSettings,
   onOpenNotifications,
 }: CommandPaletteProps) {
@@ -130,9 +135,9 @@ export function CommandPalette({
   const isComposingRef = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
-  const pendingFocusHandoffRef = useRef<"none" | "quickAdd" | "overlay">(
-    "none",
-  );
+  const pendingFocusHandoffRef = useRef<
+    "none" | "quickAdd" | "overlay" | "settings"
+  >("none");
 
   if (open && !wasOpenRef.current) {
     const active =
@@ -330,6 +335,23 @@ export function CommandPalette({
           onOpenNotifications();
         },
       },
+      ...(onOpenSettings
+        ? [
+            {
+              id: "action-settings",
+              section: "actions" as const,
+              title: t("palette.openSettings"),
+              keywords:
+                "settings preferences profile theme shortcuts 设置 偏好 个人资料 主题 快捷键",
+              icon: SlidersHorizontal,
+              onRun: () => {
+                pendingFocusHandoffRef.current = "settings";
+                onClose();
+                onOpenSettings();
+              },
+            },
+          ]
+        : []),
       {
         id: "action-team",
         section: "actions",
@@ -366,6 +388,7 @@ export function CommandPalette({
     onToggleDisplayMode,
     onCycleTheme,
     onToggleLanguage,
+    onOpenSettings,
     onOpenNotifications,
     onOpenTeamSettings,
   ]);
@@ -424,6 +447,8 @@ export function CommandPalette({
           event.preventDefault();
           if (handoff === "quickAdd") {
             onQuickAddFocus?.();
+          } else if (handoff === "settings") {
+            onSettingsFocus?.();
           }
           return;
         }

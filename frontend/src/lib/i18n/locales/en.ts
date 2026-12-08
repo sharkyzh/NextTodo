@@ -139,6 +139,7 @@ export const en: TranslationDictionary = {
   "sidebar.deleteTagAria": "Delete tag {name}",
   "sidebar.notifications": "Notifications",
   "sidebar.openNotificationsAria": "Open notifications",
+  "sidebar.openAccountMenuAria": "Open account menu ({name})",
 
   // WorkspaceHeader
   "header.projectFallback": "Project",
@@ -298,20 +299,169 @@ export const en: TranslationDictionary = {
   // SettingsPage
   "settings.title": "Settings",
   "settings.backToTasks": "Back to tasks",
+  "settings.navAria": "Settings navigation",
+  "settings.group.account": "Account",
+  "settings.group.workspace": "Workspace",
+  "settings.nav.profile": "Profile",
+  "settings.nav.appearance": "Appearance",
+  "settings.nav.preferences": "Preferences",
+  "settings.nav.notifications": "Notifications",
+  "settings.nav.shortcuts": "Shortcuts",
+  "settings.nav.workspaces": "Workspaces",
+  "settings.scope.account": "Synced to account",
+  "settings.scope.browser": "This browser only",
+  "settings.preferencesSaveError": "Could not save preferences",
+  "settings.preferencesSaveErrorGeneric":
+    "Could not save your preference changes. Previous settings were restored. Please try again.",
+  "settings.preferencesSaveErrorValidation":
+    "One or more selected preference values are invalid. Previous settings were restored.",
+  "settings.profile.title": "Profile",
+  "settings.profile.description":
+    "Manage your display name, avatar color, and account security.",
+  "settings.profile.joinedOn": "Joined {date}",
+  "settings.profile.displayName": "Display name",
+  "settings.profile.displayNamePlaceholder": "Enter your display name",
+  "settings.profile.displayNameHint":
+    "Shown to teammates in task assignments, member lists, and notifications.",
+  "settings.profile.displayNameError":
+    "Display name must be between 1 and 100 characters.",
+  "settings.profile.avatarColor": "Avatar color",
+  "settings.profile.avatarColorAria": "Choose avatar color",
+  "settings.profile.avatarColorOptionAria": "Avatar color {color}",
+  "settings.profile.reset": "Reset",
+  "settings.profile.savedToast": "Profile updated",
+  "settings.profile.saveError": "Could not update profile",
+  "settings.security.title": "Password & security",
+  "settings.security.description":
+    "Update your password to keep your account secure. Your active session stays signed in.",
+  "settings.security.currentPassword": "Current password",
+  "settings.security.newPassword": "New password",
+  "settings.security.confirmPassword": "Confirm new password",
+  "settings.security.newPasswordPlaceholder": "At least 8 characters",
+  "settings.security.showPassword": "Show password",
+  "settings.security.hidePassword": "Hide password",
+  "settings.security.updatePassword": "Update password",
+  "settings.security.currentRequired": "Enter your current password.",
+  "settings.security.newLengthError":
+    "New password must be between 8 and 128 characters.",
+  "settings.security.samePasswordError":
+    "New password must be different from your current password.",
+  "settings.security.confirmMismatch":
+    "New password confirmation does not match.",
+  "settings.security.passwordChangedToast": "Password updated",
+  "settings.session.title": "Session",
+  "settings.session.description": "Sign out of NextTodo on this device.",
+  "settings.appearance.title": "Appearance & language",
+  "settings.appearance.description":
+    "Customize display mode, color theme, and interface language.",
   "settings.theme": "Display mode",
+  "settings.themeDesc.system": "Match your system appearance",
+  "settings.themeDesc.light": "Crisp, bright daylight surface",
+  "settings.themeDesc.dark": "Low-glare dark workspace",
   "settings.palette": "Color theme",
   "settings.palette.indigo": "Indigo",
   "settings.palette.teal": "Teal",
   "settings.palette.amber": "Amber",
   "settings.palette.rose": "Rose",
-  "settings.paletteScope": "Applies immediately and is saved in this browser.",
+  "settings.paletteScope":
+    "Display mode and color theme sync to your account across devices.",
+  "settings.languageDesc.zhCN": "Simplified Chinese",
+  "settings.languageDesc.en": "English",
+  "settings.prefs.title": "Workspace preferences",
+  "settings.prefs.description":
+    "Configure how task details open, list density, and your default landing view.",
+  "settings.prefs.previewLabel": "Live preview",
   "settings.taskDetailsPlacement": "Task details position",
   "settings.center": "Centered dialog",
   "settings.right": "Slide in from right",
+  "settings.placementDesc.center": "Focus-first centered modal dialog.",
+  "settings.placementDesc.right":
+    "Side drawer keeping task list context visible.",
   "settings.taskDetailsWidth": "Task details width",
   "settings.width.standard": "Standard",
   "settings.width.wide": "Wide",
-  "settings.placementScope": "Applies to all workspaces in this browser.",
+  "settings.widthDesc.standard": "Balanced compact reading width",
+  "settings.widthDesc.wide": "Extra room for notes and subtasks",
+  "settings.placementScope":
+    "Layout and view preferences sync to your account and apply across all workspaces.",
+  "settings.listDensity": "Task list density",
+  "settings.density.comfortable": "Comfortable",
+  "settings.density.compact": "Compact",
+  "settings.densityDesc.comfortable":
+    "Generous breathing room between tasks.",
+  "settings.densityDesc.compact":
+    "Tighter rows to scan more tasks at once.",
+  "settings.defaultView": "Default landing view",
+  "settings.defaultViewHint":
+    "Takes effect when entering the app or switching workspaces.",
+  "settings.notifications.title": "Notifications",
+  "settings.notifications.description":
+    "Configure desktop reminder alerts for this browser and inspect permission status.",
+  "settings.notifications.desktopToggleTitle": "Desktop reminder alerts",
+  "settings.notifications.desktopToggleDesc":
+    "Show native system notifications when task reminders become due.",
+  "settings.notifications.statusLabel": "Browser permission status",
+  "settings.notifications.status.granted": "Allowed",
+  "settings.notifications.status.default": "Not decided",
+  "settings.notifications.status.denied": "Blocked",
+  "settings.notifications.status.insecure": "Secure context required",
+  "settings.notifications.status.unsupported": "Unsupported",
+  "settings.notifications.help.grantedActive":
+    "Desktop alerts are active. Due reminders will trigger native notifications.",
+  "settings.notifications.help.grantedPaused":
+    "Permission is granted. Turn on the switch above to receive desktop alerts.",
+  "settings.notifications.help.default":
+    "Your browser will prompt for permission when you turn on the switch above.",
+  "settings.notifications.help.denied":
+    "Notifications are blocked for this site. Allow notifications in your browser's site settings, then return to this tab.",
+  "settings.notifications.help.insecure":
+    "Browser desktop notifications require an HTTPS connection or localhost.",
+  "settings.notifications.help.unsupported":
+    "This browser does not support the Web Notifications API.",
+  "settings.notifications.testTitle": "Test notification",
+  "settings.notifications.testDesc":
+    "Send a sample notification now to verify system delivery.",
+  "settings.notifications.sendTest": "Send test notification",
+  "settings.notifications.testNotifTitle": "NextTodo Test Reminder",
+  "settings.notifications.testNotifBody":
+    "Desktop notifications are working. Due reminders will appear like this.",
+  "settings.notifications.testSentToast": "Test notification sent",
+  "settings.notifications.testFailedToast": "Could not send test notification",
+  "settings.notifications.centerTitle": "Notification Center",
+  "settings.notifications.centerDescUnread":
+    "You have {count} unread notifications in this workspace.",
+  "settings.notifications.centerDescEmpty":
+    "You're all caught up in this workspace.",
+  "settings.notifications.openCenter": "Open Notification Center",
+  "settings.shortcuts.title": "Keyboard shortcuts",
+  "settings.shortcuts.description":
+    "Navigate views, capture tasks, and reorder items without leaving the keyboard.",
+  "settings.shortcuts.groupGlobal": "Global & Command Palette",
+  "settings.shortcuts.groupViews": "Smart Views",
+  "settings.shortcuts.groupLayout": "Workspace Views",
+  "settings.shortcuts.groupDnd": "Drag & Drop Reordering",
+  "settings.shortcuts.openPalette": "Open command palette",
+  "settings.shortcuts.quickAdd": "Quick add new task",
+  "settings.shortcuts.dismiss": "Close active dialog or cancel",
+  "settings.shortcuts.toggleView": "Toggle between List and Board view",
+  "settings.shortcuts.dndPickDrop": "Pick up or drop focused item",
+  "settings.shortcuts.dndMove": "Move item up or down",
+  "settings.shortcuts.dndCancel": "Cancel drag and restore position",
+  "settings.shortcuts.keySpace": "Space",
+  "settings.workspaces.title": "Workspaces & teams",
+  "settings.workspaces.description":
+    "Review every workspace you belong to, switch teams, or manage members and invite codes.",
+  "settings.workspaces.joinedListTitle": "Your workspaces ({count})",
+  "settings.workspaces.currentBadge": "Active",
+  "settings.workspaces.teamSettings": "Team settings",
+  "settings.workspaces.members": "Members",
+  "settings.workspaces.switch": "Switch workspace",
+  "settings.workspaces.createTitle": "Create team",
+  "settings.workspaces.createDesc":
+    "Start a fresh workspace with a shareable invite code.",
+  "settings.workspaces.joinTitle": "Join with invite code",
+  "settings.workspaces.joinDesc":
+    "Enter an admin's invite code to join an existing team.",
 
   // TeamSettingsModal
   "teamModal.dialogAria": "Team & Workspace Settings",
@@ -338,6 +488,9 @@ export const en: TranslationDictionary = {
     "Invite codes are only visible to workspace admins. Ask an admin to invite new teammates.",
   "teamModal.languageTitle": "Language",
   "teamModal.languageGroupAria": "Select interface language",
+  "teamModal.personalPrefsNote":
+    "Personal language, theme, and layout preferences are managed in Settings.",
+  "teamModal.openSettingsLink": "Open Settings",
   "teamModal.leaveWorkspace": "Leave workspace",
   "teamModal.leaveWorkspaceDesc":
     "Your assigned tasks in this team will be unassigned.",
@@ -394,6 +547,7 @@ export const en: TranslationDictionary = {
   "palette.switchLanguageToEn": "Switch language (English)",
   "palette.switchLanguageToZh": "Switch language (简体中文)",
   "palette.openNotifications": "Open Notifications",
+  "palette.openSettings": "Open Settings",
   "palette.openTeamSettings": "Open Team & Workspace Settings",
   "palette.footerNav": "↑↓ to navigate · Enter to select",
   "palette.footerEsc": "Esc to close",

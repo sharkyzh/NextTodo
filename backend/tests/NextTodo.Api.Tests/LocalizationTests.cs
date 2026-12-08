@@ -47,6 +47,24 @@ public sealed class LocalizationTests
     [InlineData("{}")]
     [InlineData("null")]
     [InlineData("")]
+    public async Task Preferences_RejectEmptyPayload(string body)
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        await client.RegisterAsync("empty-preference@example.com", Password, "Locale User");
+        client.Http.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en");
+
+        using var rejected = await client.PatchRawJsonAsync(PreferencesPath, body);
+        var error = await AssertErrorAsync(rejected, HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        Assert.NotNull(error.Details);
+        var detail = Assert.Single(error.Details);
+        Assert.Equal("preferences", detail.Key);
+        Assert.Equal(BackendMessages.AtLeastOnePreferenceRequired.English, Assert.Single(detail.Value));
+        var me = await TestApiClient.ReadJsonAsync<AuthResponse>(await client.GetAsync("/api/auth/me"));
+        Assert.Equal("zh-CN", me.User.Locale);
+    }
+
+    [Theory]
     [InlineData("""{"locale":null}""")]
     [InlineData("""{"locale":""}""")]
     [InlineData("""{"locale":"EN"}""")]
@@ -343,9 +361,10 @@ public sealed class LocalizationTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task DatabaseInitializer_UpgradesLegacySchemaIdempotentlyAndPreservesRows(bool useSharedMemory)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task DatabaseInitializer_UpgradesLegacySchemaIdempotentlyAndPreservesRows(bool useSharedMemory, bool hasLocale)
     {
         await using var factory = new TestWebApplicationFactory();
         var userId = Guid.NewGuid();
@@ -391,6 +410,16 @@ public sealed class LocalizationTests
             await command.ExecuteNonQueryAsync();
         }
 
+        if (hasLocale)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                ALTER TABLE "Users" ADD COLUMN "Locale" TEXT NOT NULL DEFAULT 'zh-CN';
+                UPDATE "Users" SET "Locale" = 'en';
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
         var services = new ServiceCollection();
         if (useSharedMemory)
         {
@@ -416,7 +445,13 @@ public sealed class LocalizationTests
         Assert.Equal("#4F46E5", user.AvatarColor);
         Assert.Equal("legacy-hash", user.PasswordHash);
         Assert.Equal(createdAt, user.CreatedAt);
-        Assert.Equal("zh-CN", user.Locale);
+        Assert.Equal(hasLocale ? "en" : "zh-CN", user.Locale);
+        Assert.Equal("system", user.ThemeMode);
+        Assert.Equal("indigo", user.ThemePalette);
+        Assert.Equal("center", user.TaskDetailsPlacement);
+        Assert.Equal("wide", user.TaskDetailsWidth);
+        Assert.Equal("comfortable", user.ListDensity);
+        Assert.Equal("today", user.DefaultView);
 
         var workspace = Assert.Single(await db.Workspaces.AsNoTracking().ToListAsync());
         Assert.Equal(workspaceId, workspace.Id);

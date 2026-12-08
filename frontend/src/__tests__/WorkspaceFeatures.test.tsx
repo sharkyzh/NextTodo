@@ -24,6 +24,12 @@ const ADMIN_USER: UserDto = {
   displayName: "Alex Rivera",
   avatarColor: "#4F46E5",
   locale: "zh-CN",
+  themeMode: "system",
+  themePalette: "indigo",
+  taskDetailsPlacement: "center",
+  taskDetailsWidth: "wide",
+  listDensity: "comfortable",
+  defaultView: "today",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
@@ -33,6 +39,12 @@ const MEMBER_USER: UserDto = {
   displayName: "Maya Lin",
   avatarColor: "#059669",
   locale: "zh-CN",
+  themeMode: "system",
+  themePalette: "indigo",
+  taskDetailsPlacement: "center",
+  taskDetailsWidth: "wide",
+  listDensity: "comfortable",
+  defaultView: "today",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
@@ -488,9 +500,13 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       </I18nProvider>
     );
 
+    const getAccountTrigger = () =>
+      screen.getByRole("button", { name: /^打开账户菜单（/ });
+
     async function openSettings() {
-      await user.click(screen.getByRole("button", { name: "设置" }));
-      return within(screen.getByRole("main", { name: "设置" }));
+      await user.click(getAccountTrigger());
+      await user.click(screen.getByRole("menuitem", { name: "设置" }));
+      return within(await screen.findByRole("main", { name: "设置" }));
     }
 
     async function openTaskDetails() {
@@ -509,11 +525,19 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(window.location.hash).toBe("#/settings");
     expect(settings.getByRole("heading", { name: "设置" })).toHaveFocus();
     expect(screen.queryByRole("button", { name: "看板" })).not.toBeInTheDocument();
+
+    // Navigate to Preferences section to configure task details placement & width
+    await user.click(settings.getByRole("button", { name: "工作区偏好" }));
+    expect(window.location.hash).toBe("#/settings/preferences");
     expect(settings.getByRole("radio", { name: "居中弹窗" })).toBeChecked();
     const widthSettings = within(settings.getByRole("group", { name: "任务详情宽度" }));
     expect(widthSettings.getByRole("radio", { name: "加宽" })).toBeChecked();
     await user.click(widthSettings.getByRole("radio", { name: "标准" }));
     await user.click(settings.getByRole("radio", { name: "右侧滑入" }));
+
+    // Navigate to Appearance section to configure theme mode, palette & language
+    await user.click(settings.getByRole("button", { name: "外观与语言" }));
+    expect(window.location.hash).toBe("#/settings/appearance");
     const palettes = within(settings.getByRole("group", { name: "主题配色" }));
     expect(palettes.getByRole("radio", { name: "靛蓝" })).toBeChecked();
     await user.click(palettes.getByRole("radio", { name: "松石" }));
@@ -526,7 +550,9 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     const englishSettings = within(screen.getByRole("main", { name: "Settings" }));
     expect(englishSettings.getByRole("radio", { name: "Dark" })).toBeChecked();
     expect(englishSettings.getByRole("radio", { name: "Teal" })).toBeChecked();
+    await user.click(englishSettings.getByRole("button", { name: "Preferences" }));
     expect(englishSettings.getByRole("radio", { name: "Standard" })).toBeChecked();
+    await user.click(englishSettings.getByRole("button", { name: "Appearance" }));
     await user.click(englishSettings.getByRole("radio", { name: "简体中文" }));
 
     await user.click(settings.getByRole("button", { name: "返回任务" }));
@@ -537,7 +563,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(screen.getByRole("combobox", { name: "按优先级筛选" })).toHaveTextContent(
       "高",
     );
-    expect(screen.getByRole("button", { name: "设置" })).toHaveFocus();
+    expect(getAccountTrigger()).toHaveFocus();
     const standardDialog = await openTaskDetails();
     expect(standardDialog).toHaveAttribute("data-placement", "right");
     expect(standardDialog).toHaveClass("max-w-lg");
@@ -546,8 +572,10 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     window.history.replaceState(null, "", "#/settings");
     const second = render(workspace(otherWorkspace));
     const directSettings = within(screen.getByRole("main", { name: "设置" }));
+    await user.click(directSettings.getByRole("button", { name: "工作区偏好" }));
     expect(directSettings.getByRole("radio", { name: "右侧滑入" })).toBeChecked();
     expect(directSettings.getByRole("radio", { name: "标准" })).toBeChecked();
+    await user.click(directSettings.getByRole("button", { name: "外观与语言" }));
     expect(directSettings.getByRole("radio", { name: "深色" })).toBeChecked();
     expect(directSettings.getByRole("radio", { name: "松石" })).toBeChecked();
     expect(document.documentElement).toHaveAttribute("data-theme-palette", "teal");
@@ -556,6 +584,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(await openTaskDetails()).toHaveAttribute("data-placement", "right");
     await user.keyboard("{Escape}");
     const reopenedSettings = await openSettings();
+    await user.click(reopenedSettings.getByRole("button", { name: "工作区偏好" }));
     await user.click(reopenedSettings.getByRole("radio", { name: "居中弹窗" }));
     await user.click(reopenedSettings.getByRole("radio", { name: "加宽" }));
     await user.click(reopenedSettings.getByRole("button", { name: "返回任务" }));
@@ -566,7 +595,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     const wideDialog = await openTaskDetails();
     expect(wideDialog).toHaveAttribute("data-placement", "center");
     expect(wideDialog).toHaveClass("max-w-3xl");
-  });
+  }, 15_000);
 
   it("renders tasks, toggles completion, shows recurrence spawn toast, and queries includeCompleted=true in Board view", async () => {
     const user = userEvent.setup();

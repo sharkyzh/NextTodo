@@ -22,8 +22,21 @@ public sealed class ContractWireFidelityTests
             Assert.Equal(HttpStatusCode.OK, meResponse.StatusCode);
             using var doc = JsonDocument.Parse(await meResponse.Content.ReadAsStringAsync());
             var user = doc.RootElement.GetProperty("user");
+            string[] expectedFields =
+            [
+                "id", "email", "displayName", "avatarColor", "locale", "themeMode", "themePalette",
+                "taskDetailsPlacement", "taskDetailsWidth", "listDensity", "defaultView", "createdAt"
+            ];
+            var properties = user.EnumerateObject().ToArray();
+            Assert.Equal(expectedFields.Order(StringComparer.Ordinal), properties.Select(p => p.Name).Order(StringComparer.Ordinal));
+            Assert.All(properties, property => Assert.Equal(JsonValueKind.String, property.Value.ValueKind));
             Assert.Equal("zh-CN", user.GetProperty("locale").GetString());
-            Assert.False(user.TryGetProperty("Locale", out _));
+            Assert.Equal("system", user.GetProperty("themeMode").GetString());
+            Assert.Equal("indigo", user.GetProperty("themePalette").GetString());
+            Assert.Equal("center", user.GetProperty("taskDetailsPlacement").GetString());
+            Assert.Equal("wide", user.GetProperty("taskDetailsWidth").GetString());
+            Assert.Equal("comfortable", user.GetProperty("listDensity").GetString());
+            Assert.Equal("today", user.GetProperty("defaultView").GetString());
         }
 
         // Member joins -> raw JSON must explicitly include "inviteCode": null

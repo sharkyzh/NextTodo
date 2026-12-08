@@ -42,6 +42,12 @@ const ADMIN_USER: UserDto = {
   displayName: "Alex Rivera",
   avatarColor: "#4F46E5",
   locale: "zh-CN",
+  themeMode: "system",
+  themePalette: "indigo",
+  taskDetailsPlacement: "center",
+  taskDetailsWidth: "wide",
+  listDensity: "comfortable",
+  defaultView: "today",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
@@ -607,20 +613,25 @@ describe("shadcn/ui full interactive upgrade", () => {
     const { container } = render(
       <I18nProvider>
         <ThemeProvider>
-          <SettingsPage
-            taskDetailsPlacement="center"
-            taskDetailsWidth="wide"
-            sidebarCollapsedDesktop={false}
-            onChangeTaskDetailsPlacement={vi.fn()}
-            onChangeTaskDetailsWidth={vi.fn()}
-            onChangeLocale={vi.fn()}
-            onBack={vi.fn()}
-            onOpenMobileSidebar={vi.fn()}
-            onExpandDesktopSidebar={vi.fn()}
-          />
+          <ToastProvider>
+            <SettingsPage
+              user={ADMIN_USER}
+              taskDetailsPlacement="center"
+              taskDetailsWidth="wide"
+              sidebarCollapsedDesktop={false}
+              onChangeTaskDetailsPlacement={vi.fn()}
+              onChangeTaskDetailsWidth={vi.fn()}
+              onChangeLocale={vi.fn()}
+              onBack={vi.fn()}
+              onOpenMobileSidebar={vi.fn()}
+              onExpandDesktopSidebar={vi.fn()}
+            />
+          </ToastProvider>
         </ThemeProvider>
       </I18nProvider>,
     );
+
+    await user.click(screen.getByRole("button", { name: "外观与语言" }));
 
     for (const palette of ["indigo", "teal", "amber", "rose"]) {
       expect(

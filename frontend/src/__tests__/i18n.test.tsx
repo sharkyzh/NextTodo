@@ -51,6 +51,12 @@ const ADMIN_USER_ZH: UserDto = {
   displayName: "林晚",
   avatarColor: "#4F46E5",
   locale: "zh-CN",
+  themeMode: "system",
+  themePalette: "indigo",
+  taskDetailsPlacement: "center",
+  taskDetailsWidth: "wide",
+  listDensity: "comfortable",
+  defaultView: "today",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
@@ -139,6 +145,26 @@ function makeSampleTask(overrides: Partial<TaskDto> = {}): TaskDto {
   };
 }
 
+async function openWorkspaceLanguageAction(
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  await user.keyboard("{Control>}k{/Control}");
+  return screen.findByRole("option", {
+    name: /^(切换语言|Switch language) \(/,
+  });
+}
+
+async function switchWorkspaceLanguage(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await openWorkspaceLanguageAction(user));
+}
+
+async function signOutFromAccountMenu(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(
+    screen.getByRole("button", { name: /^(打开账户菜单（|Open account menu \()/ }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: /^(退出登录|Sign out)$/ }));
+}
+
 describe("Full-stack frontend i18n (zh-CN default + en)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -180,6 +206,12 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
         displayName: "Claire",
         avatarColor: "#0891B2",
         locale: "en",
+        themeMode: "system",
+        themePalette: "indigo",
+        taskDetailsPlacement: "center",
+        taskDetailsWidth: "wide",
+        listDensity: "comfortable",
+        defaultView: "today",
         createdAt: "2026-01-01T00:00:00Z",
       },
       workspaces: [],
@@ -240,7 +272,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     });
   });
 
-  it("persists authenticated language switching via Sidebar and TeamSettingsModal with PATCH /api/auth/me/preferences and CSRF header", async () => {
+  it("persists authenticated language switching via CommandPalette and SettingsPage (reached from TeamSettingsModal) with PATCH /api/auth/me/preferences and CSRF header", async () => {
     const user = userEvent.setup();
     const prefRequests: {
       url: string;
@@ -270,7 +302,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
         });
         return okJson({
           ...ADMIN_USER_ZH,
-          locale: parsedBody.locale,
+          ...parsedBody,
         });
       }
       if (url.includes("/summary")) return okJson(SUMMARY);
@@ -288,8 +320,8 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     // Wait for authenticated workspace to load in zh-CN
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
 
-    // 1. Switch from zh-CN -> en via Sidebar bottom utility toggle
-    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
+    // 1. Switch from zh-CN -> en via the CommandPalette action
+    await switchWorkspaceLanguage(user);
 
     expect(screen.getByRole("heading", { name: "Today" })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("en");
@@ -302,26 +334,32 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     );
     expect(prefRequests[0].headers[API_LOCALE_HEADER]).toBe("en");
 
-    // 2. Open Team Settings modal and switch back en -> zh-CN via segmented control
+    // 2. Open Team Settings modal -> use "Open Settings" link to jump to Settings Appearance section
     await user.click(screen.getByRole("button", { name: "Team settings" }));
-    const langGroup = screen.getByRole("group", {
-      name: "Select interface language",
-    });
     expect(
-      within(langGroup).getByRole("button", { name: "English" }),
-    ).toHaveAttribute("aria-pressed", "true");
+      screen.getByText(
+        "Personal language, theme, and layout preferences are managed in Settings.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Settings" }));
 
-    await user.click(
-      within(langGroup).getByRole("button", { name: "简体中文" }),
-    );
+    const settingsMain = within(screen.getByRole("main", { name: "Settings" }));
+    expect(window.location.hash).toBe("#/settings/appearance");
+    expect(
+      settingsMain.getByRole("radio", { name: "English" }),
+    ).toBeChecked();
 
-    expect(screen.getByRole("heading", { name: "团队与工作区" })).toBeInTheDocument();
+    await user.click(settingsMain.getByRole("radio", { name: "简体中文" }));
+
+    expect(
+      screen.getByRole("heading", { name: "设置" }),
+    ).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("zh-CN");
     await waitFor(() => expect(prefRequests).toHaveLength(2));
     expect(prefRequests[1].body).toEqual({ locale: "zh-CN" });
 
-    await user.click(screen.getByRole("button", { name: "关闭弹窗" }));
-    expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "返回任务" }));
+    expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
   });
 
   it("rolls back optimistic locale switch and displays error toast when PATCH /api/auth/me/preferences fails", async () => {
@@ -364,7 +402,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
+    await switchWorkspaceLanguage(user);
 
     // Rolls back to zh-CN and surfaces 100% Chinese error toast (no English leak from targetLocale)
     expect(await screen.findByText("无法保存语言偏好")).toBeInTheDocument();
@@ -650,11 +688,11 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
 
     // 1. Trigger locale switch -> PATCH 1 is in flight
-    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
+    await switchWorkspaceLanguage(user);
     expect(prefCallCount).toBe(1);
 
     // 2. Sign out while PATCH 1 is still pending
-    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await signOutFromAccountMenu(user);
     expect(
       await screen.findByText("Calm, fast task collaboration for focused teams."),
     ).toBeInTheDocument();
@@ -675,10 +713,10 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
+    await switchWorkspaceLanguage(user);
     expect(prefCallCount).toBe(2);
 
-    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await signOutFromAccountMenu(user);
     expect(
       await screen.findByText("Calm, fast task collaboration for focused teams."),
     ).toBeInTheDocument();
@@ -690,7 +728,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
 
     // Start active PATCH 3 in new session before stale PATCH 2 finishes
-    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
+    await switchWorkspaceLanguage(user);
     expect(prefCallCount).toBe(3);
 
     // Stale 401 from old session's PATCH 2 must NOT expire the new session or clear PATCH 3 in-flight guard
@@ -706,12 +744,12 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     // Clicking toggle back to zh-CN then back to en while PATCH 3 is still pending MUST NOT fire
     // a duplicate PATCH 4 (since desired "en" !== confirmed "zh-CN", a cleared in-flight flag would fire immediately!)
-    await user.click(screen.getByRole("button", { name: "Switch language to Simplified Chinese" }));
-    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
+    await switchWorkspaceLanguage(user);
+    await switchWorkspaceLanguage(user);
     expect(prefCallCount).toBe(3);
 
     // Flip desired back to zh-CN while PATCH 3 is still pending, then resolve PATCH 3 -> sequential PATCH 4 fires
-    await user.click(screen.getByRole("button", { name: "Switch language to Simplified Chinese" }));
+    await switchWorkspaceLanguage(user);
     expect(prefCallCount).toBe(3);
 
     // Once PATCH 3 resolves, single-flight loop sequentially issues PATCH 4 for "zh-CN"
@@ -753,7 +791,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "退出登录" }));
+    await signOutFromAccountMenu(user);
 
     expect(await screen.findByText("退出登录失败")).toBeInTheDocument();
     expect(
@@ -814,13 +852,11 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
 
     // Part A: Rapid toggle zh-CN -> en -> zh-CN while PATCH #1 ("en") is pending
-    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
+    await switchWorkspaceLanguage(user);
     expect(screen.getByRole("heading", { name: "Today" })).toBeInTheDocument();
     expect(requestedLocales).toEqual(["en"]);
 
-    await user.click(
-      screen.getByRole("button", { name: "Switch language to Simplified Chinese" }),
-    );
+    await switchWorkspaceLanguage(user);
     expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument();
     // Single-flight: second PATCH must NOT start while first is still pending
     expect(requestedLocales).toEqual(["en"]);
@@ -837,14 +873,12 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     expect(document.documentElement.lang).toBe("zh-CN");
 
     // Part B: Click 1 ("en") succeeds, then Click 2 ("zh-CN") fails with Chinese server message
-    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
+    await switchWorkspaceLanguage(user);
     await waitFor(() => expect(requestedLocales).toEqual(["en", "zh-CN", "en"]));
     deferreds[2].resolve(okJson({ ...ADMIN_USER_ZH, locale: "en" }));
     await waitFor(() => expect(inFlightCount).toBe(0));
 
-    await user.click(
-      screen.getByRole("button", { name: "Switch language to Simplified Chinese" }),
-    );
+    await switchWorkspaceLanguage(user);
     await waitFor(() =>
       expect(requestedLocales).toEqual(["en", "zh-CN", "en", "zh-CN"]),
     );
@@ -1318,8 +1352,8 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     expect(meCallCount).toBe(1);
 
     // Switch to English -> PATCH stays pending, then logout returns 502
-    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
-    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await switchWorkspaceLanguage(user);
+    await signOutFromAccountMenu(user);
 
     expect(await screen.findByText("Could not sign out")).toBeInTheDocument();
     expect(screen.getByText("Request failed (502)")).toBeInTheDocument();
@@ -1327,11 +1361,26 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     expect(meCallCount).toBe(1);
     expect(patchSignal?.aborted).toBe(false);
 
-    // Server commits "en" AFTER logout 502 returned -> in-flight PATCH response is actually applied (observable displayName update)
+    // Server commits "en" (plus another device's preference update) AFTER logout 502 returned ->
+    // in-flight PATCH response is actually applied without clobbering profile displayName
     pendingPatch.resolve(
-      okJson({ ...ADMIN_USER_ZH, displayName: "林晚 (已同步)", locale: "en" }),
+      okJson({
+        ...ADMIN_USER_ZH,
+        displayName: "Stale Name From Prefs",
+        locale: "en",
+        themePalette: "teal",
+      }),
     );
-    expect(await screen.findByText("林晚 (已同步)")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.documentElement).toHaveAttribute(
+        "data-theme-palette",
+        "teal",
+      ),
+    );
+    expect(
+      screen.getByRole("button", { name: "Open account menu (林晚)" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Stale Name From Prefs")).not.toBeInTheDocument();
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
     expect(screen.getByRole("heading", { name: "Today" })).toBeInTheDocument();
     unmount();
@@ -1368,7 +1417,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     render(<App />);
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "退出登录" }));
+    await signOutFromAccountMenu(user);
 
     expect(await screen.findByText("退出登录失败")).toBeInTheDocument();
     expect(screen.getByText("请求失败（状态码 502）")).toBeInTheDocument();
@@ -1376,7 +1425,8 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("zh-CN");
   });
 
-  it("handles synchronous double click on the SAME Sidebar language toggle before React re-render without desyncing (B2)", async () => {
+  it("handles synchronous double click on the same CommandPalette language action before React re-render without desyncing (B2)", async () => {
+    const user = userEvent.setup();
     const patch1 = createDeferred<Response>();
     const patch2 = createDeferred<Response>();
     const sentLocales: string[] = [];
@@ -1408,13 +1458,11 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
 
-    // Click the SAME Sidebar toggle button twice synchronously before React commits
-    const sidebarToggleBtn = screen.getByRole("button", {
-      name: "切换语言为 English",
-    });
+    // Activate the same language action twice synchronously before React commits.
+    const languageAction = await openWorkspaceLanguageAction(user);
     act(() => {
-      fireEvent.click(sidebarToggleBtn);
-      fireEvent.click(sidebarToggleBtn);
+      fireEvent.click(languageAction);
+      fireEvent.click(languageAction);
     });
 
     // Only PATCH 1 ("en") is in flight; desired locale already flipped back to "zh-CN"

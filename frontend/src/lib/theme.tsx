@@ -7,13 +7,83 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import {
+  DEFAULT_THEME_MODE,
+  DEFAULT_THEME_PALETTE,
+  THEME_MODES,
+  THEME_PALETTES,
+  type ThemeMode,
+  type ThemePalette,
+} from "@contracts/api";
 
-export type ThemeMode = "light" | "dark" | "system";
-export const THEME_PALETTES = ["indigo", "teal", "amber", "rose"] as const;
-export type ThemePalette = (typeof THEME_PALETTES)[number];
+export {
+  DEFAULT_THEME_MODE,
+  DEFAULT_THEME_PALETTE,
+  THEME_MODES,
+  THEME_PALETTES,
+};
+export type { ThemeMode, ThemePalette };
 
-const MODE_STORAGE_KEY = "nexttodo_theme";
-const PALETTE_STORAGE_KEY = "nexttodo_theme_palette";
+export const THEME_MODE_STORAGE_KEY = "nexttodo_theme";
+export const THEME_PALETTE_STORAGE_KEY = "nexttodo_theme_palette";
+
+export function isThemeMode(value: unknown): value is ThemeMode {
+  return (
+    typeof value === "string" &&
+    (THEME_MODES as readonly string[]).includes(value)
+  );
+}
+
+export function isThemePalette(value: unknown): value is ThemePalette {
+  return (
+    typeof value === "string" &&
+    (THEME_PALETTES as readonly string[]).includes(value)
+  );
+}
+
+export function getNextThemeMode(current: ThemeMode): ThemeMode {
+  return current === "light" ? "dark" : current === "dark" ? "system" : "light";
+}
+
+export function writeStoredTheme(mode: ThemeMode): void {
+  try {
+    window.localStorage.setItem(THEME_MODE_STORAGE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function writeStoredPalette(palette: ThemePalette): void {
+  try {
+    window.localStorage.setItem(THEME_PALETTE_STORAGE_KEY, palette);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readStoredTheme(): ThemeMode {
+  try {
+    const raw = window.localStorage.getItem(THEME_MODE_STORAGE_KEY);
+    if (isThemeMode(raw)) {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_THEME_MODE;
+}
+
+export function readStoredPalette(): ThemePalette {
+  try {
+    const raw = window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY);
+    if (isThemePalette(raw)) {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_THEME_PALETTE;
+}
 
 interface ThemeContextValue {
   theme: ThemeMode;
@@ -22,30 +92,10 @@ interface ThemeContextValue {
   setTheme: (next: ThemeMode) => void;
   cycleTheme: () => void;
   setPalette: (next: ThemePalette) => void;
+  hydrateTheme: (mode: ThemeMode, palette: ThemePalette) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
-
-function readStoredTheme(): ThemeMode {
-  try {
-    const raw = window.localStorage.getItem(MODE_STORAGE_KEY);
-    if (raw === "light" || raw === "dark" || raw === "system") {
-      return raw;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return "system";
-}
-
-function readStoredPalette(): ThemePalette {
-  try {
-    const raw = window.localStorage.getItem(PALETTE_STORAGE_KEY);
-    return THEME_PALETTES.find((palette) => palette === raw) ?? "indigo";
-  } catch {
-    return "indigo";
-  }
-}
 
 function getSystemDark(): boolean {
   if (typeof window === "undefined" || !window.matchMedia) return false;
@@ -77,39 +127,52 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [palette, resolvedTheme]);
 
   const setTheme = useCallback((next: ThemeMode) => {
-    setThemeState(next);
-    try {
-      window.localStorage.setItem(MODE_STORAGE_KEY, next);
-    } catch {
-      // ignore storage errors
-    }
+    const normalized = isThemeMode(next) ? next : DEFAULT_THEME_MODE;
+    setThemeState(normalized);
+    writeStoredTheme(normalized);
   }, []);
 
   const cycleTheme = useCallback(() => {
     setThemeState((prev) => {
-      const next: ThemeMode =
-        prev === "light" ? "dark" : prev === "dark" ? "system" : "light";
-      try {
-        window.localStorage.setItem(MODE_STORAGE_KEY, next);
-      } catch {
-        // ignore storage errors
-      }
+      const next = getNextThemeMode(prev);
+      writeStoredTheme(next);
       return next;
     });
   }, []);
 
   const setPalette = useCallback((next: ThemePalette) => {
-    setPaletteState(next);
-    try {
-      window.localStorage.setItem(PALETTE_STORAGE_KEY, next);
-    } catch {
-      // ignore storage errors
-    }
+    const normalized = isThemePalette(next) ? next : DEFAULT_THEME_PALETTE;
+    setPaletteState(normalized);
+    writeStoredPalette(normalized);
   }, []);
 
+  const hydrateTheme = useCallback(
+    (nextMode: ThemeMode, nextPalette: ThemePalette) => {
+      const normalizedMode = isThemeMode(nextMode)
+        ? nextMode
+        : DEFAULT_THEME_MODE;
+      const normalizedPalette = isThemePalette(nextPalette)
+        ? nextPalette
+        : DEFAULT_THEME_PALETTE;
+      setThemeState(normalizedMode);
+      setPaletteState(normalizedPalette);
+      writeStoredTheme(normalizedMode);
+      writeStoredPalette(normalizedPalette);
+    },
+    [],
+  );
+
   const value = useMemo(
-    () => ({ theme, resolvedTheme, palette, setTheme, cycleTheme, setPalette }),
-    [theme, resolvedTheme, palette, setTheme, cycleTheme, setPalette],
+    () => ({
+      theme,
+      resolvedTheme,
+      palette,
+      setTheme,
+      cycleTheme,
+      setPalette,
+      hydrateTheme,
+    }),
+    [theme, resolvedTheme, palette, setTheme, cycleTheme, setPalette, hydrateTheme],
   );
 
   return (

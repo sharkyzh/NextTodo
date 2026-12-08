@@ -13,6 +13,12 @@ public static class MappingExtensions
         user.DisplayName,
         user.AvatarColor,
         LocaleHelper.NormalizeStoredLocale(user.Locale),
+        UserPreferenceHelper.NormalizeStoredThemeMode(user.ThemeMode),
+        UserPreferenceHelper.NormalizeStoredThemePalette(user.ThemePalette),
+        UserPreferenceHelper.NormalizeStoredTaskDetailsPlacement(user.TaskDetailsPlacement),
+        UserPreferenceHelper.NormalizeStoredTaskDetailsWidth(user.TaskDetailsWidth),
+        UserPreferenceHelper.NormalizeStoredListDensity(user.ListDensity),
+        UserPreferenceHelper.NormalizeStoredDefaultView(user.DefaultView),
         user.CreatedAt);
 
     public static WorkspaceSummaryDto ToSummaryDto(this Workspace workspace, WorkspaceRole role, int memberCount) => new(

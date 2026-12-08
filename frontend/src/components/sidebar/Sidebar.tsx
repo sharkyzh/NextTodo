@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type Ref } from "react";
 import { VisuallyHidden } from "radix-ui";
 import type {
-  AppLocale,
   ProjectDto,
   SmartView,
   TagDto,
@@ -19,11 +18,8 @@ import {
   ChevronDown,
   Hash,
   Inbox,
-  Languages,
   Layers,
   LogOut,
-  Monitor,
-  Moon,
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
@@ -31,7 +27,6 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
-  Sun,
   Trash2,
   UserPlus,
   Users,
@@ -61,7 +56,6 @@ import {
   type FocusTargetResolver,
 } from "@/lib/focusRestore";
 import { getSmartViewMeta, getWorkspaceRoleLabel } from "@/lib/taskMeta";
-import { useTheme } from "@/lib/theme";
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
@@ -92,7 +86,7 @@ interface SidebarProps {
   onToggleTagFilter: (tagId: string) => void;
   onOpenCommandPalette: () => void;
   onOpenNotifications: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (returnFocusTo: HTMLElement | null) => void;
   onOpenTeamModal: (tab: TeamModalTab) => void;
   onCreateProject: () => void;
   onEditProject: (project: ProjectDto) => void;
@@ -101,8 +95,6 @@ interface SidebarProps {
   onCreateTag: () => void;
   onEditTag: (tag: TagDto) => void;
   onDeleteTag: (tag: TagDto) => void;
-  onChangeLocale?: (nextLocale: AppLocale) => void;
-  onToggleLocale?: () => void;
   onLogout: () => void;
 }
 
@@ -149,14 +141,13 @@ export function Sidebar({
   onCreateTag,
   onEditTag,
   onDeleteTag,
-  onChangeLocale,
-  onToggleLocale,
   onLogout,
 }: SidebarProps) {
-  const { locale, toggleLocale, t } = useI18n();
-  const { theme, cycleTheme } = useTheme();
+  const { locale, t } = useI18n();
   const isDesktopViewport = useIsDesktop();
   const [showArchived, setShowArchived] = useState(false);
+  const desktopAccountTriggerRef = useRef<HTMLButtonElement>(null);
+  const pendingAccountSettingsRef = useRef(false);
   const suppressMenuCloseFocusRef = useRef(false);
   const suppressMobileCloseFocusRef = useRef(false);
   const mobileOpenerRef = useRef<HTMLElement | null>(null);
@@ -199,23 +190,6 @@ export function Sidebar({
         return summary.allOpenCount;
       case "completed":
         return summary.completedCount;
-    }
-  };
-
-  const ThemeIcon =
-    theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
-  const themeLabel = t(`theme.${theme}`);
-  const nextLocale: AppLocale = locale === "zh-CN" ? "en" : "zh-CN";
-  const switchLocaleLabel =
-    locale === "zh-CN" ? t("language.switchToEn") : t("language.switchToZh");
-
-  const handleToggleLocale = () => {
-    if (onToggleLocale) {
-      onToggleLocale();
-    } else if (onChangeLocale) {
-      onChangeLocale(nextLocale);
-    } else {
-      toggleLocale();
     }
   };
 
@@ -755,121 +729,92 @@ export function Sidebar({
 
       {/* Bottom utility bar */}
       <div className="border-t border-border px-3 py-2.5">
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <Avatar
-              name={user.displayName}
-              color={user.avatarColor}
-              size="sm"
-            />
-            <div className="min-w-0">
-              <div className="truncate text-xs font-medium text-foreground">
-                {user.displayName}
-              </div>
-              <div className="truncate text-[10px] text-muted-foreground">
-                {getWorkspaceRoleLabel(activeWorkspace.role, locale)}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  ref={isDesktop ? notificationTriggerRef : undefined}
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => {
-                    if (!isDesktop) {
-                      suppressMobileCloseFocusRef.current = true;
-                      onCloseMobile();
-                    }
-                    onOpenNotifications();
-                  }}
-                  aria-label={t("sidebar.openNotificationsAria")}
-                  className="relative"
-                >
-                  <Bell className="h-4 w-4" />
-                  {unreadNotifications > 0 && (
-                    <span className="tabular-nums absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold text-destructive-foreground">
-                      {unreadNotifications > 9 ? "9+" : unreadNotifications}
-                    </span>
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("sidebar.notifications")}</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
+        <div className="flex items-center justify-between gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                ref={isDesktop ? desktopAccountTriggerRef : undefined}
+                type="button"
+                data-sidebar-trigger="account-menu"
+                aria-label={t("sidebar.openAccountMenuAria", {
+                  name: user.displayName,
+                })}
+                className={cn(
+                  "flex h-9 min-w-0 items-center gap-2 rounded-lg px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent data-[state=open]:bg-accent",
+                  settingsPageOpen && "bg-active-surface",
+                )}
+              >
+                <Avatar
+                  name={user.displayName}
+                  color={user.avatarColor}
                   size="sm"
-                  onClick={handleToggleLocale}
-                  aria-label={switchLocaleLabel}
-                  className="h-7 gap-0.5 px-1.5 text-[11px]"
+                  singleInitial
+                  aria-hidden="true"
+                />
+                <span
+                  className="min-w-0 truncate font-medium"
+                  title={user.displayName}
                 >
-                  <Languages className="h-3.5 w-3.5 shrink-0" />
-                  <span>
-                    {locale === "zh-CN"
-                      ? t("language.compactZh")
-                      : t("language.compactEn")}
+                  {user.displayName}
+                </span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              side="top"
+              onCloseAutoFocus={(event) => {
+                if (!pendingAccountSettingsRef.current) return;
+                event.preventDefault();
+                if (isDesktop) {
+                  pendingAccountSettingsRef.current = false;
+                  onOpenSettings(desktopAccountTriggerRef.current);
+                }
+              }}
+            >
+              <DropdownMenuItem
+                aria-current={settingsPageOpen ? "page" : undefined}
+                onSelect={() => {
+                  pendingAccountSettingsRef.current = true;
+                  if (!isDesktop) onCloseMobile();
+                }}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                {t("settings.title")}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={onLogout}>
+                <LogOut className="h-3.5 w-3.5" />
+                {t("app.signOut")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                ref={isDesktop ? notificationTriggerRef : undefined}
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => {
+                  if (!isDesktop) {
+                    suppressMobileCloseFocusRef.current = true;
+                    onCloseMobile();
+                  }
+                  onOpenNotifications();
+                }}
+                aria-label={t("sidebar.openNotificationsAria")}
+                className="relative shrink-0"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadNotifications > 0 && (
+                  <span className="tabular-nums absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold text-destructive-foreground">
+                    {unreadNotifications > 9 ? "9+" : unreadNotifications}
                   </span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{switchLocaleLabel}</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={cycleTheme}
-                  aria-label={t("theme.switchAria", { theme: themeLabel })}
-                >
-                  <ThemeIcon className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {t("theme.clickToSwitch", { theme: themeLabel })}
-              </TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={onOpenSettings}
-                  aria-label={t("settings.title")}
-                  aria-current={settingsPageOpen ? "page" : undefined}
-                  className={cn(
-                    settingsPageOpen &&
-                      "bg-active-surface text-primary hover:bg-active-surface hover:text-primary",
-                  )}
-                >
-                  <SlidersHorizontal className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("settings.title")}</TooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={onLogout}
-                  aria-label={t("app.signOut")}
-                  className="hover:text-destructive"
-                >
-                  <LogOut className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("app.signOut")}</TooltipContent>
-            </Tooltip>
-          </div>
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("sidebar.notifications")}</TooltipContent>
+          </Tooltip>
         </div>
       </div>
     </aside>
@@ -898,6 +843,12 @@ export function Sidebar({
           side="left"
           aria-describedby={undefined}
           onCloseAutoFocus={(event) => {
+            if (pendingAccountSettingsRef.current) {
+              pendingAccountSettingsRef.current = false;
+              event.preventDefault();
+              onOpenSettings(null);
+              return;
+            }
             if (suppressMobileCloseFocusRef.current) {
               suppressMobileCloseFocusRef.current = false;
               event.preventDefault();

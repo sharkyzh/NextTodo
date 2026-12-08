@@ -7,15 +7,24 @@ import {
 } from "react";
 import type {
   AppLocale,
+  ChangePasswordRequest,
   CreateTaskRequest,
+  DefaultSmartView,
+  ListDensity,
   NotificationDto,
   ProjectDto,
   ReorderTasksRequest,
   SmartView,
   TagDto,
+  TaskDetailsPlacement,
+  TaskDetailsWidth,
   TaskDto,
   TaskQueryParams,
+  ThemeMode,
+  ThemePalette,
+  UpdateProfileRequest,
   UpdateTaskRequest,
+  UpdateUserPreferencesRequest,
   UserDto,
   WorkspaceMemberDto,
   WorkspaceSummaryCountsDto,
@@ -31,7 +40,21 @@ import {
   resolveFocusTarget,
   restoreFocusIfLost,
 } from "@/lib/focusRestore";
-import { useTheme } from "@/lib/theme";
+import { getNextThemeMode, useTheme } from "@/lib/theme";
+import {
+  normalizeDefaultSmartView,
+  normalizeListDensity,
+  normalizeTaskDetailsPlacement,
+  normalizeTaskDetailsWidth,
+  readStoredDefaultView,
+  readStoredListDensity,
+  readStoredTaskDetailsPlacement,
+  readStoredTaskDetailsWidth,
+  writeStoredDefaultView,
+  writeStoredListDensity,
+  writeStoredTaskDetailsPlacement,
+  writeStoredTaskDetailsWidth,
+} from "@/lib/preferences";
 import { isTypingTarget } from "@/lib/taskMeta";
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
@@ -49,12 +72,14 @@ import {
 import { QuickAddBar } from "@/components/tasks/QuickAddBar";
 import { TaskListView } from "@/components/tasks/TaskListView";
 import { KanbanBoardView } from "@/components/tasks/KanbanBoardView";
-import {
-  TaskInspector,
-  type TaskDetailsPlacement,
-  type TaskDetailsWidth,
-} from "@/components/tasks/TaskInspector";
+import { TaskInspector } from "@/components/tasks/TaskInspector";
 import { SettingsPage } from "@/components/settings/SettingsPage";
+import { readLiveDesktopNotificationPermission } from "@/components/settings/sections/NotificationsSection";
+import {
+  getSettingsHash,
+  parseSettingsHash,
+  type SettingsSectionId,
+} from "@/components/settings/settingsNav";
 import {
   TeamSettingsModal,
   type TeamModalTab,
@@ -65,9 +90,6 @@ import { CommandPalette } from "@/components/overlays/CommandPalette";
 import { NotificationCenter } from "@/components/overlays/NotificationCenter";
 
 const DESKTOP_NOTIF_KEY = "nexttodo_desktop_notifications";
-const TASK_DETAILS_PLACEMENT_KEY = "nexttodo_task_details_placement";
-const TASK_DETAILS_WIDTH_KEY = "nexttodo_task_details_width";
-const SETTINGS_PAGE_HASH = "#/settings";
 
 function readStoredDisplayMode(storageKey: string): DisplayMode {
   try {
@@ -77,15 +99,82 @@ function readStoredDisplayMode(storageKey: string): DisplayMode {
   }
 }
 
-function getDesktopPermission():
-  | NotificationPermission
-  | "insecure"
-  | "unsupported" {
-  if (typeof window === "undefined") return "unsupported";
-  if (window.isSecureContext === false) return "insecure";
-  return typeof window.Notification?.requestPermission === "function"
-    ? window.Notification.permission
-    : "unsupported";
+export function reconcileMembersWithCurrentUser(
+  members: WorkspaceMemberDto[],
+  currentUser: Pick<UserDto, "id" | "displayName" | "avatarColor">,
+): WorkspaceMemberDto[] {
+  let changed = false;
+  const next = members.map((member) => {
+    if (
+      member.userId === currentUser.id &&
+      (member.displayName !== currentUser.displayName ||
+        member.avatarColor !== currentUser.avatarColor)
+    ) {
+      changed = true;
+      return {
+        ...member,
+        displayName: currentUser.displayName,
+        avatarColor: currentUser.avatarColor,
+      };
+    }
+    return member;
+  });
+  return changed ? next : members;
+}
+
+export function reconcileTaskWithCurrentUser(
+  task: TaskDto,
+  currentUser: Pick<UserDto, "id" | "displayName" | "avatarColor">,
+): TaskDto {
+  if (
+    !task.assignee ||
+    task.assignee.userId !== currentUser.id ||
+    (task.assignee.displayName === currentUser.displayName &&
+      task.assignee.avatarColor === currentUser.avatarColor)
+  ) {
+    return task;
+  }
+  return {
+    ...task,
+    assignee: {
+      ...task.assignee,
+      displayName: currentUser.displayName,
+      avatarColor: currentUser.avatarColor,
+    },
+  };
+}
+
+function isConnectedUnstyledVisible(el: HTMLElement): boolean {
+  if (el === document.body || el === document.documentElement) return false;
+  if (!el.isConnected) return false;
+  if (
+    el.hasAttribute("disabled") ||
+    el.getAttribute("aria-disabled") === "true"
+  ) {
+    return false;
+  }
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== document.documentElement) {
+    if (
+      cur.hasAttribute("hidden") ||
+      cur.hasAttribute("inert") ||
+      (cur.getAttribute("aria-hidden") === "true" &&
+        !cur.hasAttribute("data-aria-hidden"))
+    ) {
+      return false;
+    }
+    if (
+      typeof window !== "undefined" &&
+      typeof window.getComputedStyle === "function"
+    ) {
+      const style = window.getComputedStyle(cur);
+      if (style.display === "none" || style.visibility === "hidden") {
+        return false;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return true;
 }
 
 interface WorkspaceShellProps {
@@ -99,6 +188,13 @@ interface WorkspaceShellProps {
   onRefreshWorkspaces?: () => Promise<void>;
   onChangeLocale?: (nextLocale: AppLocale) => void;
   onToggleLocale?: () => void;
+  onUpdatePreferences?: (
+    patch: UpdateUserPreferencesRequest,
+  ) => boolean | void;
+  onCycleTheme?: () => void;
+  onUpdateProfile?: (patch: UpdateProfileRequest) => Promise<UserDto>;
+  onChangePassword?: (body: ChangePasswordRequest) => Promise<void>;
+  onUserUpdated?: (updatedUser: UserDto) => void;
   onLogout: () => void;
 }
 
@@ -113,12 +209,43 @@ export function WorkspaceShell({
   onRefreshWorkspaces,
   onChangeLocale,
   onToggleLocale,
+  onUpdatePreferences,
+  onCycleTheme,
+  onUpdateProfile,
+  onChangePassword,
+  onUserUpdated,
   onLogout,
 }: WorkspaceShellProps) {
   const { locale, setLocale, toggleLocale, t } = useI18n();
-  const { cycleTheme } = useTheme();
+  const { theme, setTheme, cycleTheme, setPalette } = useTheme();
   const { pushToast } = useToast();
   const isDesktopViewport = useIsDesktop();
+  const isDesktopViewportRef = useRef(isDesktopViewport);
+  isDesktopViewportRef.current = isDesktopViewport;
+
+  const [standaloneUser, setStandaloneUser] = useState<UserDto>(user);
+  const standaloneProfileFieldSeqRef = useRef({
+    displayName: 0,
+    avatarColor: 0,
+  });
+  const standaloneProfileConfirmedSeqRef = useRef({
+    displayName: 0,
+    avatarColor: 0,
+  });
+  useEffect(() => {
+    setStandaloneUser(user);
+  }, [user]);
+  useEffect(() => {
+    standaloneProfileFieldSeqRef.current = { displayName: 0, avatarColor: 0 };
+    standaloneProfileConfirmedSeqRef.current = {
+      displayName: 0,
+      avatarColor: 0,
+    };
+  }, [user.id]);
+  const effectiveUser =
+    onUserUpdated || onUpdateProfile ? user : standaloneUser;
+  const userRef = useRef<UserDto>(effectiveUser);
+  userRef.current = effectiveUser;
 
   const tRef = useRef(t);
   tRef.current = t;
@@ -127,11 +254,13 @@ export function WorkspaceShell({
     (nextLocale: AppLocale) => {
       if (onChangeLocale) {
         onChangeLocale(nextLocale);
+      } else if (onUpdatePreferences) {
+        onUpdatePreferences({ locale: nextLocale });
       } else {
         setLocale(nextLocale);
       }
     },
-    [onChangeLocale, setLocale],
+    [onChangeLocale, onUpdatePreferences, setLocale],
   );
 
   const handleLocaleToggle = useCallback(() => {
@@ -139,42 +268,112 @@ export function WorkspaceShell({
       onToggleLocale();
     } else if (onChangeLocale) {
       onChangeLocale(locale === "zh-CN" ? "en" : "zh-CN");
+    } else if (onUpdatePreferences) {
+      onUpdatePreferences({ locale: locale === "zh-CN" ? "en" : "zh-CN" });
     } else {
       toggleLocale();
     }
-  }, [onToggleLocale, onChangeLocale, locale, toggleLocale]);
+  }, [onToggleLocale, onChangeLocale, onUpdatePreferences, locale, toggleLocale]);
+
+  const handleThemeModeChange = useCallback(
+    (nextMode: ThemeMode) => {
+      if (onUpdatePreferences) {
+        onUpdatePreferences({ themeMode: nextMode });
+      } else {
+        setTheme(nextMode);
+      }
+    },
+    [onUpdatePreferences, setTheme],
+  );
+
+  const handleThemePaletteChange = useCallback(
+    (nextPalette: ThemePalette) => {
+      if (onUpdatePreferences) {
+        onUpdatePreferences({ themePalette: nextPalette });
+      } else {
+        setPalette(nextPalette);
+      }
+    },
+    [onUpdatePreferences, setPalette],
+  );
+
+  const handleCycleTheme = useCallback(() => {
+    if (onCycleTheme) {
+      onCycleTheme();
+    } else if (onUpdatePreferences) {
+      onUpdatePreferences({ themeMode: getNextThemeMode(theme) });
+    } else {
+      cycleTheme();
+    }
+  }, [onCycleTheme, onUpdatePreferences, theme, cycleTheme]);
 
   const workspaceId = activeWorkspace.id;
   const displayModeStorageKey = `nexttodo_display_mode_${workspaceId}`;
 
+  const [defaultView, setDefaultView] = useState<DefaultSmartView>(() =>
+    onUpdatePreferences
+      ? normalizeDefaultSmartView(user.defaultView)
+      : readStoredDefaultView(),
+  );
+  const defaultViewRef = useRef<DefaultSmartView>(defaultView);
+  defaultViewRef.current = defaultView;
+
   // Navigation & View state
-  const [navigation, setNavigation] = useState<NavigationSelection>({
+  const [navigation, setNavigation] = useState<NavigationSelection>(() => ({
     kind: "view",
-    view: "today",
-  });
+    view: onUpdatePreferences
+      ? normalizeDefaultSmartView(user.defaultView)
+      : readStoredDefaultView(),
+  }));
   const [settingsPageOpen, setSettingsPageOpen] = useState(
-    () => window.location.hash === SETTINGS_PAGE_HASH,
+    () => parseSettingsHash(window.location.hash).open,
+  );
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>(
+    () => parseSettingsHash(window.location.hash).section,
   );
   const [displayMode, setDisplayMode] = useState(() =>
     readStoredDisplayMode(displayModeStorageKey),
   );
   const [taskDetailsPlacement, setTaskDetailsPlacement] =
-    useState<TaskDetailsPlacement>(() => {
-      try {
-        const stored = window.localStorage.getItem(TASK_DETAILS_PLACEMENT_KEY);
-        return stored === "right" ? "right" : "center";
-      } catch {
-        return "center";
-      }
-    });
-  const [taskDetailsWidth, setTaskDetailsWidth] = useState<TaskDetailsWidth>(() => {
-    try {
-      const stored = window.localStorage.getItem(TASK_DETAILS_WIDTH_KEY);
-      return stored === "standard" ? "standard" : "wide";
-    } catch {
-      return "wide";
-    }
-  });
+    useState<TaskDetailsPlacement>(() =>
+      onUpdatePreferences
+        ? normalizeTaskDetailsPlacement(user.taskDetailsPlacement)
+        : readStoredTaskDetailsPlacement(),
+    );
+  const [taskDetailsWidth, setTaskDetailsWidth] = useState<TaskDetailsWidth>(
+    () =>
+      onUpdatePreferences
+        ? normalizeTaskDetailsWidth(user.taskDetailsWidth)
+        : readStoredTaskDetailsWidth(),
+  );
+  const [listDensity, setListDensity] = useState<ListDensity>(() =>
+    onUpdatePreferences
+      ? normalizeListDensity(user.listDensity)
+      : readStoredListDensity(),
+  );
+
+  // Keep synced preference state aligned when App updates or rolls back user preferences
+  useEffect(() => {
+    if (!onUpdatePreferences) return;
+    setTaskDetailsPlacement(
+      normalizeTaskDetailsPlacement(user.taskDetailsPlacement),
+    );
+  }, [onUpdatePreferences, user.taskDetailsPlacement]);
+
+  useEffect(() => {
+    if (!onUpdatePreferences) return;
+    setTaskDetailsWidth(normalizeTaskDetailsWidth(user.taskDetailsWidth));
+  }, [onUpdatePreferences, user.taskDetailsWidth]);
+
+  useEffect(() => {
+    if (!onUpdatePreferences) return;
+    setListDensity(normalizeListDensity(user.listDensity));
+  }, [onUpdatePreferences, user.listDensity]);
+
+  useEffect(() => {
+    if (!onUpdatePreferences) return;
+    setDefaultView(normalizeDefaultSmartView(user.defaultView));
+  }, [onUpdatePreferences, user.defaultView]);
   const [filters, setFilters] = useState<TaskFilters>({
     ...EMPTY_TASK_FILTERS,
   });
@@ -197,8 +396,9 @@ export function WorkspaceShell({
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [desktopPermission, setDesktopPermission] =
-    useState(getDesktopPermission);
+  const [desktopPermission, setDesktopPermission] = useState(
+    readLiveDesktopNotificationPermission,
+  );
   const [desktopNotifEnabled, setDesktopNotifEnabled] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(DESKTOP_NOTIF_KEY) === "true";
@@ -236,6 +436,12 @@ export function WorkspaceShell({
   const headerExpandSidebarRef = useRef<HTMLButtonElement | null>(null);
   const settingsExpandSidebarRef = useRef<HTMLButtonElement | null>(null);
   const commandPaletteOpenerRef = useRef<HTMLElement | null>(null);
+  const settingsReturnFocusRef = useRef<{
+    element: HTMLElement | null;
+    wasDesktop: boolean;
+  } | null>(null);
+  const [settingsFocusSeq, setSettingsFocusSeq] = useState(0);
+  const wasSettingsOpenRef = useRef(settingsPageOpen);
   const notificationReturnFocusRef = useRef<HTMLElement | null>(null);
   const teamModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const projectModalReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -324,7 +530,9 @@ export function WorkspaceShell({
 
   useEffect(() => {
     const syncPage = () => {
-      setSettingsPageOpen(window.location.hash === SETTINGS_PAGE_HASH);
+      const parsed = parseSettingsHash(window.location.hash);
+      setSettingsPageOpen(parsed.open);
+      setSettingsSection(parsed.section);
       setMobileSidebarOpen(false);
     };
     window.addEventListener("popstate", syncPage);
@@ -336,20 +544,68 @@ export function WorkspaceShell({
   }, []);
 
   const showTaskPage = useCallback(() => {
-    if (window.location.hash !== SETTINGS_PAGE_HASH) return;
+    if (!parseSettingsHash(window.location.hash).open) {
+      setSettingsPageOpen(false);
+      return;
+    }
     const { pathname, search } = window.location;
     window.history.replaceState(null, "", `${pathname}${search}`);
     setSettingsPageOpen(false);
     setMobileSidebarOpen(false);
   }, []);
 
-  const openSettingsPage = () => {
-    if (window.location.hash !== SETTINGS_PAGE_HASH) {
-      window.history.pushState({ nexttodoFromTasks: true }, "", SETTINGS_PAGE_HASH);
-      setSettingsPageOpen(true);
-    }
-    setMobileSidebarOpen(false);
-  };
+  const openSettingsPage = useCallback(
+    (
+      section?: SettingsSectionId,
+      explicitReturnFocus?: HTMLElement | null,
+    ) => {
+      const current = parseSettingsHash(window.location.hash);
+      const nextSection = section ?? "profile";
+      const targetHash = getSettingsHash(section);
+      if (!current.open) {
+        const active =
+          typeof document !== "undefined" ? document.activeElement : null;
+        const capturedOpener =
+          explicitReturnFocus !== undefined
+            ? explicitReturnFocus
+            : active instanceof HTMLElement &&
+                active !== document.body &&
+                active !== document.documentElement
+              ? active
+              : null;
+        settingsReturnFocusRef.current = {
+          element: capturedOpener,
+          wasDesktop: isDesktopViewportRef.current,
+        };
+        window.history.pushState({ nexttodoFromTasks: true }, "", targetHash);
+        setSettingsPageOpen(true);
+        setSettingsSection(nextSection);
+      } else if (section && window.location.hash !== targetHash) {
+        window.history.replaceState(window.history.state, "", targetHash);
+        setSettingsSection(section);
+      }
+      setSettingsFocusSeq((seq) => seq + 1);
+      if (nextSection === "notifications") {
+        setDesktopPermission(readLiveDesktopNotificationPermission());
+      }
+      setMobileSidebarOpen(false);
+    },
+    [],
+  );
+
+  const handleSelectSettingsSection = useCallback(
+    (section: SettingsSectionId) => {
+      const targetHash = getSettingsHash(section);
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState(window.history.state, "", targetHash);
+      }
+      setSettingsSection(section);
+      if (section === "notifications") {
+        setDesktopPermission(readLiveDesktopNotificationPermission());
+      }
+    },
+    [],
+  );
 
   const returnToTasks = () => {
     if (window.history.state?.nexttodoFromTasks === true) {
@@ -381,23 +637,166 @@ export function WorkspaceShell({
     [displayModeStorageKey, navigation.kind],
   );
 
-  const handleTaskDetailsPlacementChange = (placement: TaskDetailsPlacement) => {
-    setTaskDetailsPlacement(placement);
-    try {
-      window.localStorage.setItem(TASK_DETAILS_PLACEMENT_KEY, placement);
-    } catch {
-      // ignore storage errors
-    }
-  };
+  const handleTaskDetailsPlacementChange = useCallback(
+    (placement: TaskDetailsPlacement) => {
+      if (onUpdatePreferences) {
+        const accepted = onUpdatePreferences({
+          taskDetailsPlacement: placement,
+        });
+        if (accepted === false) return;
+      }
+      setTaskDetailsPlacement(placement);
+      writeStoredTaskDetailsPlacement(placement);
+    },
+    [onUpdatePreferences],
+  );
 
-  const handleTaskDetailsWidthChange = (width: TaskDetailsWidth) => {
-    setTaskDetailsWidth(width);
-    try {
-      window.localStorage.setItem(TASK_DETAILS_WIDTH_KEY, width);
-    } catch {
-      // ignore storage errors
-    }
-  };
+  const handleTaskDetailsWidthChange = useCallback(
+    (width: TaskDetailsWidth) => {
+      if (onUpdatePreferences) {
+        const accepted = onUpdatePreferences({ taskDetailsWidth: width });
+        if (accepted === false) return;
+      }
+      setTaskDetailsWidth(width);
+      writeStoredTaskDetailsWidth(width);
+    },
+    [onUpdatePreferences],
+  );
+
+  const handleListDensityChange = useCallback(
+    (density: ListDensity) => {
+      if (onUpdatePreferences) {
+        const accepted = onUpdatePreferences({ listDensity: density });
+        if (accepted === false) return;
+      }
+      setListDensity(density);
+      writeStoredListDensity(density);
+    },
+    [onUpdatePreferences],
+  );
+
+  const handleDefaultViewChange = useCallback(
+    (view: DefaultSmartView) => {
+      if (onUpdatePreferences) {
+        const accepted = onUpdatePreferences({ defaultView: view });
+        if (accepted === false) return;
+      }
+      setDefaultView(view);
+      writeStoredDefaultView(view);
+    },
+    [onUpdatePreferences],
+  );
+
+  const syncCurrentUserProfileLocally = useCallback(
+    (updatedUser: Pick<UserDto, "id" | "displayName" | "avatarColor">) => {
+      if (userRef.current.id === updatedUser.id) {
+        userRef.current = {
+          ...userRef.current,
+          displayName: updatedUser.displayName,
+          avatarColor: updatedUser.avatarColor,
+        };
+      }
+      setMembers((prev) =>
+        reconcileMembersWithCurrentUser(prev, updatedUser),
+      );
+      setTasks((prev) => {
+        let changed = false;
+        const next = prev.map((task) => {
+          const reconciled = reconcileTaskWithCurrentUser(task, updatedUser);
+          if (reconciled !== task) changed = true;
+          return reconciled;
+        });
+        return changed ? next : prev;
+      });
+      setDetachedSelectedTask((prev) =>
+        prev ? reconcileTaskWithCurrentUser(prev, updatedUser) : prev,
+      );
+    },
+    [],
+  );
+
+  useEffect(() => {
+    syncCurrentUserProfileLocally(effectiveUser);
+  }, [
+    effectiveUser.id,
+    effectiveUser.displayName,
+    effectiveUser.avatarColor,
+    syncCurrentUserProfileLocally,
+  ]);
+
+  const handleUserUpdated = useCallback(
+    (updatedUser: UserDto) => {
+      onUserUpdated?.(updatedUser);
+      if (!onUserUpdated && !onUpdateProfile) {
+        setStandaloneUser((prev) =>
+          prev.id === updatedUser.id
+            ? {
+                ...prev,
+                displayName: updatedUser.displayName,
+                avatarColor: updatedUser.avatarColor,
+              }
+            : prev,
+        );
+      }
+      syncCurrentUserProfileLocally(updatedUser);
+    },
+    [onUserUpdated, onUpdateProfile, syncCurrentUserProfileLocally],
+  );
+
+  const handleUpdateProfile = useCallback(
+    async (patch: UpdateProfileRequest): Promise<UserDto> => {
+      if (onUpdateProfile) {
+        const updated = await onUpdateProfile(patch);
+        if (isMountedRef.current) {
+          syncCurrentUserProfileLocally(updated);
+        }
+        return updated;
+      }
+
+      const expectedUserId = userRef.current.id;
+      const sentDisplayNameSeq =
+        patch.displayName !== undefined
+          ? ++standaloneProfileFieldSeqRef.current.displayName
+          : null;
+      const sentAvatarColorSeq =
+        patch.avatarColor !== undefined
+          ? ++standaloneProfileFieldSeqRef.current.avatarColor
+          : null;
+
+      const updated = await api.auth.updateProfile(patch);
+      if (!isMountedRef.current || userRef.current.id !== expectedUserId) {
+        return updated;
+      }
+
+      const profilePatch: Partial<Pick<UserDto, "displayName" | "avatarColor">> =
+        {};
+      if (
+        sentDisplayNameSeq !== null &&
+        sentDisplayNameSeq > standaloneProfileConfirmedSeqRef.current.displayName
+      ) {
+        standaloneProfileConfirmedSeqRef.current.displayName =
+          sentDisplayNameSeq;
+        profilePatch.displayName = updated.displayName;
+      }
+      if (
+        sentAvatarColorSeq !== null &&
+        sentAvatarColorSeq > standaloneProfileConfirmedSeqRef.current.avatarColor
+      ) {
+        standaloneProfileConfirmedSeqRef.current.avatarColor =
+          sentAvatarColorSeq;
+        profilePatch.avatarColor = updated.avatarColor;
+      }
+
+      const nextUser: UserDto = {
+        ...userRef.current,
+        ...profilePatch,
+      };
+      userRef.current = nextUser;
+      handleUserUpdated(nextUser);
+      return nextUser;
+    },
+    [onUpdateProfile, syncCurrentUserProfileLocally, handleUserUpdated],
+  );
 
   // Reset per-workspace state if workspaceId ever changes without remounting
   useEffect(() => {
@@ -407,7 +806,7 @@ export function WorkspaceShell({
     metadataAbortRef.current?.abort();
     countsAbortRef.current?.abort();
     notificationsAbortRef.current?.abort();
-    setNavigation({ kind: "view", view: "today" });
+    setNavigation({ kind: "view", view: defaultViewRef.current });
     setDisplayMode(readStoredDisplayMode(displayModeStorageKey));
     setFilters({ ...EMPTY_TASK_FILTERS });
     setSelectedTaskId(null);
@@ -442,7 +841,9 @@ export function WorkspaceShell({
       setSummary(summaryRes);
       setProjects(projectsRes.items);
       setTags(tagsRes.items);
-      setMembers(membersRes.items);
+      setMembers(
+        reconcileMembersWithCurrentUser(membersRes.items, userRef.current),
+      );
       setUnreadCount(summaryRes.unreadNotificationCount);
     } catch (err) {
       if (
@@ -527,7 +928,11 @@ export function WorkspaceShell({
         ) {
           return;
         }
-        setTasks(res.items);
+        setTasks(
+          res.items.map((item) =>
+            reconcileTaskWithCurrentUser(item, userRef.current),
+          ),
+        );
       } catch (err) {
         if (
           !isMountedRef.current ||
@@ -550,7 +955,7 @@ export function WorkspaceShell({
   );
 
   const pollNotifications = useCallback(async () => {
-    setDesktopPermission(getDesktopPermission());
+    setDesktopPermission(readLiveDesktopNotificationPermission());
     notificationsAbortRef.current?.abort();
     const controller = new AbortController();
     notificationsAbortRef.current = controller;
@@ -573,7 +978,8 @@ export function WorkspaceShell({
       setUnreadCount(res.unreadCount);
 
       const canFireDesktop =
-        desktopNotifEnabled && getDesktopPermission() === "granted";
+        desktopNotifEnabled &&
+        readLiveDesktopNotificationPermission() === "granted";
 
       if (!notificationsInitializedRef.current) {
         // Seed initial seen IDs so page load does not spam old unread reminders
@@ -638,6 +1044,74 @@ export function WorkspaceShell({
       notificationsAbortRef.current?.abort();
     };
   }, [pollNotifications]);
+
+  // Subscribe to browser Permissions API changes + tab visibility for immediate notification permission reactivity
+  useEffect(() => {
+    const syncPermission = () => {
+      if (isMountedRef.current) {
+        setDesktopPermission(readLiveDesktopNotificationPermission());
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        syncPermission();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    let cancelled = false;
+    let permissionStatus: PermissionStatus | null = null;
+    const handlePermissionChange = () => {
+      if (!cancelled) {
+        syncPermission();
+      }
+    };
+
+    const permissionsApi =
+      typeof navigator !== "undefined" ? navigator.permissions : undefined;
+    if (typeof permissionsApi?.query === "function") {
+      void Promise.resolve(
+        permissionsApi.query({ name: "notifications" as PermissionName }),
+      )
+        .then((status) => {
+          if (cancelled || !status) return;
+          permissionStatus = status;
+          syncPermission();
+          if (typeof status.addEventListener === "function") {
+            status.addEventListener("change", handlePermissionChange);
+          }
+          try {
+            status.onchange = handlePermissionChange;
+          } catch {
+            // some mocked PermissionStatus objects may have a read-only onchange property
+          }
+        })
+        .catch(() => {
+          // Permissions API unsupported or rejected for "notifications"
+        });
+    }
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (permissionStatus) {
+        if (typeof permissionStatus.removeEventListener === "function") {
+          permissionStatus.removeEventListener(
+            "change",
+            handlePermissionChange,
+          );
+        }
+        try {
+          if (permissionStatus.onchange === handlePermissionChange) {
+            permissionStatus.onchange = null;
+          }
+        } catch {
+          // ignore read-only onchange
+        }
+      }
+    };
+  }, []);
 
   const focusQuickAddInput = useCallback(() => {
     if (quickAddRef.current && quickAddRef.current.isConnected) {
@@ -760,6 +1234,10 @@ export function WorkspaceShell({
           return;
         }
 
+        if (settingsPageOpen && isTypingTarget(e.target)) {
+          return;
+        }
+
         if (hasOpenOverlayLayer()) {
           return;
         }
@@ -848,7 +1326,9 @@ export function WorkspaceShell({
           label: tRef.current("workspace.viewNext"),
           onClick: () => {
             showTaskPage();
-            setDetachedSelectedTask(spawned);
+            setDetachedSelectedTask(
+              reconcileTaskWithCurrentUser(spawned, userRef.current),
+            );
             setSelectedTaskId(spawned.id);
           },
         },
@@ -858,16 +1338,22 @@ export function WorkspaceShell({
   );
 
   const syncUpdatedTaskLocally = useCallback((updated: TaskDto) => {
-    setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    const reconciled = reconcileTaskWithCurrentUser(updated, userRef.current);
+    setTasks((prev) =>
+      prev.map((t) => (t.id === reconciled.id ? reconciled : t)),
+    );
     setDetachedSelectedTask((prev) =>
-      prev && prev.id === updated.id ? updated : prev,
+      prev && prev.id === reconciled.id ? reconciled : prev,
     );
   }, []);
 
   const refreshDetachedTask = useCallback(
     async (taskId: string) => {
       try {
-        const fresh = await api.tasks.get(workspaceId, taskId);
+        const fresh = reconcileTaskWithCurrentUser(
+          await api.tasks.get(workspaceId, taskId),
+          userRef.current,
+        );
         if (!isMountedRef.current) return;
         setDetachedSelectedTask((prev) =>
           prev && prev.id === taskId ? fresh : prev,
@@ -889,8 +1375,17 @@ export function WorkspaceShell({
     ) => {
       if (!isMountedRef.current) return;
       if (mutationSeqRef.current === mutationSeq) {
-        setTasks(previousTasks);
-        setDetachedSelectedTask(previousDetached);
+        const currentUser = userRef.current;
+        setTasks(
+          previousTasks.map((t) =>
+            reconcileTaskWithCurrentUser(t, currentUser),
+          ),
+        );
+        setDetachedSelectedTask(
+          previousDetached
+            ? reconcileTaskWithCurrentUser(previousDetached, currentUser)
+            : null,
+        );
         if (restoreSelection) {
           setSelectedTaskId(restoreSelection.selectedTaskId);
         }
@@ -911,7 +1406,10 @@ export function WorkspaceShell({
     async (req: CreateTaskRequest) => {
       mutationSeqRef.current++;
       try {
-        const created = await api.tasks.create(workspaceId, req);
+        const created = reconcileTaskWithCurrentUser(
+          await api.tasks.create(workspaceId, req),
+          userRef.current,
+        );
         if (!isMountedRef.current) return;
         setTasks((prev) => [...prev, created]);
         void refreshCountsAndProjects();
@@ -1420,12 +1918,12 @@ export function WorkspaceShell({
   const handleToggleDesktopNotifications = useCallback(async () => {
     const enable = !desktopNotifEnabled || desktopPermission !== "granted";
     if (enable) {
-      let permission = getDesktopPermission();
+      let permission = readLiveDesktopNotificationPermission();
       if (permission === "default") {
         try {
           permission = await window.Notification.requestPermission();
         } catch {
-          permission = getDesktopPermission();
+          permission = readLiveDesktopNotificationPermission();
         }
         if (!isMountedRef.current) return;
       }
@@ -1568,7 +2066,10 @@ export function WorkspaceShell({
       }
 
       try {
-        const fullTask = await api.tasks.get(workspaceId, notification.taskId);
+        const fullTask = reconcileTaskWithCurrentUser(
+          await api.tasks.get(workspaceId, notification.taskId),
+          userRef.current,
+        );
         if (!isMountedRef.current) return;
         showTaskPage();
         setDetachedSelectedTask(fullTask);
@@ -1593,28 +2094,73 @@ export function WorkspaceShell({
     ],
   );
 
-  const getActiveSidebarTrigger = (
-    selector: string,
-    matchAttr?: { name: string; value: string },
-  ): HTMLElement | null => {
-    const surface = mobileSidebarOpen
-      ? '[data-sidebar-surface="mobile"]'
-      : isDesktopViewport
-        ? '[data-sidebar-surface="desktop"]'
+  const getActiveSidebarTrigger = useCallback(
+    (
+      selector: string,
+      matchAttr?: { name: string; value: string },
+    ): HTMLElement | null => {
+      const surface = mobileSidebarOpen
+        ? '[data-sidebar-surface="mobile"]'
+        : isDesktopViewport
+          ? '[data-sidebar-surface="desktop"]'
+          : null;
+      if (surface) {
+        const scoped = queryLiveSidebarTrigger(
+          `${surface} ${selector}`,
+          matchAttr,
+        );
+        if (scoped) return scoped;
+      }
+      return isDesktopViewport
+        ? queryLiveSidebarTrigger(selector, matchAttr)
         : null;
-    if (surface) {
-      const scoped = queryLiveSidebarTrigger(`${surface} ${selector}`, matchAttr);
-      if (scoped) return scoped;
+    },
+    [mobileSidebarOpen, isDesktopViewport],
+  );
+
+  // Restore focus cleanly to a live task-view control when leaving Settings (including CommandPalette -> Settings -> Back)
+  useEffect(() => {
+    const wasOpen = wasSettingsOpenRef.current;
+    wasSettingsOpenRef.current = settingsPageOpen;
+    if (!wasOpen || settingsPageOpen || pendingQuickAddFocusRef.current) {
+      return;
     }
-    return isDesktopViewport
-      ? queryLiveSidebarTrigger(selector, matchAttr)
-      : null;
-  };
+
+    const saved = settingsReturnFocusRef.current;
+    settingsReturnFocusRef.current = null;
+
+    if (typeof document === "undefined") return;
+    const active = document.activeElement;
+    if (active !== document.body && active !== document.documentElement) {
+      return;
+    }
+    if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      return;
+    }
+
+    const savedEl = saved?.element ?? null;
+    if (
+      savedEl &&
+      (isFocusableLiveElement(savedEl) ||
+        (saved?.wasDesktop === isDesktopViewport &&
+          isConnectedUnstyledVisible(savedEl)))
+    ) {
+      savedEl.focus({ preventScroll: true });
+      return;
+    }
+
+    const fallback = resolveFocusTarget([
+      () => getActiveSidebarTrigger('[data-sidebar-trigger="account-menu"]'),
+      () => headerExpandSidebarRef.current,
+      () => headerMobileMenuRef.current,
+    ]);
+    fallback?.focus({ preventScroll: true });
+  }, [settingsPageOpen, isDesktopViewport, getActiveSidebarTrigger]);
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
       <Sidebar
-        user={user}
+        user={effectiveUser}
         workspaces={workspaces}
         activeWorkspace={activeWorkspace}
         summary={summary}
@@ -1654,7 +2200,9 @@ export function WorkspaceShell({
           setNotificationsOpen(true);
           void pollNotifications();
         }}
-        onOpenSettings={openSettingsPage}
+        onOpenSettings={(returnFocusTo) =>
+          openSettingsPage(undefined, returnFocusTo)
+        }
         onOpenTeamModal={(tab) => {
           teamModalReturnFocusRef.current =
             tab === "general"
@@ -1693,8 +2241,6 @@ export function WorkspaceShell({
           setTagModal({ open: true, editing: tag });
         }}
         onDeleteTag={(t) => void handleDeleteTag(t)}
-        onChangeLocale={handleLocaleChange}
-        onToggleLocale={handleLocaleToggle}
         onLogout={onLogout}
       />
 
@@ -1746,7 +2292,7 @@ export function WorkspaceShell({
           )}
 
           {displayMode === "list" ? (
-            <div className="mx-auto max-w-3xl">
+            <div className="mx-auto max-w-4xl">
               {!(
                 navigation.kind === "view" && navigation.view === "completed"
               ) && (
@@ -1766,6 +2312,7 @@ export function WorkspaceShell({
                 selectedTaskId={selectedTaskId}
                 hasActiveFilters={hasActiveFilters}
                 loading={tasksLoading}
+                density={listDensity}
                 onSelectTask={(id) => setSelectedTaskId(id)}
                 onChangeTaskStatus={(id, status) =>
                   void handlePatchTask(id, { status })
@@ -1796,12 +2343,57 @@ export function WorkspaceShell({
 
       {settingsPageOpen && (
         <SettingsPage
+          activeSection={settingsSection}
+          onSelectSection={handleSelectSettingsSection}
+          focusHeadingSeq={settingsFocusSeq}
+          restoreFocusOnUnmount={false}
+          user={effectiveUser}
+          workspaces={workspaces}
+          activeWorkspace={activeWorkspace}
           taskDetailsPlacement={taskDetailsPlacement}
           taskDetailsWidth={taskDetailsWidth}
+          listDensity={listDensity}
+          defaultView={defaultView}
+          desktopNotifEnabled={desktopNotifEnabled}
+          desktopNotifSupported={
+            desktopPermission !== "unsupported" &&
+            desktopPermission !== "insecure"
+          }
+          desktopNotifPermission={desktopPermission}
+          unreadNotifications={unreadCount}
           sidebarCollapsedDesktop={desktopSidebarCollapsed}
+          onChangeThemeMode={handleThemeModeChange}
+          onChangeThemePalette={handleThemePaletteChange}
           onChangeTaskDetailsPlacement={handleTaskDetailsPlacementChange}
           onChangeTaskDetailsWidth={handleTaskDetailsWidthChange}
+          onChangeListDensity={handleListDensityChange}
+          onChangeDefaultView={handleDefaultViewChange}
           onChangeLocale={handleLocaleChange}
+          onUpdateProfile={handleUpdateProfile}
+          onChangePassword={onChangePassword}
+          onUserUpdated={handleUserUpdated}
+          onLogout={onLogout}
+          onToggleDesktopNotifications={handleToggleDesktopNotifications}
+          onDesktopPermissionChange={setDesktopPermission}
+          onOpenNotifications={() => {
+            const active = document.activeElement;
+            notificationReturnFocusRef.current = isFocusableLiveElement(active)
+              ? active
+              : null;
+            setNotificationsOpen(true);
+            void pollNotifications();
+          }}
+          onSelectWorkspace={(id) => {
+            showTaskPage();
+            onSelectWorkspace(id);
+          }}
+          onOpenTeamModal={(tab) => {
+            const active = document.activeElement;
+            teamModalReturnFocusRef.current = isFocusableLiveElement(active)
+              ? active
+              : null;
+            setTeamModal({ open: true, tab });
+          }}
           onBack={returnToTasks}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
@@ -1817,7 +2409,7 @@ export function WorkspaceShell({
           task={selectedTask}
           placement={taskDetailsPlacement}
           width={taskDetailsWidth}
-          user={user}
+          user={effectiveUser}
           workspaceRole={activeWorkspace.role}
           projects={projects}
           tags={tags}
@@ -1850,7 +2442,9 @@ export function WorkspaceShell({
         onClose={() => setCommandPaletteOpen(false)}
         onSelectTask={(task) => {
           showTaskPage();
-          setDetachedSelectedTask(task);
+          setDetachedSelectedTask(
+            reconcileTaskWithCurrentUser(task, userRef.current),
+          );
           setSelectedTaskId(task.id);
         }}
         onSelectNavigation={navigateToTasks}
@@ -1860,8 +2454,12 @@ export function WorkspaceShell({
           showTaskPage();
           handleChangeDisplayMode(displayMode === "list" ? "board" : "list");
         }}
-        onCycleTheme={cycleTheme}
+        onCycleTheme={handleCycleTheme}
         onToggleLanguage={handleLocaleToggle}
+        onOpenSettings={() =>
+          openSettingsPage(undefined, commandPaletteOpenerRef.current)
+        }
+        onSettingsFocus={() => setSettingsFocusSeq((seq) => seq + 1)}
         onOpenTeamSettings={() => {
           teamModalReturnFocusRef.current = commandPaletteOpenerRef.current;
           setTeamModal({ open: true, tab: "general" });
@@ -1896,7 +2494,7 @@ export function WorkspaceShell({
       <TeamSettingsModal
         open={teamModal.open}
         initialTab={teamModal.tab}
-        user={user}
+        user={effectiveUser}
         workspace={activeWorkspace}
         members={members}
         returnFocusTo={() =>
@@ -1911,11 +2509,17 @@ export function WorkspaceShell({
         }
         onClose={() => setTeamModal((prev) => ({ ...prev, open: false }))}
         onWorkspaceUpdated={onWorkspaceUpdated}
-        onWorkspaceCreatedOrJoined={onWorkspaceCreatedOrJoined}
+        onWorkspaceCreatedOrJoined={(ws) => {
+          showTaskPage();
+          onWorkspaceCreatedOrJoined(ws);
+        }}
         onLeftWorkspace={onLeftWorkspace}
         onRefreshWorkspaces={onRefreshWorkspaces}
         onMembersChanged={handleMembersChanged}
-        onChangeLocale={handleLocaleChange}
+        onOpenSettings={(section) =>
+          openSettingsPage(section, teamModalReturnFocusRef.current)
+        }
+        onSettingsFocus={() => setSettingsFocusSeq((seq) => seq + 1)}
       />
 
       <ProjectModal

@@ -1,5 +1,6 @@
 import type {
   AuthResponse,
+  ChangePasswordRequest,
   CreateProjectRequest,
   CreateSubtaskRequest,
   CreateTagRequest,
@@ -24,6 +25,7 @@ import type {
   TaskMutationResponse,
   TaskQueryParams,
   UpdateMemberRoleRequest,
+  UpdateProfileRequest,
   UpdateProjectRequest,
   UpdateSubtaskRequest,
   UpdateTagRequest,
@@ -70,6 +72,26 @@ export const api = {
     ) =>
       apiRequest<UserDto>("/auth/me/preferences", {
         method: "PATCH",
+        body,
+        signal: options?.signal,
+        skipAuthExpired: options?.skipAuthExpired,
+      }),
+    updateProfile: (
+      body: UpdateProfileRequest,
+      options?: { signal?: AbortSignal; skipAuthExpired?: boolean },
+    ) =>
+      apiRequest<UserDto>("/auth/me/profile", {
+        method: "PATCH",
+        body,
+        signal: options?.signal,
+        skipAuthExpired: options?.skipAuthExpired,
+      }),
+    changePassword: (
+      body: ChangePasswordRequest,
+      options?: { signal?: AbortSignal; skipAuthExpired?: boolean },
+    ) =>
+      apiRequest<void>("/auth/me/password", {
+        method: "POST",
         body,
         signal: options?.signal,
         skipAuthExpired: options?.skipAuthExpired,

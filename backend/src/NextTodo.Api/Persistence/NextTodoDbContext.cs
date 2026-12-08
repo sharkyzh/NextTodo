@@ -31,6 +31,12 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
             entity.Property(u => u.DisplayName).IsRequired().HasMaxLength(100);
             entity.Property(u => u.AvatarColor).IsRequired().HasMaxLength(32);
             entity.Property(u => u.Locale).IsRequired().HasMaxLength(16).HasDefaultValue("zh-CN");
+            entity.Property(u => u.ThemeMode).IsRequired().HasMaxLength(16).HasDefaultValue("system");
+            entity.Property(u => u.ThemePalette).IsRequired().HasMaxLength(16).HasDefaultValue("indigo");
+            entity.Property(u => u.TaskDetailsPlacement).IsRequired().HasMaxLength(16).HasDefaultValue("center");
+            entity.Property(u => u.TaskDetailsWidth).IsRequired().HasMaxLength(16).HasDefaultValue("wide");
+            entity.Property(u => u.ListDensity).IsRequired().HasMaxLength(16).HasDefaultValue("comfortable");
+            entity.Property(u => u.DefaultView).IsRequired().HasMaxLength(16).HasDefaultValue("today");
             entity.Property(u => u.PasswordHash).IsRequired();
             entity.HasIndex(u => u.Email).IsUnique();
         });

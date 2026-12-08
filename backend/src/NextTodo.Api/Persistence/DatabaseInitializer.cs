@@ -86,6 +86,30 @@ public static class DatabaseInitializer
         {
             await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "Locale" TEXT NOT NULL DEFAULT 'zh-CN';""", ct);
         }
+        if (!userColumns.Contains("ThemeMode"))
+        {
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "ThemeMode" TEXT NOT NULL DEFAULT 'system';""", ct);
+        }
+        if (!userColumns.Contains("ThemePalette"))
+        {
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "ThemePalette" TEXT NOT NULL DEFAULT 'indigo';""", ct);
+        }
+        if (!userColumns.Contains("TaskDetailsPlacement"))
+        {
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "TaskDetailsPlacement" TEXT NOT NULL DEFAULT 'center';""", ct);
+        }
+        if (!userColumns.Contains("TaskDetailsWidth"))
+        {
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "TaskDetailsWidth" TEXT NOT NULL DEFAULT 'wide';""", ct);
+        }
+        if (!userColumns.Contains("ListDensity"))
+        {
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "ListDensity" TEXT NOT NULL DEFAULT 'comfortable';""", ct);
+        }
+        if (!userColumns.Contains("DefaultView"))
+        {
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "DefaultView" TEXT NOT NULL DEFAULT 'today';""", ct);
+        }
 
         var notificationColumns = await ReadColumnNamesAsync(db, "PRAGMA table_info('Notifications');", ct);
         if (!notificationColumns.Contains("ActorDisplayName"))

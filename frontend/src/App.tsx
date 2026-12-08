@@ -3,6 +3,10 @@ import {
   DEFAULT_LOCALE,
   type AppLocale,
   type AuthResponse,
+  type ChangePasswordRequest,
+  type ThemeMode,
+  type UpdateProfileRequest,
+  type UpdateUserPreferencesRequest,
   type UserDto,
   type WorkspaceSummaryDto,
 } from "@contracts/api";
@@ -19,6 +23,7 @@ import {
 } from "lucide-react";
 import { api } from "@/api/endpoints";
 import {
+  advanceAuthSessionGeneration,
   ApiError,
   getErrorMessage,
   isAbortError,
@@ -26,12 +31,20 @@ import {
 } from "@/api/client";
 import {
   I18nProvider,
-  isAppLocale,
   translate,
   useI18n,
 } from "@/lib/i18n";
+import {
+  extractUserPreferences,
+  writeStoredWorkspacePreferences,
+  type SyncedUserPreferences,
+} from "@/lib/preferences";
 import { truncateUtf16Safe } from "@/lib/taskMeta";
-import { ThemeProvider, useTheme } from "@/lib/theme";
+import {
+  getNextThemeMode,
+  ThemeProvider,
+  useTheme,
+} from "@/lib/theme";
 import { ToastProvider, useToast } from "@/components/ui/ToastProvider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,6 +59,39 @@ import { AuthView } from "@/components/auth/AuthView";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 
 const LAST_WORKSPACE_KEY = "nexttodo_workspace_id";
+
+type PrefKey = keyof SyncedUserPreferences;
+type PrefEditSeqMap = Record<PrefKey, number>;
+
+const SYNCED_PREF_KEYS: readonly PrefKey[] = [
+  "locale",
+  "themeMode",
+  "themePalette",
+  "taskDetailsPlacement",
+  "taskDetailsWidth",
+  "listDensity",
+  "defaultView",
+];
+
+function createZeroPrefEditSeqs(): PrefEditSeqMap {
+  return {
+    locale: 0,
+    themeMode: 0,
+    themePalette: 0,
+    taskDetailsPlacement: 0,
+    taskDetailsWidth: 0,
+    listDensity: 0,
+    defaultView: 0,
+  };
+}
+
+function assignPrefField<K extends keyof SyncedUserPreferences>(
+  target: Partial<SyncedUserPreferences>,
+  key: K,
+  value: SyncedUserPreferences[K],
+): void {
+  target[key] = value;
+}
 
 function readStoredWorkspaceId(): string | null {
   try {
@@ -71,23 +117,39 @@ function clearStoredWorkspaceId(): void {
   }
 }
 
-function formatLocaleSaveErrorDescription(
+function formatPreferencesSaveErrorDescription(
   err: unknown,
-  rollbackLocale: AppLocale,
+  toastLocale: AppLocale,
+  isLocaleOnly: boolean,
 ): string {
   if (err instanceof ApiError) {
     switch (err.code) {
       case "NETWORK_ERROR":
-        return translate(rollbackLocale, "language.saveErrorNetwork");
+        return translate(toastLocale, "language.saveErrorNetwork");
       case "VALIDATION_ERROR":
-        return translate(rollbackLocale, "language.saveErrorValidation");
+        return translate(
+          toastLocale,
+          isLocaleOnly
+            ? "language.saveErrorValidation"
+            : "settings.preferencesSaveErrorValidation",
+        );
       case "CSRF_HEADER_MISSING":
-        return translate(rollbackLocale, "language.saveErrorCsrf");
+        return translate(toastLocale, "language.saveErrorCsrf");
       default:
-        return translate(rollbackLocale, "language.saveErrorGeneric");
+        return translate(
+          toastLocale,
+          isLocaleOnly
+            ? "language.saveErrorGeneric"
+            : "settings.preferencesSaveErrorGeneric",
+        );
     }
   }
-  return translate(rollbackLocale, "language.saveErrorGeneric");
+  return translate(
+    toastLocale,
+    isLocaleOnly
+      ? "language.saveErrorGeneric"
+      : "settings.preferencesSaveErrorGeneric",
+  );
 }
 
 function formatLogoutErrorDescription(
@@ -112,7 +174,7 @@ function formatLogoutErrorDescription(
 
 function AppContent() {
   const { locale, setLocale, t } = useI18n();
-  const { theme, cycleTheme } = useTheme();
+  const { theme, setTheme, setPalette, hydrateTheme } = useTheme();
   const { pushToast } = useToast();
   const [bootstrapping, setBootstrapping] = useState(true);
   const [user, setUser] = useState<UserDto | null>(null);
@@ -132,12 +194,21 @@ function AppContent() {
   userRef.current = user;
   const localeRef = useRef<AppLocale>(locale);
   localeRef.current = locale;
+  const themeModeRef = useRef<ThemeMode>(theme);
+  themeModeRef.current = theme;
   const loggingOutRef = useRef(false);
-  const confirmedUserLocaleRef = useRef<AppLocale | null>(null);
-  const desiredLocaleRef = useRef<AppLocale | null>(null);
-  const localeSyncInFlightRef = useRef(false);
-  const localeSyncLoopGenRef = useRef<number | null>(null);
-  const localeAbortControllerRef = useRef<AbortController | null>(null);
+  const confirmedPrefsRef = useRef<SyncedUserPreferences | null>(null);
+  const desiredPrefsRef = useRef<SyncedUserPreferences | null>(null);
+  const dirtyPrefKeysRef = useRef<Set<PrefKey>>(new Set());
+  const prefEditSeqRef = useRef<PrefEditSeqMap>(createZeroPrefEditSeqs());
+  const profileFieldSeqRef = useRef({ displayName: 0, avatarColor: 0 });
+  const profileConfirmedSeqRef = useRef({ displayName: 0, avatarColor: 0 });
+  const prefSyncInFlightRef = useRef(false);
+  const prefSyncLoopGenRef = useRef<number | null>(null);
+  const prefAbortControllerRef = useRef<AbortController | null>(null);
+  const inFlightAccountCookieWritesRef = useRef<Set<Promise<unknown>>>(
+    new Set(),
+  );
   const workspacesRef = useRef<WorkspaceSummaryDto[]>([]);
   workspacesRef.current = workspaces;
   const activeWorkspaceIdRef = useRef<string | null>(null);
@@ -147,49 +218,95 @@ function AppContent() {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      localeAbortControllerRef.current?.abort();
-      localeAbortControllerRef.current = null;
+      advanceAuthSessionGeneration();
+      prefAbortControllerRef.current?.abort();
+      prefAbortControllerRef.current = null;
     };
   }, []);
 
-  const abortPendingLocaleSync = useCallback(() => {
-    authSessionGenRef.current += 1;
-    desiredLocaleRef.current = null;
-    localeAbortControllerRef.current?.abort();
-    localeAbortControllerRef.current = null;
-    localeSyncInFlightRef.current = false;
-    localeSyncLoopGenRef.current = null;
+  const waitForPendingAccountCookieWrites = useCallback(async () => {
+    while (inFlightAccountCookieWritesRef.current.size > 0) {
+      await Promise.allSettled([...inFlightAccountCookieWritesRef.current]);
+    }
+  }, []);
+
+  const applyLocalPreferences = useCallback(
+    (patch: UpdateUserPreferencesRequest) => {
+      if (patch.locale !== undefined && patch.locale !== localeRef.current) {
+        localeRef.current = patch.locale;
+        setLocale(patch.locale);
+      }
+      if (patch.themeMode !== undefined) {
+        themeModeRef.current = patch.themeMode;
+        setTheme(patch.themeMode);
+      }
+      if (patch.themePalette !== undefined) {
+        setPalette(patch.themePalette);
+      }
+      writeStoredWorkspacePreferences(patch);
+    },
+    [setLocale, setTheme, setPalette],
+  );
+
+  const hasPendingDirtyPreferences = useCallback(() => {
+    const confirmed = confirmedPrefsRef.current;
+    const desired = desiredPrefsRef.current;
+    if (!confirmed || !desired) return false;
+    for (const key of SYNCED_PREF_KEYS) {
+      if (!dirtyPrefKeysRef.current.has(key)) continue;
+      if (desired[key] === confirmed[key]) {
+        dirtyPrefKeysRef.current.delete(key);
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }, []);
+
+  const abortPendingPreferenceSync = useCallback(() => {
+    authSessionGenRef.current = advanceAuthSessionGeneration();
+    desiredPrefsRef.current = null;
+    dirtyPrefKeysRef.current.clear();
+    prefEditSeqRef.current = createZeroPrefEditSeqs();
+    profileFieldSeqRef.current = { displayName: 0, avatarColor: 0 };
+    profileConfirmedSeqRef.current = { displayName: 0, avatarColor: 0 };
+    prefAbortControllerRef.current?.abort();
+    prefAbortControllerRef.current = null;
+    prefSyncInFlightRef.current = false;
+    prefSyncLoopGenRef.current = null;
   }, []);
 
   const clearAuthSession = useCallback(
     (expired: boolean) => {
-      abortPendingLocaleSync();
-      confirmedUserLocaleRef.current = null;
+      abortPendingPreferenceSync();
+      confirmedPrefsRef.current = null;
       userRef.current = null;
       setUser(null);
       setWorkspaces([]);
       setActiveWorkspaceId(null);
       setSessionExpired(expired);
     },
-    [abortPendingLocaleSync],
+    [abortPendingPreferenceSync],
   );
 
   const applyAuth = useCallback(
     (auth: AuthResponse) => {
-      abortPendingLocaleSync();
-      const confirmedLocale = isAppLocale(auth.user.locale)
-        ? auth.user.locale
-        : DEFAULT_LOCALE;
-      confirmedUserLocaleRef.current = confirmedLocale;
-      userRef.current = auth.user;
-      setUser(auth.user);
+      abortPendingPreferenceSync();
+      const confirmed = extractUserPreferences(auth.user);
+      confirmedPrefsRef.current = confirmed;
+      desiredPrefsRef.current = { ...confirmed };
+
+      const normalizedUser: UserDto = { ...auth.user, ...confirmed };
+      userRef.current = normalizedUser;
+      setUser(normalizedUser);
       setWorkspaces(auth.workspaces);
       setSessionExpired(false);
 
-      if (isAppLocale(auth.user.locale)) {
-        localeRef.current = auth.user.locale;
-        setLocale(auth.user.locale);
-      }
+      localeRef.current = confirmed.locale;
+      setLocale(confirmed.locale);
+      themeModeRef.current = confirmed.themeMode;
+      hydrateTheme(confirmed.themeMode, confirmed.themePalette);
+      writeStoredWorkspacePreferences(confirmed);
 
       const storedId = readStoredWorkspaceId();
       const matched = auth.workspaces.find((w) => w.id === storedId);
@@ -201,7 +318,7 @@ function AppContent() {
         clearStoredWorkspaceId();
       }
     },
-    [abortPendingLocaleSync, setLocale],
+    [abortPendingPreferenceSync, setLocale, hydrateTheme],
   );
 
   useEffect(() => {
@@ -236,130 +353,432 @@ function AppContent() {
     };
   }, [applyAuth]);
 
-  const handleChangeLocale = useCallback(
-    async (nextLocale: AppLocale) => {
-      if (!userRef.current || loggingOutRef.current) {
-        return;
-      }
+  const flushPreferenceSync = useCallback(async () => {
+    if (
+      !userRef.current ||
+      loggingOutRef.current ||
+      !confirmedPrefsRef.current ||
+      !desiredPrefsRef.current
+    ) {
+      return;
+    }
 
-      desiredLocaleRef.current = nextLocale;
-      if (nextLocale !== localeRef.current) {
-        localeRef.current = nextLocale;
-        setLocale(nextLocale);
-      }
+    if (
+      prefSyncInFlightRef.current &&
+      prefSyncLoopGenRef.current === authSessionGenRef.current
+    ) {
+      return;
+    }
 
-      if (
-        localeSyncInFlightRef.current &&
-        localeSyncLoopGenRef.current === authSessionGenRef.current
+    const sessionGen = authSessionGenRef.current;
+    const expectedUserId = userRef.current.id;
+    prefSyncInFlightRef.current = true;
+    prefSyncLoopGenRef.current = sessionGen;
+    let activeController: AbortController | null = null;
+
+    try {
+      while (
+        isMountedRef.current &&
+        authSessionGenRef.current === sessionGen &&
+        !loggingOutRef.current &&
+        confirmedPrefsRef.current !== null &&
+        desiredPrefsRef.current !== null
       ) {
-        return;
-      }
+        const delta: UpdateUserPreferencesRequest = {};
+        const sentSeqs: Partial<PrefEditSeqMap> = {};
+        for (const key of SYNCED_PREF_KEYS) {
+          if (!dirtyPrefKeysRef.current.has(key)) continue;
+          const desiredVal = desiredPrefsRef.current[key];
+          const confirmedVal = confirmedPrefsRef.current[key];
+          if (desiredVal === confirmedVal) {
+            dirtyPrefKeysRef.current.delete(key);
+            continue;
+          }
+          assignPrefField(delta, key, desiredVal);
+          sentSeqs[key] = prefEditSeqRef.current[key];
+        }
+        const deltaKeys = Object.keys(delta) as PrefKey[];
+        if (deltaKeys.length === 0) {
+          break;
+        }
 
-      const sessionGen = authSessionGenRef.current;
-      const expectedUserId = userRef.current.id;
-      localeSyncInFlightRef.current = true;
-      localeSyncLoopGenRef.current = sessionGen;
-      let activeController: AbortController | null = null;
+        const controller = new AbortController();
+        activeController = controller;
+        prefAbortControllerRef.current = controller;
 
-      try {
-        while (
-          isMountedRef.current &&
-          authSessionGenRef.current === sessionGen &&
-          !loggingOutRef.current &&
-          desiredLocaleRef.current !== null &&
-          desiredLocaleRef.current !== confirmedUserLocaleRef.current
-        ) {
-          const targetLocale: AppLocale = desiredLocaleRef.current;
-          const controller = new AbortController();
-          activeController = controller;
-          localeAbortControllerRef.current = controller;
+        try {
+          const updatedUser = await api.auth.updatePreferences(delta, {
+            signal: controller.signal,
+            skipAuthExpired: true,
+          });
 
-          try {
-            const updatedUser = await api.auth.updatePreferences(
-              { locale: targetLocale },
-              { signal: controller.signal, skipAuthExpired: true },
-            );
+          if (
+            !isMountedRef.current ||
+            authSessionGenRef.current !== sessionGen ||
+            userRef.current?.id !== expectedUserId ||
+            desiredPrefsRef.current === null
+          ) {
+            break;
+          }
 
-            if (
-              !isMountedRef.current ||
-              authSessionGenRef.current !== sessionGen ||
-              userRef.current?.id !== expectedUserId
-            ) {
-              break;
+          const confirmed = extractUserPreferences(updatedUser);
+          confirmedPrefsRef.current = confirmed;
+
+          const serverAdoptPatch: UpdateUserPreferencesRequest = {};
+          for (const key of SYNCED_PREF_KEYS) {
+            const wasSent = Object.prototype.hasOwnProperty.call(sentSeqs, key);
+            const isDirty = dirtyPrefKeysRef.current.has(key);
+            const currentSeq = prefEditSeqRef.current[key];
+
+            if (wasSent) {
+              if (currentSeq === sentSeqs[key]) {
+                // Sent field was not edited again while in flight: mark clean & adopt confirmed value
+                dirtyPrefKeysRef.current.delete(key);
+                const serverValue = confirmed[key];
+                const prevDesired = desiredPrefsRef.current[key];
+                assignPrefField(desiredPrefsRef.current, key, serverValue);
+                if (serverValue !== prevDesired) {
+                  assignPrefField(serverAdoptPatch, key, serverValue);
+                }
+              } else if (desiredPrefsRef.current[key] === confirmed[key]) {
+                dirtyPrefKeysRef.current.delete(key);
+              }
+            } else if (!isDirty) {
+              // Unedited field: adopt latest confirmed server value (e.g. saved on another device)
+              const serverValue = confirmed[key];
+              const prevDesired = desiredPrefsRef.current[key];
+              assignPrefField(desiredPrefsRef.current, key, serverValue);
+              if (serverValue !== prevDesired) {
+                assignPrefField(serverAdoptPatch, key, serverValue);
+              }
+            } else if (desiredPrefsRef.current[key] === confirmed[key]) {
+              dirtyPrefKeysRef.current.delete(key);
             }
+          }
 
-            const confirmedLocale: AppLocale = isAppLocale(updatedUser.locale)
-              ? updatedUser.locale
-              : targetLocale;
-            confirmedUserLocaleRef.current = confirmedLocale;
-            userRef.current = updatedUser;
+          if (Object.keys(serverAdoptPatch).length > 0) {
+            applyLocalPreferences(serverAdoptPatch);
+          }
+
+          // Merge ONLY the 7 preference fields onto existing user (never clobber profile fields)
+          const nextPrefs: SyncedUserPreferences = {
+            ...desiredPrefsRef.current,
+          };
+          if (userRef.current && userRef.current.id === expectedUserId) {
+            userRef.current = {
+              ...userRef.current,
+              ...nextPrefs,
+            };
+          }
+          setUser((prev) =>
+            prev && prev.id === expectedUserId ? { ...prev, ...nextPrefs } : prev,
+          );
+        } catch (err) {
+          if (
+            !isMountedRef.current ||
+            isAbortError(err) ||
+            authSessionGenRef.current !== sessionGen
+          ) {
+            break;
+          }
+
+          if (err instanceof ApiError && err.status === 401) {
+            if (
+              authSessionGenRef.current === sessionGen &&
+              userRef.current?.id === expectedUserId &&
+              !loggingOutRef.current
+            ) {
+              clearAuthSession(true);
+            }
+            break;
+          }
+
+          const confirmed = confirmedPrefsRef.current;
+          const desired = desiredPrefsRef.current;
+          if (!confirmed || !desired) {
+            break;
+          }
+
+          const rollbackPatch: UpdateUserPreferencesRequest = {};
+          for (const key of deltaKeys) {
+            if (prefEditSeqRef.current[key] === sentSeqs[key]) {
+              dirtyPrefKeysRef.current.delete(key);
+              const confirmedValue = confirmed[key];
+              assignPrefField(desired, key, confirmedValue);
+              assignPrefField(rollbackPatch, key, confirmedValue);
+            }
+          }
+
+          const rolledBackKeys = Object.keys(rollbackPatch) as PrefKey[];
+
+          if (rolledBackKeys.length > 0) {
+            applyLocalPreferences(rollbackPatch);
+            if (userRef.current && userRef.current.id === expectedUserId) {
+              userRef.current = {
+                ...userRef.current,
+                ...rollbackPatch,
+              };
+            }
             setUser((prev) =>
-              prev && prev.id === updatedUser.id ? updatedUser : prev,
+              prev && prev.id === expectedUserId
+                ? { ...prev, ...rollbackPatch }
+                : prev,
             );
 
-            if (desiredLocaleRef.current === targetLocale) {
-              desiredLocaleRef.current = confirmedLocale;
-              if (confirmedLocale !== localeRef.current) {
-                localeRef.current = confirmedLocale;
-                setLocale(confirmedLocale);
-              }
-            }
-          } catch (err) {
-            if (
-              !isMountedRef.current ||
-              isAbortError(err) ||
-              authSessionGenRef.current !== sessionGen
-            ) {
-              break;
-            }
-
-            if (err instanceof ApiError && err.status === 401) {
-              if (authSessionGenRef.current === sessionGen) {
-                clearAuthSession(true);
-              }
-              break;
-            }
-
-            if (desiredLocaleRef.current !== targetLocale) {
-              continue;
-            }
-
-            const rollbackLocale =
-              confirmedUserLocaleRef.current ?? DEFAULT_LOCALE;
-            desiredLocaleRef.current = rollbackLocale;
-            localeRef.current = rollbackLocale;
-            setLocale(rollbackLocale);
+            const toastLocale = desired.locale ?? DEFAULT_LOCALE;
+            const isLocaleOnly =
+              rolledBackKeys.length === 1 && rollbackPatch.locale !== undefined;
             pushToast({
-              title: translate(rollbackLocale, "language.saveError"),
-              description: formatLocaleSaveErrorDescription(
+              title: translate(
+                toastLocale,
+                isLocaleOnly
+                  ? "language.saveError"
+                  : "settings.preferencesSaveError",
+              ),
+              description: formatPreferencesSaveErrorDescription(
                 err,
-                rollbackLocale,
+                toastLocale,
+                isLocaleOnly,
               ),
               tone: "error",
             });
-            break;
           }
-        }
-      } finally {
-        if (
-          activeController &&
-          localeAbortControllerRef.current === activeController
-        ) {
-          localeAbortControllerRef.current = null;
-        }
-        if (localeSyncLoopGenRef.current === sessionGen) {
-          localeSyncInFlightRef.current = false;
-          localeSyncLoopGenRef.current = null;
+
+          if (hasPendingDirtyPreferences()) {
+            continue;
+          }
+          break;
         }
       }
+    } finally {
+      if (
+        activeController &&
+        prefAbortControllerRef.current === activeController
+      ) {
+        prefAbortControllerRef.current = null;
+      }
+      if (prefSyncLoopGenRef.current === sessionGen) {
+        prefSyncInFlightRef.current = false;
+        prefSyncLoopGenRef.current = null;
+      }
+    }
+  }, [
+    applyLocalPreferences,
+    clearAuthSession,
+    hasPendingDirtyPreferences,
+    pushToast,
+  ]);
+
+  const handleUpdatePreferences = useCallback(
+    (patch: UpdateUserPreferencesRequest): boolean => {
+      if (!userRef.current || loggingOutRef.current) {
+        return false;
+      }
+
+      const currentConfirmed =
+        confirmedPrefsRef.current ?? extractUserPreferences(userRef.current);
+      if (!confirmedPrefsRef.current) {
+        confirmedPrefsRef.current = currentConfirmed;
+      }
+      const currentDesired = desiredPrefsRef.current ?? { ...currentConfirmed };
+      const sanitizedPatch: UpdateUserPreferencesRequest = {};
+
+      for (const key of SYNCED_PREF_KEYS) {
+        const nextValue = patch[key];
+        if (nextValue !== undefined) {
+          assignPrefField(sanitizedPatch, key, nextValue);
+          assignPrefField(currentDesired, key, nextValue);
+          dirtyPrefKeysRef.current.add(key);
+          prefEditSeqRef.current[key] += 1;
+        }
+      }
+
+      if (Object.keys(sanitizedPatch).length === 0) {
+        return false;
+      }
+
+      desiredPrefsRef.current = currentDesired;
+      applyLocalPreferences(sanitizedPatch);
+
+      const expectedUserId = userRef.current.id;
+      userRef.current = {
+        ...userRef.current,
+        ...sanitizedPatch,
+      };
+      setUser((prev) =>
+        prev && prev.id === expectedUserId
+          ? { ...prev, ...sanitizedPatch }
+          : prev,
+      );
+
+      void flushPreferenceSync();
+      return true;
     },
-    [setLocale, pushToast, clearAuthSession],
+    [applyLocalPreferences, flushPreferenceSync],
+  );
+
+  const handleChangeLocale = useCallback(
+    (nextLocale: AppLocale) => {
+      handleUpdatePreferences({ locale: nextLocale });
+    },
+    [handleUpdatePreferences],
   );
 
   const handleToggleLocale = useCallback(() => {
     const next: AppLocale = localeRef.current === "zh-CN" ? "en" : "zh-CN";
-    void handleChangeLocale(next);
-  }, [handleChangeLocale]);
+    handleUpdatePreferences({ locale: next });
+  }, [handleUpdatePreferences]);
+
+  const handleCycleTheme = useCallback(() => {
+    const nextMode = getNextThemeMode(themeModeRef.current);
+    handleUpdatePreferences({ themeMode: nextMode });
+  }, [handleUpdatePreferences]);
+
+  const handleUserUpdated = useCallback((updatedUser: UserDto) => {
+    // Merge ONLY profile fields onto existing user; never touch confirmedPrefsRef / desiredPrefsRef
+    const profilePatch = {
+      displayName: updatedUser.displayName,
+      avatarColor: updatedUser.avatarColor,
+    };
+    if (userRef.current && userRef.current.id === updatedUser.id) {
+      userRef.current = {
+        ...userRef.current,
+        ...profilePatch,
+      };
+    }
+    setUser((prev) =>
+      prev && prev.id === updatedUser.id ? { ...prev, ...profilePatch } : prev,
+    );
+  }, []);
+
+  const handleUpdateProfile = useCallback(
+    async (patch: UpdateProfileRequest): Promise<UserDto> => {
+      if (loggingOutRef.current || !userRef.current) {
+        throw new DOMException("Session is no longer active", "AbortError");
+      }
+
+      const sessionGen = authSessionGenRef.current;
+      const expectedUserId = userRef.current.id;
+      const sentDisplayNameSeq =
+        patch.displayName !== undefined
+          ? ++profileFieldSeqRef.current.displayName
+          : null;
+      const sentAvatarColorSeq =
+        patch.avatarColor !== undefined
+          ? ++profileFieldSeqRef.current.avatarColor
+          : null;
+
+      let finishTrackedWrite!: () => void;
+      const trackedWrite = new Promise<void>((resolve) => {
+        finishTrackedWrite = resolve;
+      });
+      inFlightAccountCookieWritesRef.current.add(trackedWrite);
+
+      try {
+        const updatedUser = await api.auth.updateProfile(patch, {
+          skipAuthExpired: true,
+        });
+        if (
+          !isMountedRef.current ||
+          authSessionGenRef.current !== sessionGen ||
+          userRef.current?.id !== expectedUserId
+        ) {
+          throw new DOMException("Stale profile update ignored", "AbortError");
+        }
+
+        const profilePatch: Partial<Pick<UserDto, "displayName" | "avatarColor">> =
+          {};
+        if (
+          sentDisplayNameSeq !== null &&
+          sentDisplayNameSeq > profileConfirmedSeqRef.current.displayName
+        ) {
+          profileConfirmedSeqRef.current.displayName = sentDisplayNameSeq;
+          profilePatch.displayName = updatedUser.displayName;
+        }
+        if (
+          sentAvatarColorSeq !== null &&
+          sentAvatarColorSeq > profileConfirmedSeqRef.current.avatarColor
+        ) {
+          profileConfirmedSeqRef.current.avatarColor = sentAvatarColorSeq;
+          profilePatch.avatarColor = updatedUser.avatarColor;
+        }
+
+        const nextUser: UserDto = {
+          ...userRef.current,
+          ...profilePatch,
+        };
+        userRef.current = nextUser;
+        setUser((prev) =>
+          prev && prev.id === expectedUserId
+            ? { ...prev, ...profilePatch }
+            : prev,
+        );
+        return nextUser;
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          err.status === 401 &&
+          isMountedRef.current &&
+          authSessionGenRef.current === sessionGen &&
+          userRef.current?.id === expectedUserId &&
+          !loggingOutRef.current
+        ) {
+          clearAuthSession(true);
+        }
+        throw err;
+      } finally {
+        inFlightAccountCookieWritesRef.current.delete(trackedWrite);
+        finishTrackedWrite();
+      }
+    },
+    [clearAuthSession],
+  );
+
+  const handleChangePassword = useCallback(
+    async (body: ChangePasswordRequest): Promise<void> => {
+      if (loggingOutRef.current || !userRef.current) {
+        throw new DOMException("Session is no longer active", "AbortError");
+      }
+
+      const sessionGen = authSessionGenRef.current;
+      const expectedUserId = userRef.current.id;
+
+      let finishTrackedWrite!: () => void;
+      const trackedWrite = new Promise<void>((resolve) => {
+        finishTrackedWrite = resolve;
+      });
+      inFlightAccountCookieWritesRef.current.add(trackedWrite);
+
+      try {
+        await api.auth.changePassword(body, {
+          skipAuthExpired: true,
+        });
+        if (
+          !isMountedRef.current ||
+          authSessionGenRef.current !== sessionGen ||
+          userRef.current?.id !== expectedUserId
+        ) {
+          throw new DOMException("Stale password update ignored", "AbortError");
+        }
+      } catch (err) {
+        if (
+          err instanceof ApiError &&
+          err.status === 401 &&
+          isMountedRef.current &&
+          authSessionGenRef.current === sessionGen &&
+          userRef.current?.id === expectedUserId &&
+          !loggingOutRef.current
+        ) {
+          clearAuthSession(true);
+        }
+        throw err;
+      } finally {
+        inFlightAccountCookieWritesRef.current.delete(trackedWrite);
+        finishTrackedWrite();
+      }
+    },
+    [clearAuthSession],
+  );
 
   const handleSelectWorkspace = useCallback((id: string) => {
     setActiveWorkspaceId(id);
@@ -427,6 +846,11 @@ function AppContent() {
     const sessionGenAtLogout = authSessionGenRef.current;
 
     try {
+      // Wait for any in-flight profile/password cookie-writing requests to finish
+      // so their Set-Cookie arrives strictly BEFORE /api/auth/logout clears the cookie.
+      await waitForPendingAccountCookieWrites();
+      if (!isMountedRef.current) return;
+
       await api.auth.logout();
       if (!isMountedRef.current) return;
       clearAuthSession(false);
@@ -438,7 +862,7 @@ function AppContent() {
       }
 
       // Logout failed (cookie may still be live on server): keep user signed in
-      // and allow any in-flight locale PATCH to complete naturally without calling /auth/me.
+      // and allow any in-flight preferences PATCH to complete naturally without calling /auth/me.
       const toastLocale = localeRef.current;
       pushToast({
         title: translate(toastLocale, "toast.logoutFailed"),
@@ -449,15 +873,14 @@ function AppContent() {
       loggingOutRef.current = false;
       setLoggingOut(false);
 
-      // If an earlier PATCH finished while logout was in flight and a newer desired locale
-      // is still waiting, resume syncing it now that loggingOutRef is false.
+      // If an earlier PATCH finished while logout was in flight and newer desired preferences
+      // are still waiting, resume syncing them now that loggingOutRef is false.
       if (
         authSessionGenRef.current === sessionGenAtLogout &&
-        !localeSyncInFlightRef.current &&
-        desiredLocaleRef.current !== null &&
-        desiredLocaleRef.current !== confirmedUserLocaleRef.current
+        !prefSyncInFlightRef.current &&
+        hasPendingDirtyPreferences()
       ) {
-        void handleChangeLocale(desiredLocaleRef.current);
+        void flushPreferenceSync();
       }
       return;
     } finally {
@@ -466,7 +889,13 @@ function AppContent() {
         setLoggingOut(false);
       }
     }
-  }, [clearAuthSession, handleChangeLocale, pushToast]);
+  }, [
+    clearAuthSession,
+    flushPreferenceSync,
+    hasPendingDirtyPreferences,
+    pushToast,
+    waitForPendingAccountCookieWrites,
+  ]);
 
   const handleCreateStarterWorkspace = async () => {
     setCreatingStarter(true);
@@ -535,6 +964,7 @@ function AppContent() {
     return (
       <AuthView
         onAuthenticated={applyAuth}
+        beforeAuthenticate={waitForPendingAccountCookieWrites}
         sessionNotice={sessionExpired ? t("app.sessionExpired") : null}
       />
     );
@@ -579,7 +1009,8 @@ function AppContent() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={cycleTheme}
+                disabled={loggingOut}
+                onClick={handleCycleTheme}
                 aria-label={t("theme.switchAria", { theme: themeLabel })}
                 className="text-text-secondary hover:text-foreground"
               >
@@ -679,8 +1110,13 @@ function AppContent() {
       onWorkspaceCreatedOrJoined={handleWorkspaceCreatedOrJoined}
       onLeftWorkspace={handleLeftWorkspace}
       onRefreshWorkspaces={handleRefreshWorkspaces}
-      onChangeLocale={(next) => void handleChangeLocale(next)}
+      onChangeLocale={handleChangeLocale}
       onToggleLocale={handleToggleLocale}
+      onUpdatePreferences={handleUpdatePreferences}
+      onCycleTheme={handleCycleTheme}
+      onUpdateProfile={handleUpdateProfile}
+      onChangePassword={handleChangePassword}
+      onUserUpdated={handleUserUpdated}
       onLogout={() => void handleLogout()}
     />
   );

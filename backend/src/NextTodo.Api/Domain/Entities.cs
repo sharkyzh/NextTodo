@@ -7,6 +7,12 @@ public sealed class User
     public string DisplayName { get; set; } = string.Empty;
     public string AvatarColor { get; set; } = "#4F46E5";
     public string Locale { get; set; } = "zh-CN";
+    public string ThemeMode { get; set; } = "system";
+    public string ThemePalette { get; set; } = "indigo";
+    public string TaskDetailsPlacement { get; set; } = "center";
+    public string TaskDetailsWidth { get; set; } = "wide";
+    public string ListDensity { get; set; } = "comfortable";
+    public string DefaultView { get; set; } = "today";
     public string PasswordHash { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
 

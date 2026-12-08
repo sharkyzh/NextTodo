@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type {
-  AppLocale,
   UserDto,
   WorkspaceMemberDto,
   WorkspaceRole,
@@ -8,15 +7,16 @@ import type {
 } from "@contracts/api";
 import {
   AlertCircle,
+  ArrowUpRight,
   Check,
   Copy,
   KeyRound,
-  Languages,
   Loader2,
   LogOut,
   Plus,
   RefreshCw,
   Shield,
+  SlidersHorizontal,
   Trash2,
   UserPlus,
   Users,
@@ -61,6 +61,7 @@ import {
 import { useI18n } from "@/lib/i18n";
 import { getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { cn } from "@/lib/utils";
+import type { SettingsSectionId } from "@/components/settings/settingsNav";
 
 export type TeamModalTab = "general" | "members" | "create" | "join";
 
@@ -77,7 +78,8 @@ interface TeamSettingsModalProps {
   onLeftWorkspace: (leftWorkspaceId: string) => void;
   onRefreshWorkspaces?: () => Promise<void>;
   onMembersChanged: (removedUserId?: string) => Promise<void>;
-  onChangeLocale?: (nextLocale: AppLocale) => void;
+  onOpenSettings?: (section?: SettingsSectionId) => void;
+  onSettingsFocus?: () => void;
 }
 
 export function TeamSettingsModal({
@@ -93,9 +95,10 @@ export function TeamSettingsModal({
   onLeftWorkspace,
   onRefreshWorkspaces,
   onMembersChanged,
-  onChangeLocale,
+  onOpenSettings,
+  onSettingsFocus,
 }: TeamSettingsModalProps) {
-  const { locale, setLocale, t } = useI18n();
+  const { locale, t } = useI18n();
   const { pushToast } = useToast();
   const [tab, setTab] = useState<TeamModalTab>(initialTab);
   const [workspaceName, setWorkspaceName] = useState(workspace.name);
@@ -110,8 +113,12 @@ export function TeamSettingsModal({
   const removeMemberTriggerRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+  const suppressCloseFocusRef = useRef(false);
+  const pendingSettingsFocusRef = useRef(false);
 
   if (open && !wasOpenRef.current) {
+    suppressCloseFocusRef.current = false;
+    pendingSettingsFocusRef.current = false;
     const active =
       typeof document !== "undefined" ? document.activeElement : null;
     openerRef.current = isFocusableLiveElement(active) ? active : null;
@@ -140,14 +147,6 @@ export function TeamSettingsModal({
   useEffect(() => {
     setWorkspaceName(workspace.name);
   }, [workspace.name, open]);
-
-  const handleSelectLocale = (nextLocale: AppLocale) => {
-    if (onChangeLocale) {
-      onChangeLocale(nextLocale);
-    } else {
-      setLocale(nextLocale);
-    }
-  };
 
   const handleRename = async (e: FormEvent) => {
     e.preventDefault();
@@ -340,6 +339,16 @@ export function TeamSettingsModal({
         <DialogContent
           aria-label={t("teamModal.dialogAria")}
           onCloseAutoFocus={(event) => {
+            if (suppressCloseFocusRef.current) {
+              suppressCloseFocusRef.current = false;
+              const shouldFocusSettings = pendingSettingsFocusRef.current;
+              pendingSettingsFocusRef.current = false;
+              event.preventDefault();
+              if (shouldFocusSettings) {
+                onSettingsFocus?.();
+              }
+              return;
+            }
             const target = resolveFocusTarget([
               returnFocusTo,
               openerRef.current,
@@ -448,51 +457,29 @@ export function TeamSettingsModal({
                   )}
                 </form>
 
-                {/* Personal Language Preference */}
-                <div className="rounded-xl border border-border bg-background p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <Languages className="h-4 w-4 text-primary" />
-                      <span className="text-xs font-semibold text-foreground">
-                        {t("teamModal.languageTitle")}
-                      </span>
-                    </div>
-                    <div
-                      role="group"
-                      aria-label={t("teamModal.languageGroupAria")}
-                      className="inline-flex rounded-lg border border-border bg-sidebar p-0.5"
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={locale === "zh-CN"}
-                        onClick={() => handleSelectLocale("zh-CN")}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 text-xs font-medium transition-all",
-                          locale === "zh-CN"
-                            ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                            : "text-text-secondary hover:text-foreground",
-                        )}
-                      >
-                        {t("language.zhCN")}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={locale === "en"}
-                        onClick={() => handleSelectLocale("en")}
-                        className={cn(
-                          "rounded-md px-2.5 py-1 text-xs font-medium transition-all",
-                          locale === "en"
-                            ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                            : "text-text-secondary hover:text-foreground",
-                        )}
-                      >
-                        {t("language.en")}
-                      </button>
-                    </div>
+                {/* Personal preferences note -> Settings link */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-sidebar/55 px-3.5 py-3">
+                  <div className="flex min-w-0 items-center gap-2 text-xs text-text-secondary">
+                    <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-primary" />
+                    <span>{t("teamModal.personalPrefsNote")}</span>
                   </div>
-                  <p className="mt-2 text-[11px] text-muted-foreground">
-                    {t("language.syncHint")}
-                  </p>
+                  {onOpenSettings && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        suppressCloseFocusRef.current = true;
+                        pendingSettingsFocusRef.current = true;
+                        onClose();
+                        onOpenSettings("appearance");
+                      }}
+                      className="shrink-0"
+                    >
+                      <span>{t("teamModal.openSettingsLink")}</span>
+                      <ArrowUpRight className="h-3 w-3" />
+                    </Button>
+                  )}
                 </div>
 
                 {/* Invite code (Admin only) */}

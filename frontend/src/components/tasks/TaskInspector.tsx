@@ -32,6 +32,8 @@ import type {
   RecurrenceRule,
   SubtaskDto,
   TagDto,
+  TaskDetailsPlacement,
+  TaskDetailsWidth,
   TaskDto,
   TaskPriority,
   TaskStatus,
@@ -99,8 +101,7 @@ import { useI18n } from "@/lib/i18n";
 import { getPriorityOptions, getStatusOptions } from "@/lib/taskMeta";
 import { cn } from "@/lib/utils";
 
-export type TaskDetailsPlacement = "center" | "right";
-export type TaskDetailsWidth = "standard" | "wide";
+export type { TaskDetailsPlacement, TaskDetailsWidth };
 
 const TASK_DETAILS_MAX_WIDTH = {
   center: { standard: "max-w-xl", wide: "max-w-3xl" },

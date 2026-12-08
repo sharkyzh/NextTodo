@@ -13,6 +13,60 @@ export type AppLocale = "zh-CN" | "en";
 export const DEFAULT_LOCALE: AppLocale = "zh-CN";
 export const SUPPORTED_LOCALES: readonly AppLocale[] = ["zh-CN", "en"];
 
+export type ThemeMode = "system" | "light" | "dark";
+export const DEFAULT_THEME_MODE: ThemeMode = "system";
+export const THEME_MODES: readonly ThemeMode[] = ["system", "light", "dark"];
+
+export type ThemePalette = "indigo" | "teal" | "amber" | "rose";
+export const DEFAULT_THEME_PALETTE: ThemePalette = "indigo";
+export const THEME_PALETTES: readonly ThemePalette[] = [
+  "indigo",
+  "teal",
+  "amber",
+  "rose",
+];
+
+export type TaskDetailsPlacement = "center" | "right";
+export const DEFAULT_TASK_DETAILS_PLACEMENT: TaskDetailsPlacement = "center";
+export const TASK_DETAILS_PLACEMENTS: readonly TaskDetailsPlacement[] = [
+  "center",
+  "right",
+];
+
+export type TaskDetailsWidth = "standard" | "wide";
+export const DEFAULT_TASK_DETAILS_WIDTH: TaskDetailsWidth = "wide";
+export const TASK_DETAILS_WIDTHS: readonly TaskDetailsWidth[] = [
+  "standard",
+  "wide",
+];
+
+export type ListDensity = "comfortable" | "compact";
+export const DEFAULT_LIST_DENSITY: ListDensity = "comfortable";
+export const LIST_DENSITIES: readonly ListDensity[] = [
+  "comfortable",
+  "compact",
+];
+
+export type DefaultSmartView = "inbox" | "today" | "upcoming" | "all";
+export const DEFAULT_SMART_VIEW: DefaultSmartView = "today";
+export const DEFAULT_SMART_VIEWS: readonly DefaultSmartView[] = [
+  "today",
+  "inbox",
+  "upcoming",
+  "all",
+];
+
+export const AVATAR_COLORS: readonly string[] = [
+  "#4F46E5",
+  "#0EA5E9",
+  "#10B981",
+  "#F59E0B",
+  "#EF4444",
+  "#8B5CF6",
+  "#EC4899",
+  "#14B8A6",
+];
+
 export type WorkspaceRole = "admin" | "member";
 export type TaskStatus = "todo" | "in_progress" | "done";
 export type TaskPriority = "none" | "low" | "medium" | "high" | "urgent";
@@ -49,6 +103,12 @@ export interface UserDto {
   displayName: string;
   avatarColor: string;
   locale: AppLocale;
+  themeMode: ThemeMode;
+  themePalette: ThemePalette;
+  taskDetailsPlacement: TaskDetailsPlacement;
+  taskDetailsWidth: TaskDetailsWidth;
+  listDensity: ListDensity;
+  defaultView: DefaultSmartView;
   createdAt: string;
 }
 
@@ -80,8 +140,32 @@ export interface LoginRequest {
   password: string;
 }
 
+/**
+ * Partial update for account-synced preferences.
+ * At least one field must be provided; omitted fields remain unchanged.
+ */
 export interface UpdateUserPreferencesRequest {
-  locale: AppLocale;
+  locale?: AppLocale;
+  themeMode?: ThemeMode;
+  themePalette?: ThemePalette;
+  taskDetailsPlacement?: TaskDetailsPlacement;
+  taskDetailsWidth?: TaskDetailsWidth;
+  listDensity?: ListDensity;
+  defaultView?: DefaultSmartView;
+}
+
+/**
+ * Partial update for the authenticated user's profile.
+ * At least one field must be provided; omitted fields remain unchanged.
+ */
+export interface UpdateProfileRequest {
+  displayName?: string;
+  avatarColor?: string;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
 }
 
 // ============================================================================

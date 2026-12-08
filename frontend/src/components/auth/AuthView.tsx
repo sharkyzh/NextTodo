@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AuthResponse, WorkspaceRole } from "@contracts/api";
 import {
   AlertCircle,
@@ -62,10 +62,15 @@ type AuthErrorState =
 
 interface AuthViewProps {
   onAuthenticated: (auth: AuthResponse) => void;
+  beforeAuthenticate?: () => Promise<void>;
   sessionNotice?: string | null;
 }
 
-export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
+export function AuthView({
+  onAuthenticated,
+  beforeAuthenticate,
+  sessionNotice,
+}: AuthViewProps) {
   const { locale, toggleLocale, t } = useI18n();
   const { theme, cycleTheme } = useTheme();
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -74,6 +79,14 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
   const [displayName, setDisplayName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorState, setErrorState] = useState<AuthErrorState>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const ThemeIcon =
     theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
@@ -89,6 +102,7 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setErrorState(null);
 
     const trimmedEmail = email.trim();
@@ -111,6 +125,8 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
 
     setSubmitting(true);
     try {
+      await beforeAuthenticate?.();
+      if (!isMountedRef.current) return;
       const response =
         mode === "login"
           ? await api.auth.login({ email: trimmedEmail, password })
@@ -120,20 +136,25 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
               displayName: trimmedDisplayName,
               locale,
             });
+      if (!isMountedRef.current) return;
       onAuthenticated(response);
     } catch (err) {
+      if (!isMountedRef.current) return;
       setErrorState({
         kind: "message",
         message: getErrorMessage(err, t("auth.errorFailed")),
       });
     } finally {
-      setSubmitting(false);
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
   // T1: Quick-fill demo credentials in local development
   const demoAccounts = import.meta.env.DEV ? getDemoAccounts() : [];
   const applyDemoAccount = (demoEmail: string, demoPassword: string) => {
+    if (submitting) return;
     setMode("login");
     setEmail(demoEmail);
     setPassword(demoPassword);
@@ -254,6 +275,7 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
           <Tabs
             value={mode}
             onValueChange={(next) => {
+              if (submitting) return;
               setMode(next as "login" | "register");
               setErrorState(null);
             }}
@@ -262,8 +284,10 @@ export function AuthView({ onAuthenticated, sessionNotice }: AuthViewProps) {
               aria-label={t("auth.modeAria")}
               className="mb-5 grid w-full grid-cols-2"
             >
-              <TabsTrigger value="login">{t("auth.signIn")}</TabsTrigger>
-              <TabsTrigger value="register">
+              <TabsTrigger value="login" disabled={submitting}>
+                {t("auth.signIn")}
+              </TabsTrigger>
+              <TabsTrigger value="register" disabled={submitting}>
                 {t("auth.createAccount")}
               </TabsTrigger>
             </TabsList>

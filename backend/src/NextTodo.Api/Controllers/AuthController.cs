@@ -160,7 +160,8 @@ public sealed class AuthController(
             throw ApiException.Unauthorized("INVALID_CREDENTIALS", BackendMessages.InvalidCredentials);
         }
 
-        var verification = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
+        var existingPasswordHash = user.PasswordHash;
+        var verification = passwordHasher.VerifyHashedPassword(user, existingPasswordHash, password);
         if (verification == PasswordVerificationResult.Failed)
         {
             throw ApiException.Unauthorized("INVALID_CREDENTIALS", BackendMessages.InvalidCredentials);
@@ -168,8 +169,10 @@ public sealed class AuthController(
 
         if (verification == PasswordVerificationResult.SuccessRehashNeeded)
         {
-            user.PasswordHash = passwordHasher.HashPassword(user, password);
-            await db.SaveChangesAsync(cancellationToken);
+            var rehashed = passwordHasher.HashPassword(user, password);
+            await db.Users
+                .Where(u => u.Id == user.Id && u.PasswordHash == existingPasswordHash)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(u => u.PasswordHash, rehashed), cancellationToken);
         }
 
         var token = jwtTokenService.CreateToken(user);
@@ -212,21 +215,204 @@ public sealed class AuthController(
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] UpdateUserPreferencesRequest? request,
         CancellationToken cancellationToken)
     {
-        if (!LocaleHelper.TryNormalizeStrictLocale(request?.Locale, out var locale))
+        if (request is null || !(request.Locale.HasValue || request.ThemeMode.HasValue || request.ThemePalette.HasValue
+            || request.TaskDetailsPlacement.HasValue || request.TaskDetailsWidth.HasValue
+            || request.ListDensity.HasValue || request.DefaultView.HasValue))
         {
-            throw ApiException.ValidationField("locale", BackendMessages.InvalidLocale);
+            throw ApiException.ValidationField("preferences", BackendMessages.AtLeastOnePreferenceRequired);
         }
 
-        var userId = WorkspaceAccessService.GetRequiredUserId(User);
-        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
-        if (user is null)
+        var errors = new Dictionary<string, List<BackendMessage>>();
+        if (request.Locale.HasValue && !LocaleHelper.TryNormalizeStrictLocale(request.Locale.Value, out _))
         {
-            throw ApiException.Unauthorized();
+            ApiValidation.AddError(errors, "locale", BackendMessages.InvalidLocale);
+        }
+        if (request.ThemeMode.HasValue && !UserPreferenceHelper.TryNormalizeStrictThemeMode(request.ThemeMode.Value, out _))
+        {
+            ApiValidation.AddError(errors, "themeMode", BackendMessages.InvalidThemeMode);
+        }
+        if (request.ThemePalette.HasValue && !UserPreferenceHelper.TryNormalizeStrictThemePalette(request.ThemePalette.Value, out _))
+        {
+            ApiValidation.AddError(errors, "themePalette", BackendMessages.InvalidThemePalette);
+        }
+        if (request.TaskDetailsPlacement.HasValue && !UserPreferenceHelper.TryNormalizeStrictTaskDetailsPlacement(request.TaskDetailsPlacement.Value, out _))
+        {
+            ApiValidation.AddError(errors, "taskDetailsPlacement", BackendMessages.InvalidTaskDetailsPlacement);
+        }
+        if (request.TaskDetailsWidth.HasValue && !UserPreferenceHelper.TryNormalizeStrictTaskDetailsWidth(request.TaskDetailsWidth.Value, out _))
+        {
+            ApiValidation.AddError(errors, "taskDetailsWidth", BackendMessages.InvalidTaskDetailsWidth);
+        }
+        if (request.ListDensity.HasValue && !UserPreferenceHelper.TryNormalizeStrictListDensity(request.ListDensity.Value, out _))
+        {
+            ApiValidation.AddError(errors, "listDensity", BackendMessages.InvalidListDensity);
+        }
+        if (request.DefaultView.HasValue && !UserPreferenceHelper.TryNormalizeStrictDefaultView(request.DefaultView.Value, out _))
+        {
+            ApiValidation.AddError(errors, "defaultView", BackendMessages.InvalidDefaultView);
         }
 
-        user.Locale = locale;
-        await db.SaveChangesAsync(cancellationToken);
+        ApiValidation.ThrowIfErrors(errors);
+
+        var user = await GetTrackedUserAsync(cancellationToken);
+        if (request.Locale.HasValue)
+        {
+            user.Locale = request.Locale.Value!;
+        }
+        if (request.ThemeMode.HasValue)
+        {
+            user.ThemeMode = request.ThemeMode.Value!;
+        }
+        if (request.ThemePalette.HasValue)
+        {
+            user.ThemePalette = request.ThemePalette.Value!;
+        }
+        if (request.TaskDetailsPlacement.HasValue)
+        {
+            user.TaskDetailsPlacement = request.TaskDetailsPlacement.Value!;
+        }
+        if (request.TaskDetailsWidth.HasValue)
+        {
+            user.TaskDetailsWidth = request.TaskDetailsWidth.Value!;
+        }
+        if (request.ListDensity.HasValue)
+        {
+            user.ListDensity = request.ListDensity.Value!;
+        }
+        if (request.DefaultView.HasValue)
+        {
+            user.DefaultView = request.DefaultView.Value!;
+        }
+
+        await SaveTrackedUserOrThrowUnauthorizedAsync(user.Id, cancellationToken);
         return Ok(user.ToDto());
+    }
+
+    [HttpPatch("me/profile")]
+    [Authorize]
+    public async Task<ActionResult<UserDto>> UpdateProfile(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] UpdateProfileRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null || !(request.DisplayName.HasValue || request.AvatarColor.HasValue))
+        {
+            throw ApiException.ValidationField("profile", BackendMessages.AtLeastOneProfileFieldRequired);
+        }
+
+        var errors = new Dictionary<string, List<BackendMessage>>();
+        var displayName = request.DisplayName.Value?.Trim() ?? string.Empty;
+        var avatarColor = request.AvatarColor.Value?.Trim() ?? string.Empty;
+        if (request.DisplayName.HasValue && displayName.Length is < 1 or > 100)
+        {
+            ApiValidation.AddError(errors, "displayName", BackendMessages.InvalidDisplayName);
+        }
+        if (request.AvatarColor.HasValue && (avatarColor.Length != 7 || !ApiValidation.IsValidColor(avatarColor)))
+        {
+            ApiValidation.AddError(errors, "avatarColor", BackendMessages.InvalidAvatarColor);
+        }
+
+        ApiValidation.ThrowIfErrors(errors);
+
+        var user = await GetTrackedUserAsync(cancellationToken);
+        var displayNameChanged = request.DisplayName.HasValue
+            && !string.Equals(user.DisplayName, displayName, StringComparison.Ordinal);
+        if (displayNameChanged)
+        {
+            user.DisplayName = displayName;
+        }
+        if (request.AvatarColor.HasValue)
+        {
+            user.AvatarColor = avatarColor.ToUpperInvariant();
+        }
+
+        await SaveTrackedUserOrThrowUnauthorizedAsync(user.Id, cancellationToken);
+        if (displayNameChanged)
+        {
+            var token = jwtTokenService.CreateToken(user);
+            authCookieService.SetAuthCookie(HttpContext, token);
+        }
+
+        return Ok(user.ToDto());
+    }
+
+    [HttpPost("me/password")]
+    [Authorize]
+    public async Task<IActionResult> ChangePassword(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ChangePasswordRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var errors = new Dictionary<string, List<BackendMessage>>();
+        var currentPassword = request?.CurrentPassword ?? string.Empty;
+        var newPassword = request?.NewPassword ?? string.Empty;
+        if (string.IsNullOrEmpty(currentPassword))
+        {
+            ApiValidation.AddError(errors, "currentPassword", BackendMessages.CurrentPasswordRequired);
+        }
+        if (newPassword.Length is < 8 or > 128)
+        {
+            ApiValidation.AddError(errors, "newPassword", BackendMessages.InvalidPasswordLength);
+        }
+
+        ApiValidation.ThrowIfErrors(errors);
+
+        var user = await GetTrackedUserAsync(cancellationToken);
+        var existingPasswordHash = user.PasswordHash;
+        if (passwordHasher.VerifyHashedPassword(user, existingPasswordHash, currentPassword) == PasswordVerificationResult.Failed)
+        {
+            throw InvalidCurrentPassword();
+        }
+        if (string.Equals(currentPassword, newPassword, StringComparison.Ordinal))
+        {
+            throw ApiException.ValidationField("newPassword", BackendMessages.NewPasswordMustDiffer);
+        }
+
+        var newHash = passwordHasher.HashPassword(user, newPassword);
+        var affectedRows = await db.Users
+            .Where(u => u.Id == user.Id && u.PasswordHash == existingPasswordHash)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(u => u.PasswordHash, newHash), cancellationToken);
+
+        if (affectedRows != 1)
+        {
+            if (!await db.Users.AnyAsync(u => u.Id == user.Id, cancellationToken))
+            {
+                throw ApiException.Unauthorized();
+            }
+
+            throw InvalidCurrentPassword();
+        }
+
+        var token = jwtTokenService.CreateToken(user);
+        authCookieService.SetAuthCookie(HttpContext, token);
+        return NoContent();
+    }
+
+    private static ApiException InvalidCurrentPassword()
+        => ApiException.BadRequest("INVALID_CURRENT_PASSWORD", BackendMessages.InvalidCurrentPassword,
+            new Dictionary<string, BackendMessage[]> { ["currentPassword"] = [BackendMessages.InvalidCurrentPassword] });
+
+    private async Task<User> GetTrackedUserAsync(CancellationToken cancellationToken)
+    {
+        var userId = WorkspaceAccessService.GetRequiredUserId(User);
+        return await db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken)
+            ?? throw ApiException.Unauthorized();
+    }
+
+    private async Task SaveTrackedUserOrThrowUnauthorizedAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear();
+            if (!await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId, cancellationToken))
+            {
+                throw ApiException.Unauthorized();
+            }
+
+            throw;
+        }
     }
 
     private static string PickAvatarColor(string email)

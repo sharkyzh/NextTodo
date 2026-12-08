@@ -21,6 +21,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type {
+  ListDensity,
   ProjectDto,
   ReorderTasksRequest,
   TaskDto,
@@ -71,6 +72,7 @@ interface TaskListViewProps {
   selectedTaskId: string | null;
   hasActiveFilters: boolean;
   loading: boolean;
+  density?: ListDensity;
   onSelectTask: (taskId: string) => void;
   onChangeTaskStatus: (taskId: string, status: TaskStatus) => void;
   onReorderTasks: (req: ReorderTasksRequest, optimisticTasks: TaskDto[]) => void;
@@ -141,6 +143,7 @@ interface TaskRowViewProps {
   project: ProjectDto | undefined;
   showProjectBadge: boolean;
   selected: boolean;
+  density: ListDensity;
   isDragging?: boolean;
   rowRef?: Ref<HTMLDivElement>;
   style?: CSSProperties;
@@ -157,6 +160,7 @@ function TaskRowView({
   project,
   showProjectBadge,
   selected,
+  density,
   isDragging = false,
   rowRef,
   style,
@@ -165,6 +169,7 @@ function TaskRowView({
   onChangeStatus,
 }: TaskRowViewProps) {
   const { locale, t } = useI18n();
+  const isCompact = density === "compact";
   const statusTriggerId = `task-list-status-${task.id}`;
   const isDone = task.status === "done";
   const overdue = isTaskOverdue(task);
@@ -183,7 +188,10 @@ function TaskRowView({
       style={style}
       data-testid={`task-row-${task.id}`}
       className={cn(
-        "group flex items-start gap-2 rounded-xl border px-2.5 py-2.5 transition-all",
+        "group flex items-start border transition-all",
+        isCompact
+          ? "gap-1.5 rounded-lg px-2 py-1.5"
+          : "gap-2 rounded-xl px-2.5 py-2.5",
         isDragging
           ? "z-20 border-primary bg-popover opacity-90 shadow-[var(--shadow-md)]"
           : selected
@@ -220,7 +228,8 @@ function TaskRowView({
           onChangeStatus(isDone ? "todo" : "done");
         }}
         className={cn(
-          "mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-[1.75px] transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          "mt-0.5 flex shrink-0 items-center justify-center rounded-full border-[1.75px] transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          isCompact ? "h-4 w-4" : "h-[18px] w-[18px]",
           getCheckboxRingClass(task.priority, isDone),
           isDone && "animate-check-pop",
         )}
@@ -244,7 +253,8 @@ function TaskRowView({
         <div className="flex items-center justify-between gap-2">
           <span
             className={cn(
-              "truncate text-sm font-medium transition-colors",
+              "truncate font-medium transition-colors",
+              isCompact ? "text-[13px] leading-snug" : "text-sm",
               isDone ? "text-muted-foreground line-through" : "text-foreground",
             )}
           >
@@ -273,7 +283,12 @@ function TaskRowView({
         </div>
 
         {/* Metadata strip */}
-        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-x-2.5 text-[11px] text-muted-foreground",
+            isCompact ? "mt-0.5 gap-y-0.5" : "mt-1 gap-y-1",
+          )}
+        >
           {task.priority !== "none" && (
             <Badge
               variant="secondary"
@@ -408,6 +423,7 @@ interface SortableTaskRowProps {
   project: ProjectDto | undefined;
   showProjectBadge: boolean;
   selected: boolean;
+  density: ListDensity;
   onSelect: () => void;
   onChangeStatus: (status: TaskStatus) => void;
 }
@@ -417,6 +433,7 @@ function SortableTaskRow({
   project,
   showProjectBadge,
   selected,
+  density,
   onSelect,
   onChangeStatus,
 }: SortableTaskRowProps) {
@@ -440,6 +457,7 @@ function SortableTaskRow({
       project={project}
       showProjectBadge={showProjectBadge}
       selected={selected}
+      density={density}
       isDragging={isDragging}
       rowRef={setNodeRef}
       style={style}
@@ -457,6 +475,7 @@ export function TaskListView({
   selectedTaskId,
   hasActiveFilters,
   loading,
+  density = "comfortable",
   onSelectTask,
   onChangeTaskStatus,
   onReorderTasks,
@@ -598,11 +617,16 @@ export function TaskListView({
     );
   }
 
+  const isCompact = density === "compact";
+
   // Chronological views (Completed sorted by completedAt DESC, Upcoming sorted by dueAt ASC):
   // render flat chronological order with drag-and-drop disabled.
   if (isChronologicalView) {
     return (
-      <div className="space-y-1.5 pb-8">
+      <div
+        data-density={density}
+        className={cn(isCompact ? "space-y-1 pb-6" : "space-y-1.5 pb-8")}
+      >
         {tasks.map((task) => (
           <TaskRowView
             key={task.id}
@@ -612,6 +636,7 @@ export function TaskListView({
             }
             showProjectBadge
             selected={task.id === selectedTaskId}
+            density={density}
             onSelect={() => onSelectTask(task.id)}
             onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
           />
@@ -623,13 +648,21 @@ export function TaskListView({
   const showGroupHeaders = statusGroups.length > 1;
 
   return (
-    <div className="space-y-4 pb-8">
+    <div
+      data-density={density}
+      className={cn(isCompact ? "space-y-2.5 pb-6" : "space-y-4 pb-8")}
+    >
       {statusGroups.map((group) => {
         const isGroupSortable = group.status !== "done";
         const groupTaskIds = group.items.map((t) => t.id);
 
         const groupHeader = showGroupHeaders ? (
-          <div className="mb-1.5 flex items-center gap-2 px-1">
+          <div
+            className={cn(
+              "flex items-center gap-2 px-1",
+              isCompact ? "mb-1" : "mb-1.5",
+            )}
+          >
             <span
               className="h-2 w-2 rounded-full"
               style={{ backgroundColor: group.meta.dotColor }}
@@ -652,7 +685,7 @@ export function TaskListView({
               })}
             >
               {groupHeader}
-              <div className="space-y-1.5">
+              <div className={cn(isCompact ? "space-y-1" : "space-y-1.5")}>
                 {group.items.map((task) => (
                   <TaskRowView
                     key={task.id}
@@ -664,6 +697,7 @@ export function TaskListView({
                     }
                     showProjectBadge={navigation.kind !== "project"}
                     selected={task.id === selectedTaskId}
+                    density={density}
                     onSelect={() => onSelectTask(task.id)}
                     onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
                   />
@@ -692,7 +726,7 @@ export function TaskListView({
                 items={groupTaskIds}
                 strategy={verticalListSortingStrategy}
               >
-                <div className="space-y-1.5">
+                <div className={cn(isCompact ? "space-y-1" : "space-y-1.5")}>
                   {group.items.map((task) => (
                     <SortableTaskRow
                       key={task.id}
@@ -704,6 +738,7 @@ export function TaskListView({
                       }
                       showProjectBadge={navigation.kind !== "project"}
                       selected={task.id === selectedTaskId}
+                      density={density}
                       onSelect={() => onSelectTask(task.id)}
                       onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
                     />

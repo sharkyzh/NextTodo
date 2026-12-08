@@ -33,9 +33,15 @@ type UnauthorizedHandler = () => void;
 
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 let currentRequestLocale: AppLocale = DEFAULT_LOCALE;
+let authSessionGeneration = 0;
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
+}
+
+export function advanceAuthSessionGeneration(): number {
+  authSessionGeneration += 1;
+  return authSessionGeneration;
 }
 
 export function setRequestLocale(locale: AppLocale): void {
@@ -106,6 +112,7 @@ export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
+  const requestSessionGen = authSessionGeneration;
   const method = options.method ?? "GET";
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -168,7 +175,11 @@ export async function apiRequest<T>(
   }
 
   if (!response.ok) {
-    if (response.status === 401 && !options.skipAuthExpired) {
+    if (
+      response.status === 401 &&
+      !options.skipAuthExpired &&
+      requestSessionGen === authSessionGeneration
+    ) {
       unauthorizedHandler?.();
     }
 

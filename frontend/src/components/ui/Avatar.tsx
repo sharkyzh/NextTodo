@@ -6,13 +6,15 @@ export interface AvatarProps
   extends Omit<React.ComponentPropsWithoutRef<"span">, "color"> {
   name: string;
   color: string;
-  size?: "xs" | "sm" | "md";
+  size?: "xs" | "sm" | "md" | "lg";
+  singleInitial?: boolean;
 }
 
-const SIZE_CLASSES: Record<"xs" | "sm" | "md", string> = {
+const SIZE_CLASSES: Record<"xs" | "sm" | "md" | "lg", string> = {
   xs: "h-5 w-5 text-[10px]",
   sm: "h-6 w-6 text-[11px]",
   md: "h-8 w-8 text-xs",
+  lg: "h-12 w-12 text-base",
 };
 
 const NAME_SEGMENTER =
@@ -22,6 +24,7 @@ export function Avatar({
   name,
   color,
   size = "sm",
+  singleInitial = size === "xs",
   title,
   className,
   "aria-hidden": ariaHidden,
@@ -31,7 +34,7 @@ export function Avatar({
 }: AvatarProps) {
   const initials = getInitials(name);
   const label =
-    size === "xs"
+    singleInitial
       ? (NAME_SEGMENTER?.segment(name.trim().toUpperCase()).containing(0)
           ?.segment ?? Array.from(initials)[0])
       : initials;

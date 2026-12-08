@@ -137,6 +137,19 @@ public static class BackendMessages
     public static readonly BackendMessage EmailAlreadyExists = new("此邮箱已注册。", "An account with this email already exists.");
     public static readonly BackendMessage InvalidCredentials = new("邮箱或密码不正确。", "Invalid email or password.");
 
+    public static readonly BackendMessage AtLeastOnePreferenceRequired = new("请至少提供一项偏好设置。", "At least one preference is required.");
+    public static readonly BackendMessage InvalidThemeMode = new("主题模式必须为 system、light 或 dark。", "Theme mode must be system, light, or dark.");
+    public static readonly BackendMessage InvalidThemePalette = new("主题配色必须为 indigo、teal、amber 或 rose。", "Theme palette must be indigo, teal, amber, or rose.");
+    public static readonly BackendMessage InvalidTaskDetailsPlacement = new("任务详情位置必须为 center 或 right。", "Task details placement must be center or right.");
+    public static readonly BackendMessage InvalidTaskDetailsWidth = new("任务详情宽度必须为 standard 或 wide。", "Task details width must be standard or wide.");
+    public static readonly BackendMessage InvalidListDensity = new("列表密度必须为 comfortable 或 compact。", "List density must be comfortable or compact.");
+    public static readonly BackendMessage InvalidDefaultView = new("默认视图必须为 inbox、today、upcoming 或 all。", "Default view must be inbox, today, upcoming, or all.");
+    public static readonly BackendMessage AtLeastOneProfileFieldRequired = new("请至少提供一项个人资料。", "At least one profile field is required.");
+    public static readonly BackendMessage InvalidAvatarColor = new("头像颜色必须为 #RRGGBB 格式的十六进制颜色。", "Avatar color must be a hex color in #RRGGBB format.");
+    public static readonly BackendMessage CurrentPasswordRequired = new("请输入当前密码。", "Current password is required.");
+    public static readonly BackendMessage InvalidCurrentPassword = new("当前密码不正确。", "Current password is incorrect.");
+    public static readonly BackendMessage NewPasswordMustDiffer = new("新密码必须与当前密码不同。", "New password must differ from the current password.");
+
     public static readonly BackendMessage WorkspaceNotFound = new("未找到工作区。", "Workspace not found.");
     public static readonly BackendMessage WorkspaceAccessDenied = new("你无权访问此工作区。", "You do not have access to this workspace.");
     public static readonly BackendMessage AdminRequired = new("此操作需要工作区管理员权限。", "Workspace admin permissions are required for this action.");

@@ -25,6 +25,12 @@ public sealed record UserDto(
     string DisplayName,
     string AvatarColor,
     string Locale,
+    string ThemeMode,
+    string ThemePalette,
+    string TaskDetailsPlacement,
+    string TaskDetailsWidth,
+    string ListDensity,
+    string DefaultView,
     DateTime CreatedAt);
 
 public sealed record WorkspaceSummaryDto(
@@ -49,7 +55,25 @@ public sealed class RegisterRequest
 
 public sealed class UpdateUserPreferencesRequest
 {
-    public string? Locale { get; set; }
+    public Optional<string?> Locale { get; set; }
+    public Optional<string?> ThemeMode { get; set; }
+    public Optional<string?> ThemePalette { get; set; }
+    public Optional<string?> TaskDetailsPlacement { get; set; }
+    public Optional<string?> TaskDetailsWidth { get; set; }
+    public Optional<string?> ListDensity { get; set; }
+    public Optional<string?> DefaultView { get; set; }
+}
+
+public sealed class UpdateProfileRequest
+{
+    public Optional<string?> DisplayName { get; set; }
+    public Optional<string?> AvatarColor { get; set; }
+}
+
+public sealed class ChangePasswordRequest
+{
+    public string? CurrentPassword { get; set; }
+    public string? NewPassword { get; set; }
 }
 
 public sealed class LoginRequest

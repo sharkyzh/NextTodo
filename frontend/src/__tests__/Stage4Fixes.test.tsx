@@ -33,6 +33,12 @@ const ADMIN_USER: UserDto = {
   displayName: "Alex Rivera",
   avatarColor: "#4F46E5",
   locale: "zh-CN",
+  themeMode: "system",
+  themePalette: "indigo",
+  taskDetailsPlacement: "center",
+  taskDetailsWidth: "wide",
+  listDensity: "comfortable",
+  defaultView: "today",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
@@ -42,6 +48,12 @@ const MEMBER_USER: UserDto = {
   displayName: "Maya Lin",
   avatarColor: "#059669",
   locale: "zh-CN",
+  themeMode: "system",
+  themePalette: "indigo",
+  taskDetailsPlacement: "center",
+  taskDetailsWidth: "wide",
+  listDensity: "comfortable",
+  defaultView: "today",
   createdAt: "2026-01-01T00:00:00Z",
 };
 
