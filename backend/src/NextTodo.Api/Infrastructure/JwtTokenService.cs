@@ -3,7 +3,7 @@ using System.Security.Claims;
 using System.Text;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using NextTodo.Api.Domain;
+using NextTodo.Domain;
 
 namespace NextTodo.Api.Infrastructure;
 
@@ -11,7 +11,9 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider t
 {
     private readonly JwtOptions _options = options.Value;
 
-    public string CreateToken(User user)
+    public string CreateToken(User user) => CreateToken(user.Id, user.Email, user.DisplayName);
+
+    public string CreateToken(Guid userId, string email, string displayName)
     {
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.SigningKey));
@@ -19,9 +21,9 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider t
 
         var claims = new[]
         {
-            new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-            new Claim(JwtRegisteredClaimNames.Email, user.Email),
-            new Claim(JwtRegisteredClaimNames.Name, user.DisplayName),
+            new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
+            new Claim(JwtRegisteredClaimNames.Email, email),
+            new Claim(JwtRegisteredClaimNames.Name, displayName),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N"))
         };
 

@@ -30,10 +30,10 @@ public sealed class CsrfHeaderMiddleware(
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 context.Response.ContentType = "application/json; charset=utf-8";
-                var locale = LocaleHelper.ResolveRequestLocale(context);
+                var locale = RequestLocale.Resolve(context);
                 var payload = new ApiErrorResponse(new ApiErrorBody(
                     "CSRF_HEADER_MISSING",
-                    BackendMessages.MissingCsrfHeader(HeaderName, ExpectedValue).In(locale)));
+                    HttpMessages.MissingCsrfHeader(HeaderName, ExpectedValue).In(locale)));
                 await JsonSerializer.SerializeAsync(
                     context.Response.Body,
                     payload,

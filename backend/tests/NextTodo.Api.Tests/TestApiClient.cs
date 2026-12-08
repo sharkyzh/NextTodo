@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using NextTodo.Api.Contracts;
 using NextTodo.Api.Infrastructure;
+using NextTodo.Application.Contracts;
 
 namespace NextTodo.Api.Tests;
 

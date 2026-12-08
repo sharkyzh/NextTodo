@@ -1,0 +1,48 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using NextTodo.Application.Accounts;
+using NextTodo.Application.Persistence;
+using NextTodo.Domain;
+using NextTodo.Infrastructure.Background;
+using NextTodo.Infrastructure.Persistence;
+using NextTodo.Infrastructure.Security;
+
+namespace NextTodo.Infrastructure;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddNextTodoInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton<SqliteForeignKeyInterceptor>();
+        services.AddDbContext<NextTodoDbContext>((sp, options) =>
+        {
+            var config = sp.GetRequiredService<IConfiguration>();
+            var environment = sp.GetRequiredService<IHostEnvironment>();
+            var connectionString = DatabaseInitializer.ResolveConnectionString(
+                config.GetConnectionString("Default"), environment.ContentRootPath);
+            options.UseSqlite(connectionString);
+            options.AddInterceptors(sp.GetRequiredService<SqliteForeignKeyInterceptor>());
+        });
+
+        services.AddScoped<EfNextTodoStore>();
+        services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<EfNextTodoStore>());
+        services.AddScoped<IUserStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
+        services.AddScoped<IWorkspaceStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
+        services.AddScoped<IProjectStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
+        services.AddScoped<ITagStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
+        services.AddScoped<ITaskStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
+        services.AddScoped<ISubtaskStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
+        services.AddScoped<INotificationStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
+
+        services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
+        services.AddScoped<IAccountPasswordHasher, AccountPasswordHasher>();
+        services.AddScoped<DemoDataSeeder>();
+        services.Configure<ReminderOptions>(configuration.GetSection(ReminderOptions.SectionName));
+        services.AddHostedService<ReminderScannerService>();
+
+        return services;
+    }
+}

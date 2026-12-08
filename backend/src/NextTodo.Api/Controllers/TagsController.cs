@@ -1,101 +1,28 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using NextTodo.Api.Contracts;
-using NextTodo.Api.Data;
-using NextTodo.Api.Domain;
 using NextTodo.Api.Infrastructure;
+using NextTodo.Application.Contracts;
+using NextTodo.Application.Tags;
 
 namespace NextTodo.Api.Controllers;
 
 [ApiController]
 [Authorize]
 [Route("api/workspaces/{wid:guid}/tags")]
-public sealed class TagsController(
-    NextTodoDbContext db,
-    WorkspaceAccessService access,
-    TimeProvider timeProvider) : ControllerBase
+public sealed class TagsController(TagUseCases useCases) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<ListResponse<TagDto>>> List(
         Guid wid,
         CancellationToken cancellationToken)
-    {
-        var userId = WorkspaceAccessService.GetRequiredUserId(User);
-        await access.RequireMembershipAsync(wid, userId, cancellationToken);
-
-        var tags = await db.Tags
-            .AsNoTracking()
-            .Where(t => t.WorkspaceId == wid)
-            .OrderBy(t => t.Name)
-            .ToListAsync(cancellationToken);
-
-        return Ok(new ListResponse<TagDto>(tags.Select(t => t.ToDto()).ToList()));
-    }
+        => Ok(await useCases.ListAsync(CurrentUser.RequireId(User), wid, cancellationToken));
 
     [HttpPost]
     public async Task<ActionResult<TagDto>> Create(
         Guid wid,
         [FromBody] CreateTagRequest request,
         CancellationToken cancellationToken)
-    {
-        var userId = WorkspaceAccessService.GetRequiredUserId(User);
-        await access.RequireAdminAsync(wid, userId, cancellationToken);
-
-        var errors = new Dictionary<string, List<BackendMessage>>();
-        var name = request.Name?.Trim() ?? string.Empty;
-        var color = request.Color?.Trim() ?? string.Empty;
-
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 50)
-        {
-            ApiValidation.AddError(errors, "name", BackendMessages.TagNameRequired);
-        }
-
-        if (!ApiValidation.IsValidColor(color))
-        {
-            ApiValidation.AddError(errors, "color", BackendMessages.TagColorRequired);
-        }
-
-        ApiValidation.ThrowIfErrors(errors);
-
-        var normalized = name.ToLowerInvariant();
-        Tag tag;
-
-        try
-        {
-            await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
-
-            var duplicate = await db.Tags
-                .AsNoTracking()
-                .AnyAsync(t => t.WorkspaceId == wid && t.NormalizedName == normalized, cancellationToken);
-
-            if (duplicate)
-            {
-                throw ApiException.Conflict("TAG_ALREADY_EXISTS", BackendMessages.TagAlreadyExists(name));
-            }
-
-            tag = new Tag
-            {
-                Id = Guid.NewGuid(),
-                WorkspaceId = wid,
-                Name = name,
-                NormalizedName = normalized,
-                Color = color,
-                CreatedAt = timeProvider.GetUtcNow().UtcDateTime
-            };
-
-            db.Tags.Add(tag);
-            await db.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (SqliteTransactionHelper.IsConstraintViolation(ex))
-        {
-            db.ChangeTracker.Clear();
-            throw ApiException.Conflict("TAG_ALREADY_EXISTS", BackendMessages.TagAlreadyExists(name));
-        }
-
-        return StatusCode(StatusCodes.Status201Created, tag.ToDto());
-    }
+        => StatusCode(StatusCodes.Status201Created, await useCases.CreateAsync(CurrentUser.RequireId(User), wid, request, cancellationToken));
 
     [HttpPatch("{tid:guid}")]
     public async Task<ActionResult<TagDto>> Update(
@@ -103,87 +30,7 @@ public sealed class TagsController(
         Guid tid,
         [FromBody] UpdateTagRequest request,
         CancellationToken cancellationToken)
-    {
-        var userId = WorkspaceAccessService.GetRequiredUserId(User);
-        await access.RequireAdminAsync(wid, userId, cancellationToken);
-
-        string? conflictName = null;
-        Tag tag;
-
-        try
-        {
-            await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
-
-            tag = await db.Tags
-                .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-                ?? throw ApiException.NotFound("TAG_NOT_FOUND", BackendMessages.TagNotFound);
-
-            var errors = new Dictionary<string, List<BackendMessage>>();
-            string? nextName = null;
-            string? nextNormalized = null;
-            string? nextColor = null;
-
-            if (request.Name.HasValue)
-            {
-                var name = request.Name.Value?.Trim() ?? string.Empty;
-                if (string.IsNullOrWhiteSpace(name) || name.Length > 50)
-                {
-                    ApiValidation.AddError(errors, "name", BackendMessages.InvalidTagNameLength);
-                }
-                else
-                {
-                    nextName = name;
-                    nextNormalized = name.ToLowerInvariant();
-                    conflictName = name;
-                }
-            }
-
-            if (request.Color.HasValue)
-            {
-                var color = request.Color.Value?.Trim() ?? string.Empty;
-                if (!ApiValidation.IsValidColor(color))
-                {
-                    ApiValidation.AddError(errors, "color", BackendMessages.InvalidTagColor);
-                }
-                else
-                {
-                    nextColor = color;
-                }
-            }
-
-            ApiValidation.ThrowIfErrors(errors);
-
-            if (nextName is not null && nextNormalized is not null)
-            {
-                var duplicate = await db.Tags
-                    .AsNoTracking()
-                    .AnyAsync(t => t.WorkspaceId == wid && t.Id != tid && t.NormalizedName == nextNormalized, cancellationToken);
-                if (duplicate)
-                {
-                    throw ApiException.Conflict("TAG_ALREADY_EXISTS", BackendMessages.TagAlreadyExists(nextName));
-                }
-
-                tag.Name = nextName;
-                tag.NormalizedName = nextNormalized;
-            }
-
-            if (nextColor is not null)
-            {
-                tag.Color = nextColor;
-            }
-
-            await db.SaveChangesAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (SqliteTransactionHelper.IsConstraintViolation(ex))
-        {
-            db.ChangeTracker.Clear();
-            var displayName = conflictName ?? request.Name.Value?.Trim() ?? string.Empty;
-            throw ApiException.Conflict("TAG_ALREADY_EXISTS", BackendMessages.TagAlreadyExists(displayName));
-        }
-
-        return Ok(tag.ToDto());
-    }
+        => Ok(await useCases.UpdateAsync(CurrentUser.RequireId(User), wid, tid, request, cancellationToken));
 
     [HttpDelete("{tid:guid}")]
     public async Task<IActionResult> Delete(
@@ -191,16 +38,7 @@ public sealed class TagsController(
         Guid tid,
         CancellationToken cancellationToken)
     {
-        var userId = WorkspaceAccessService.GetRequiredUserId(User);
-        await access.RequireAdminAsync(wid, userId, cancellationToken);
-
-        var tag = await db.Tags
-            .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TAG_NOT_FOUND", BackendMessages.TagNotFound);
-
-        db.Tags.Remove(tag);
-        await db.SaveChangesAsync(cancellationToken);
-
+        await useCases.DeleteAsync(CurrentUser.RequireId(User), wid, tid, cancellationToken);
         return NoContent();
     }
 }

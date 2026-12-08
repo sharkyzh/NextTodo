@@ -5,9 +5,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Api.Contracts;
-using NextTodo.Api.Data;
-using NextTodo.Api.Domain;
 using NextTodo.Api.Infrastructure;
+using NextTodo.Application.Contracts;
+using NextTodo.Domain;
+using NextTodo.Infrastructure.Persistence;
 
 namespace NextTodo.Api.Tests;
 

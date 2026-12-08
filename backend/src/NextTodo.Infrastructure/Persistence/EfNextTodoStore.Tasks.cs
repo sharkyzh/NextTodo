@@ -1,0 +1,220 @@
+using Microsoft.EntityFrameworkCore;
+using NextTodo.Application.Persistence;
+using NextTodo.Domain;
+
+namespace NextTodo.Infrastructure.Persistence;
+
+internal sealed partial class EfNextTodoStore
+{
+    public async Task<List<TodoTask>> ListTasksAsync(TaskListFilter filter, CancellationToken cancellationToken)
+    {
+        var query = WithTaskGraph(_db.Tasks.AsNoTracking()).Where(task => task.WorkspaceId == filter.WorkspaceId);
+
+        if (filter.View is not null)
+        {
+            switch (filter.View.Value)
+            {
+                case SmartView.Inbox:
+                    query = query.Where(t => t.ProjectId == null);
+                    if (filter.Status is null && !filter.IncludeCompleted)
+                    {
+                        query = query.Where(t => t.Status != TodoTaskStatus.Done);
+                    }
+                    break;
+
+                case SmartView.Today:
+                    query = query.Where(t => t.DueAt != null && t.DueAt < filter.LocalTomorrowStartUtc);
+                    if (filter.Status is null && !filter.IncludeCompleted)
+                    {
+                        query = query.Where(t => t.Status != TodoTaskStatus.Done);
+                    }
+                    break;
+
+                case SmartView.Upcoming:
+                    query = query.Where(t => t.DueAt != null && t.DueAt >= filter.LocalTomorrowStartUtc);
+                    if (filter.Status is null && !filter.IncludeCompleted)
+                    {
+                        query = query.Where(t => t.Status != TodoTaskStatus.Done);
+                    }
+                    break;
+
+                case SmartView.All:
+                    if (filter.Status is null && !filter.IncludeCompleted)
+                    {
+                        query = query.Where(t => t.Status != TodoTaskStatus.Done);
+                    }
+                    break;
+
+                case SmartView.Completed:
+                    query = query.Where(t => t.Status == TodoTaskStatus.Done);
+                    break;
+            }
+        }
+        else if (filter.Status is null && !filter.IncludeCompleted)
+        {
+            query = query.Where(t => t.Status != TodoTaskStatus.Done);
+        }
+
+        if (filter.ProjectId is not null)
+        {
+            query = query.Where(t => t.ProjectId == filter.ProjectId.Value);
+        }
+
+        if (filter.TagId is not null)
+        {
+            query = query.Where(t => t.TaskTags.Any(tt => tt.TagId == filter.TagId.Value));
+        }
+
+        if (filter.UnassignedOnly)
+        {
+            query = query.Where(t => t.AssigneeId == null);
+        }
+        else if (filter.AssigneeId is not null)
+        {
+            query = query.Where(t => t.AssigneeId == filter.AssigneeId.Value);
+        }
+
+        if (filter.Status is not null)
+        {
+            query = query.Where(t => t.Status == filter.Status.Value);
+        }
+
+        if (filter.Priority is not null)
+        {
+            query = query.Where(t => t.Priority == filter.Priority.Value);
+        }
+
+        var searchTerm = filter.SearchTerm;
+        var filterSearchInMemory = false;
+        if (!string.IsNullOrEmpty(searchTerm))
+        {
+            if (IsAscii(searchTerm))
+            {
+                var lowered = searchTerm.ToLowerInvariant();
+                query = query.Where(t =>
+                    t.Title.ToLower().Contains(lowered)
+                    || t.Description.ToLower().Contains(lowered)
+                    || t.Subtasks.Any(s => s.Title.ToLower().Contains(lowered)));
+            }
+            else
+            {
+                filterSearchInMemory = true;
+            }
+        }
+
+        query = filter.View switch
+        {
+            SmartView.Completed => query
+                .OrderByDescending(t => t.CompletedAt)
+                .ThenByDescending(t => t.UpdatedAt),
+            SmartView.Upcoming => query
+                .OrderBy(t => t.DueAt)
+                .ThenBy(t => t.Status == TodoTaskStatus.InProgress ? 0 : t.Status == TodoTaskStatus.Todo ? 1 : 2)
+                .ThenBy(t => t.Position)
+                .ThenBy(t => t.CreatedAt),
+            _ => query
+                .OrderBy(t => t.Status == TodoTaskStatus.InProgress ? 0 : t.Status == TodoTaskStatus.Todo ? 1 : 2)
+                .ThenBy(t => t.Position)
+                .ThenBy(t => t.CreatedAt)
+        };
+
+        var tasks = await query.ToListAsync(cancellationToken);
+
+        if (filterSearchInMemory && !string.IsNullOrEmpty(searchTerm))
+        {
+            tasks = tasks
+                .Where(t =>
+                    t.Title.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)
+                    || t.Description.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)
+                    || t.Subtasks.Any(s => s.Title.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+
+        return tasks;
+    }
+
+    public Task<TodoTask?> FindTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken)
+        => WithTaskGraph(_db.Tasks.AsNoTracking())
+            .FirstOrDefaultAsync(task => task.WorkspaceId == workspaceId && task.Id == taskId, cancellationToken);
+
+    public Task<TodoTask> GetSavedTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken)
+        => WithTaskGraph(_db.Tasks.AsNoTracking())
+            .FirstAsync(task => task.WorkspaceId == workspaceId && task.Id == taskId, cancellationToken);
+
+    public Task<TodoTask?> FindTaskForUpdateAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken)
+        => _db.Tasks.FirstOrDefaultAsync(task => task.WorkspaceId == workspaceId && task.Id == taskId, cancellationToken);
+
+    public Task<TodoTask?> FindTaskGraphForUpdateAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken)
+        => WithTaskGraph(_db.Tasks)
+            .FirstOrDefaultAsync(task => task.WorkspaceId == workspaceId && task.Id == taskId, cancellationToken);
+
+    public Task<int?> GetMaxTaskPositionAsync(
+        Guid workspaceId, TodoTaskStatus status, Guid? excludedTaskId, CancellationToken cancellationToken)
+        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.Status == status && task.Id != excludedTaskId)
+            .Select(task => (int?)task.Position).MaxAsync(cancellationToken);
+
+    public Task<List<TodoTask>> ListTasksByIdAsync(
+        Guid workspaceId, IReadOnlyCollection<Guid> taskIds, CancellationToken cancellationToken)
+        => WithTaskGraph(_db.Tasks.AsNoTracking())
+            .Where(task => task.WorkspaceId == workspaceId && taskIds.Contains(task.Id)).ToListAsync(cancellationToken);
+
+    public Task<List<TodoTask>> ListTasksByIdForUpdateAsync(
+        Guid workspaceId, IReadOnlyCollection<Guid> taskIds, CancellationToken cancellationToken)
+        => WithTaskGraph(_db.Tasks)
+            .Where(task => task.WorkspaceId == workspaceId && taskIds.Contains(task.Id)).ToListAsync(cancellationToken);
+
+    public Task<List<TodoTask>> ListRemainingTasksForUpdateAsync(
+        Guid workspaceId, TodoTaskStatus status, IReadOnlyCollection<Guid> excludedTaskIds, CancellationToken cancellationToken)
+        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId
+                && task.Status == status && !excludedTaskIds.Contains(task.Id))
+            .OrderBy(task => task.Position).ThenBy(task => task.CreatedAt).ToListAsync(cancellationToken);
+
+    public Task<List<TodoTask>> ListAssignedTasksForUpdateAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken)
+        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.AssigneeId == userId).ToListAsync(cancellationToken);
+
+    public Task<List<TodoTask>> ListProjectTasksForUpdateAsync(Guid workspaceId, Guid projectId, CancellationToken cancellationToken)
+        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.ProjectId == projectId).ToListAsync(cancellationToken);
+
+    public Task<List<TodoTask>> ListDueRemindersForUpdateAsync(DateTime utcNow, CancellationToken cancellationToken)
+        => _db.Tasks.Where(task => task.Status != TodoTaskStatus.Done
+                && task.RemindAt != null && task.RemindAt <= utcNow && task.ReminderSentAt == null)
+            .ToListAsync(cancellationToken);
+
+    public Task<Subtask?> FindSubtaskForUpdateAsync(Guid taskId, Guid subtaskId, CancellationToken cancellationToken)
+        => _db.Subtasks.FirstOrDefaultAsync(subtask => subtask.TaskId == taskId && subtask.Id == subtaskId, cancellationToken);
+
+    public Task<int?> GetMaxSubtaskPositionAsync(Guid taskId, CancellationToken cancellationToken)
+        => _db.Subtasks.Where(subtask => subtask.TaskId == taskId)
+            .Select(subtask => (int?)subtask.Position).MaxAsync(cancellationToken);
+
+    public Task<List<Subtask>> ListSubtasksForUpdateAsync(Guid taskId, CancellationToken cancellationToken)
+        => _db.Subtasks.Where(subtask => subtask.TaskId == taskId)
+            .OrderBy(subtask => subtask.Position).ThenBy(subtask => subtask.CreatedAt).ToListAsync(cancellationToken);
+
+    public void Add(TodoTask task) => _db.Tasks.Add(task);
+    public void Remove(TodoTask task) => _db.Tasks.Remove(task);
+    public void Add(TaskTag link) => _db.TaskTags.Add(link);
+    public void Remove(TaskTag link) => _db.TaskTags.Remove(link);
+    public void Add(Subtask subtask) => _db.Subtasks.Add(subtask);
+    public void Remove(Subtask subtask) => _db.Subtasks.Remove(subtask);
+
+    private static IQueryable<TodoTask> WithTaskGraph(IQueryable<TodoTask> query)
+        => query.AsSplitQuery()
+            .Include(task => task.Assignee)
+            .Include(task => task.Subtasks)
+            .Include(task => task.TaskTags)
+                .ThenInclude(link => link.Tag);
+
+    private static bool IsAscii(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (ch > 127)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

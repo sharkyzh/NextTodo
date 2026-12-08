@@ -1,5 +1,5 @@
 using System.Net;
-using NextTodo.Api.Contracts;
+using NextTodo.Application.Contracts;
 
 namespace NextTodo.Api.Tests;
 

@@ -53,6 +53,17 @@ Vite 将 `/api` 请求代理到 `http://localhost:5180`。启动后打开 [NextT
 
 组件配置记录了 shadcn/ui 的路径别名和样式入口。浅色、深色及四套配色的 CSS 变量集中在全局样式中。[组件配置](frontend/components.json) · [全局样式](frontend/src/index.css)
 
+## 后端结构
+
+| 项目 | 职责 |
+| --- | --- |
+| `NextTodo.Api` | HTTP 路由、JSON 契约、Cookie 认证、中间件和依赖注入装配 |
+| `NextTodo.Application` | 任务、工作区、账户和通知用例，以及持久化与密码哈希接口 |
+| `NextTodo.Domain` | 领域实体、任务状态转换和重复日程计算 |
+| `NextTodo.Infrastructure` | EF Core 和 SQLite 实现、数据库初始化、密码哈希及后台提醒调度 |
+
+`Application` 依赖 `Domain`，`Infrastructure` 实现 `Application` 定义的接口，`Api` 负责装配两者。后端仍通过 `NextTodo.Api` 作为单个进程启动。
+
 ## 构建与测试
 
 ```powershell

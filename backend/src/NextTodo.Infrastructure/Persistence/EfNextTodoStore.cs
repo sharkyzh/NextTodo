@@ -1,0 +1,31 @@
+using Microsoft.EntityFrameworkCore;
+using NextTodo.Application.Persistence;
+
+namespace NextTodo.Infrastructure.Persistence;
+
+internal sealed partial class EfNextTodoStore(NextTodoDbContext db)
+    : IUnitOfWork, IUserStore, IWorkspaceStore, IProjectStore, ITagStore, ITaskStore, ISubtaskStore, INotificationStore
+{
+    private readonly NextTodoDbContext _db = db;
+
+    public async Task<IWriteTransaction> BeginWriteAsync(CancellationToken cancellationToken)
+        => await SqliteTransactionHelper.BeginImmediateAsync(_db, cancellationToken);
+
+    public async Task SaveChangesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            _db.ChangeTracker.Clear();
+            throw new StoreConcurrencyException(ex);
+        }
+        catch (DbUpdateException ex) when (SqliteTransactionHelper.IsConstraintViolation(ex))
+        {
+            _db.ChangeTracker.Clear();
+            throw new StoreConstraintException(ex);
+        }
+    }
+}

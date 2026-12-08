@@ -3,46 +3,44 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Cors.Infrastructure;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using NextTodo.Api.Contracts;
-using NextTodo.Api.Data;
-using NextTodo.Api.Domain;
 using NextTodo.Api.Infrastructure;
-using NextTodo.Api.Services;
+using NextTodo.Application.Accounts;
+using NextTodo.Application.Common;
+using NextTodo.Application.Notifications;
+using NextTodo.Application.Projects;
+using NextTodo.Application.Tags;
+using NextTodo.Application.Tasks;
+using NextTodo.Application.Workspaces;
+using NextTodo.Infrastructure;
+using NextTodo.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
-builder.Services.Configure<ReminderOptions>(builder.Configuration.GetSection(ReminderOptions.SectionName));
 builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddHttpContextAccessor();
 
-builder.Services.AddSingleton<SqliteForeignKeyInterceptor>();
-builder.Services.AddDbContext<NextTodoDbContext>((sp, options) =>
-{
-    var config = sp.GetRequiredService<IConfiguration>();
-    var env = sp.GetRequiredService<IHostEnvironment>();
-    var connectionString = DatabaseInitializer.ResolveConnectionString(
-        config.GetConnectionString("Default"),
-        env.ContentRootPath);
-    options.UseSqlite(connectionString);
-    options.AddInterceptors(sp.GetRequiredService<SqliteForeignKeyInterceptor>());
-});
-
-builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
+builder.Services.AddNextTodoInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<AuthCookieService>();
+builder.Services.AddScoped<AccountUseCases>();
 builder.Services.AddScoped<WorkspaceAccessService>();
+builder.Services.AddScoped<WorkspaceUseCases>();
+builder.Services.AddScoped<MemberUseCases>();
+builder.Services.AddScoped<SummaryUseCases>();
 builder.Services.AddScoped<InviteCodeGenerator>();
+builder.Services.AddScoped<ProjectUseCases>();
+builder.Services.AddScoped<TagUseCases>();
+builder.Services.AddScoped<TaskUseCases>();
+builder.Services.AddScoped<SubtaskUseCases>();
 builder.Services.AddScoped<RecurrenceService>();
-builder.Services.AddScoped<DemoDataSeeder>();
+builder.Services.AddScoped<NotificationUseCases>();
 builder.Services.AddScoped<IReminderScanner, ReminderScanner>();
-builder.Services.AddHostedService<ReminderScannerService>();
 
 builder.Services.AddCors();
 builder.Services.AddOptions<CorsOptions>()
@@ -79,7 +77,7 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
     options.SuppressMapClientErrors = true;
     options.InvalidModelStateResponseFactory = context =>
     {
-        var locale = LocaleHelper.ResolveRequestLocale(context.HttpContext);
+        var locale = RequestLocale.Resolve(context.HttpContext);
         var details = new Dictionary<string, string[]>(StringComparer.Ordinal);
         foreach (var (rawKey, entry) in context.ModelState)
         {
@@ -167,7 +165,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                     .GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
                 var payload = new ApiErrorResponse(new ApiErrorBody(
                     "UNAUTHORIZED",
-                    BackendMessages.AuthenticationRequired.In(LocaleHelper.ResolveRequestLocale(context.HttpContext))));
+                    BackendMessages.AuthenticationRequired.In(RequestLocale.Resolve(context.HttpContext))));
                 await JsonSerializer.SerializeAsync(context.Response.Body, payload, jsonOpts);
             },
             OnForbidden = async context =>
@@ -183,7 +181,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                     .GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
                 var payload = new ApiErrorResponse(new ApiErrorBody(
                     "FORBIDDEN",
-                    BackendMessages.PermissionDenied.In(LocaleHelper.ResolveRequestLocale(context.HttpContext))));
+                    BackendMessages.PermissionDenied.In(RequestLocale.Resolve(context.HttpContext))));
                 await JsonSerializer.SerializeAsync(context.Response.Body, payload, jsonOpts);
             }
         };
@@ -220,16 +218,16 @@ app.UseStatusCodePages(async statusContext =>
     var statusCode = httpContext.Response.StatusCode;
     var (code, message) = statusCode switch
     {
-        StatusCodes.Status404NotFound => ("NOT_FOUND", BackendMessages.NotFound),
-        StatusCodes.Status405MethodNotAllowed => ("METHOD_NOT_ALLOWED", BackendMessages.MethodNotAllowed),
-        StatusCodes.Status415UnsupportedMediaType => ("UNSUPPORTED_MEDIA_TYPE", BackendMessages.UnsupportedMediaType),
-        _ => ("HTTP_ERROR", BackendMessages.HttpError(statusCode))
+        StatusCodes.Status404NotFound => ("NOT_FOUND", HttpMessages.NotFound),
+        StatusCodes.Status405MethodNotAllowed => ("METHOD_NOT_ALLOWED", HttpMessages.MethodNotAllowed),
+        StatusCodes.Status415UnsupportedMediaType => ("UNSUPPORTED_MEDIA_TYPE", HttpMessages.UnsupportedMediaType),
+        _ => ("HTTP_ERROR", HttpMessages.HttpError(statusCode))
     };
 
     httpContext.Response.ContentType = "application/json; charset=utf-8";
     var jsonOpts = httpContext.RequestServices
         .GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
-    var payload = new ApiErrorResponse(new ApiErrorBody(code, message.In(LocaleHelper.ResolveRequestLocale(httpContext))));
+    var payload = new ApiErrorResponse(new ApiErrorBody(code, message.In(RequestLocale.Resolve(httpContext))));
     await JsonSerializer.SerializeAsync(httpContext.Response.Body, payload, jsonOpts);
 });
 

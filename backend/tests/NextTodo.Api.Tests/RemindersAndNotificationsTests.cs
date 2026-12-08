@@ -1,8 +1,8 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
-using NextTodo.Api.Contracts;
-using NextTodo.Api.Domain;
-using NextTodo.Api.Services;
+using NextTodo.Application.Contracts;
+using NextTodo.Application.Notifications;
+using NextTodo.Domain;
 
 namespace NextTodo.Api.Tests;
 

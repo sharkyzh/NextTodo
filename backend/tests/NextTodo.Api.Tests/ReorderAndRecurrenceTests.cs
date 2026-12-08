@@ -1,6 +1,6 @@
 using System.Net;
-using NextTodo.Api.Contracts;
-using NextTodo.Api.Domain;
+using NextTodo.Application.Contracts;
+using NextTodo.Domain;
 
 namespace NextTodo.Api.Tests;
 

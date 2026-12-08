@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using NextTodo.Api.Contracts;
+using NextTodo.Application.Contracts;
 
 namespace NextTodo.Api.Tests;
 

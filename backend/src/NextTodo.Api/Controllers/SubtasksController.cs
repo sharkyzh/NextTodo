@@ -1,20 +1,15 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using NextTodo.Api.Contracts;
-using NextTodo.Api.Data;
-using NextTodo.Api.Domain;
 using NextTodo.Api.Infrastructure;
+using NextTodo.Application.Contracts;
+using NextTodo.Application.Tasks;
 
 namespace NextTodo.Api.Controllers;
 
 [ApiController]
 [Authorize]
 [Route("api/workspaces/{wid:guid}/tasks/{tid:guid}/subtasks")]
-public sealed class SubtasksController(
-    NextTodoDbContext db,
-    WorkspaceAccessService access,
-    TimeProvider timeProvider) : ControllerBase
+public sealed class SubtasksController(SubtaskUseCases useCases) : ControllerBase
 {
     [HttpPost]
     public async Task<ActionResult<SubtaskDto>> Create(
@@ -22,45 +17,7 @@ public sealed class SubtasksController(
         Guid tid,
         [FromBody] CreateSubtaskRequest request,
         CancellationToken cancellationToken)
-    {
-        var userId = WorkspaceAccessService.GetRequiredUserId(User);
-        await access.RequireMembershipAsync(wid, userId, cancellationToken);
-
-        var title = request.Title?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(title) || title.Length > 200)
-        {
-            throw ApiException.ValidationField("title", BackendMessages.SubtaskTitleRequired);
-        }
-
-        await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
-
-        var task = await db.Tasks
-            .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
-
-        var maxPosition = await db.Subtasks
-            .Where(s => s.TaskId == tid)
-            .Select(s => (int?)s.Position)
-            .MaxAsync(cancellationToken);
-
-        var now = timeProvider.GetUtcNow().UtcDateTime;
-        var subtask = new Subtask
-        {
-            Id = Guid.NewGuid(),
-            TaskId = tid,
-            Title = title,
-            IsCompleted = false,
-            Position = (maxPosition ?? -1) + 1,
-            CreatedAt = now
-        };
-
-        task.UpdatedAt = now;
-        db.Subtasks.Add(subtask);
-        await db.SaveChangesAsync(cancellationToken);
-        await tx.CommitAsync(cancellationToken);
-
-        return StatusCode(StatusCodes.Status201Created, subtask.ToDto());
-    }
+        => StatusCode(StatusCodes.Status201Created, await useCases.CreateAsync(CurrentUser.RequireId(User), wid, tid, request, cancellationToken));
 
     [HttpPatch("{sid:guid}")]
     public async Task<ActionResult<SubtaskDto>> Update(
@@ -69,39 +26,7 @@ public sealed class SubtasksController(
         Guid sid,
         [FromBody] UpdateSubtaskRequest request,
         CancellationToken cancellationToken)
-    {
-        var userId = WorkspaceAccessService.GetRequiredUserId(User);
-        await access.RequireMembershipAsync(wid, userId, cancellationToken);
-
-        var task = await db.Tasks
-            .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
-
-        var subtask = await db.Subtasks
-            .FirstOrDefaultAsync(s => s.Id == sid && s.TaskId == tid, cancellationToken)
-            ?? throw ApiException.NotFound("SUBTASK_NOT_FOUND", BackendMessages.SubtaskNotFound);
-
-        if (request.Title.HasValue)
-        {
-            var title = request.Title.Value?.Trim() ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(title) || title.Length > 200)
-            {
-                throw ApiException.ValidationField("title", BackendMessages.InvalidSubtaskTitleLength);
-            }
-
-            subtask.Title = title;
-        }
-
-        if (request.IsCompleted.HasValue)
-        {
-            subtask.IsCompleted = request.IsCompleted.Value;
-        }
-
-        task.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
-        await db.SaveChangesAsync(cancellationToken);
-
-        return Ok(subtask.ToDto());
-    }
+        => Ok(await useCases.UpdateAsync(CurrentUser.RequireId(User), wid, tid, sid, request, cancellationToken));
 
     [HttpPost("reorder")]
     public async Task<ActionResult<ListResponse<SubtaskDto>>> Reorder(
@@ -109,71 +34,7 @@ public sealed class SubtasksController(
         Guid tid,
         [FromBody] ReorderSubtasksRequest request,
         CancellationToken cancellationToken)
-    {
-        var userId = WorkspaceAccessService.GetRequiredUserId(User);
-        await access.RequireMembershipAsync(wid, userId, cancellationToken);
-
-        if (request.OrderedSubtaskIds is null)
-        {
-            throw ApiException.ValidationField("orderedSubtaskIds", BackendMessages.SubtaskOrderRequired);
-        }
-
-        if (request.OrderedSubtaskIds.Count != request.OrderedSubtaskIds.Distinct().Count())
-        {
-            throw ApiException.ValidationField("orderedSubtaskIds", BackendMessages.DuplicateSubtaskIds);
-        }
-
-        await using var tx = await SqliteTransactionHelper.BeginImmediateAsync(db, cancellationToken);
-
-        var task = await db.Tasks
-            .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
-
-        var existingSubtasks = await db.Subtasks
-            .Where(s => s.TaskId == tid)
-            .OrderBy(s => s.Position)
-            .ThenBy(s => s.CreatedAt)
-            .ToListAsync(cancellationToken);
-
-        var subtaskById = existingSubtasks.ToDictionary(s => s.Id);
-        foreach (var id in request.OrderedSubtaskIds)
-        {
-            if (!subtaskById.ContainsKey(id))
-            {
-                throw ApiException.BadRequest(
-                    "INVALID_REFERENCE",
-                    BackendMessages.SubtasksOutsideTask,
-                    new Dictionary<string, BackendMessage[]> { ["orderedSubtaskIds"] = [BackendMessages.InvalidSubtaskReferences] });
-            }
-        }
-
-        var orderedSet = request.OrderedSubtaskIds.ToHashSet();
-        var finalOrder = new List<Subtask>(existingSubtasks.Count);
-        foreach (var id in request.OrderedSubtaskIds)
-        {
-            finalOrder.Add(subtaskById[id]);
-        }
-
-        foreach (var subtask in existingSubtasks)
-        {
-            if (!orderedSet.Contains(subtask.Id))
-            {
-                finalOrder.Add(subtask);
-            }
-        }
-
-        for (var i = 0; i < finalOrder.Count; i++)
-        {
-            finalOrder[i].Position = i;
-        }
-
-        task.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
-
-        await db.SaveChangesAsync(cancellationToken);
-        await tx.CommitAsync(cancellationToken);
-
-        return Ok(new ListResponse<SubtaskDto>(finalOrder.Select(s => s.ToDto()).ToList()));
-    }
+        => Ok(await useCases.ReorderAsync(CurrentUser.RequireId(User), wid, tid, request, cancellationToken));
 
     [HttpDelete("{sid:guid}")]
     public async Task<IActionResult> Delete(
@@ -182,21 +43,7 @@ public sealed class SubtasksController(
         Guid sid,
         CancellationToken cancellationToken)
     {
-        var userId = WorkspaceAccessService.GetRequiredUserId(User);
-        await access.RequireMembershipAsync(wid, userId, cancellationToken);
-
-        var task = await db.Tasks
-            .FirstOrDefaultAsync(t => t.Id == tid && t.WorkspaceId == wid, cancellationToken)
-            ?? throw ApiException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
-
-        var subtask = await db.Subtasks
-            .FirstOrDefaultAsync(s => s.Id == sid && s.TaskId == tid, cancellationToken)
-            ?? throw ApiException.NotFound("SUBTASK_NOT_FOUND", BackendMessages.SubtaskNotFound);
-
-        db.Subtasks.Remove(subtask);
-        task.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
-        await db.SaveChangesAsync(cancellationToken);
-
+        await useCases.DeleteAsync(CurrentUser.RequireId(User), wid, tid, sid, cancellationToken);
         return NoContent();
     }
 }

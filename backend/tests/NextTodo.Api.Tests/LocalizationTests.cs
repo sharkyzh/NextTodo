@@ -6,10 +6,12 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Api.Contracts;
-using NextTodo.Api.Data;
-using NextTodo.Api.Domain;
 using NextTodo.Api.Infrastructure;
-using NextTodo.Api.Services;
+using NextTodo.Application.Common;
+using NextTodo.Application.Contracts;
+using NextTodo.Application.Notifications;
+using NextTodo.Domain;
+using NextTodo.Infrastructure.Persistence;
 
 namespace NextTodo.Api.Tests;
 
@@ -173,7 +175,7 @@ public sealed class LocalizationTests
         var context = new DefaultHttpContext();
         context.Request.Headers.AcceptLanguage = acceptLanguage;
 
-        Assert.Equal("zh-CN", LocaleHelper.ResolveRequestLocale(context));
+        Assert.Equal("zh-CN", RequestLocale.Resolve(context));
     }
 
     [Fact]
@@ -186,7 +188,7 @@ public sealed class LocalizationTests
             new string(',', 10_000)
         };
 
-        Assert.Equal("zh-CN", LocaleHelper.ResolveRequestLocale(context));
+        Assert.Equal("zh-CN", RequestLocale.Resolve(context));
     }
 
     [Theory]
