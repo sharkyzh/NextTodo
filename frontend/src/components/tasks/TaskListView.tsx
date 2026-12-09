@@ -33,6 +33,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  Ellipsis,
   GripVertical,
   Inbox,
   ListChecks,
@@ -181,6 +182,7 @@ function TaskRowView({
   const completedSubtasks = task.subtasks.filter((s) => s.isCompleted).length;
   const totalSubtasks = task.subtasks.length;
   const priorityInfo = getPriorityMeta(task.priority, locale);
+  const dueLabel = task.dueAt ? formatDueDate(task.dueAt, undefined, locale) : null;
 
   return (
     <div
@@ -188,7 +190,8 @@ function TaskRowView({
       style={style}
       data-testid={`task-row-${task.id}`}
       className={cn(
-        "group flex items-start border transition-all",
+        "group relative flex items-start border transition-all max-md:gap-1 max-md:px-1.5 max-md:py-1.5",
+        dragHandle && "max-md:min-h-20",
         isCompact
           ? "gap-1.5 rounded-lg px-2 py-1.5"
           : "gap-2 rounded-xl px-2.5 py-2.5",
@@ -207,7 +210,7 @@ function TaskRowView({
           {...dragHandle.attributes}
           aria-roledescription={t("dnd.sortableRoleDescription")}
           {...dragHandle.listeners}
-          className="mt-0.5 cursor-grab touch-none rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100"
+          className="flex size-6 items-center justify-center rounded cursor-grab touch-none text-muted-foreground opacity-0 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100 max-md:absolute max-md:bottom-0.5 max-md:left-1.5 max-md:h-7 max-md:w-11"
         >
           <GripVertical className="h-3.5 w-3.5" />
         </button>
@@ -227,14 +230,19 @@ function TaskRowView({
           e.stopPropagation();
           onChangeStatus(isDone ? "todo" : "done");
         }}
-        className={cn(
-          "mt-0.5 flex shrink-0 items-center justify-center rounded-full border-[1.75px] transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-          isCompact ? "h-4 w-4" : "h-[18px] w-[18px]",
-          getCheckboxRingClass(task.priority, isDone),
-          isDone && "animate-check-pop",
-        )}
+        className="flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-11"
       >
-        {isDone && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+        <span
+          aria-hidden="true"
+          className={cn(
+            "flex items-center justify-center rounded-full border-[1.75px] transition-colors",
+            isCompact ? "size-4" : "size-[18px]",
+            getCheckboxRingClass(task.priority, isDone),
+            isDone && "animate-check-pop",
+          )}
+        >
+          {isDone && <Check className="size-2.5 stroke-[3]" />}
+        </span>
       </button>
 
       {/* Main clickable content */}
@@ -248,13 +256,13 @@ function TaskRowView({
             onSelect();
           }
         }}
-        className="min-w-0 flex-1 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="min-w-0 flex-1 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:py-2"
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-start justify-between gap-2">
           <span
             className={cn(
-              "truncate font-medium transition-colors",
-              isCompact ? "text-[13px] leading-snug" : "text-sm",
+              "min-w-0 font-semibold transition-colors max-md:line-clamp-2 max-md:break-words md:truncate",
+              isCompact ? "text-[13px] leading-snug" : "text-sm leading-snug",
               isDone ? "text-muted-foreground line-through" : "text-foreground",
             )}
           >
@@ -289,11 +297,23 @@ function TaskRowView({
             isCompact ? "mt-0.5 gap-y-0.5" : "mt-1 gap-y-1",
           )}
         >
+          {dueLabel && (
+            <span
+              className={cn(
+                "tabular-nums inline-flex items-center gap-1 text-xs font-medium",
+                overdue ? "text-red-700 dark:text-red-400" : "text-text-secondary",
+              )}
+            >
+              <Calendar className="size-3 shrink-0" aria-hidden="true" />
+              {overdue ? t("taskList.overdueWithDate", { date: dueLabel }) : dueLabel}
+            </span>
+          )}
+
           {task.priority !== "none" && (
             <Badge
               variant="secondary"
               className={cn(
-                "rounded px-1.5 py-0 text-[10px] font-medium",
+                "rounded px-1.5 py-0 text-[11px] font-medium",
                 priorityInfo.badgeClass,
               )}
             >
@@ -312,18 +332,6 @@ function TaskRowView({
                 style={{ backgroundColor: project.color }}
               />
               <span className="max-w-[120px] truncate">{project.name}</span>
-            </span>
-          )}
-
-          {task.dueAt && (
-            <span
-              className={cn(
-                "tabular-nums inline-flex items-center gap-1",
-                overdue ? "font-medium text-destructive" : "text-text-secondary",
-              )}
-            >
-              <Calendar className="h-3 w-3" />
-              {formatDueDate(task.dueAt, undefined, locale)}
             </span>
           )}
 
@@ -388,9 +396,12 @@ function TaskRowView({
           id={statusTriggerId}
           aria-label={t("taskList.changeStatusAria", { title: task.title })}
           size="sm"
-          className="shrink-0 self-center"
+          className="shrink-0 md:self-center max-md:size-11 max-md:justify-center max-md:border-transparent max-md:bg-transparent max-md:p-0 max-md:shadow-none max-md:[&>span]:flex-none max-md:[&>svg]:hidden"
         >
-          <SelectValue />
+          <Ellipsis className="size-4 text-text-secondary md:hidden" aria-hidden="true" />
+          <span className="max-md:sr-only">
+            <SelectValue />
+          </span>
         </SelectTrigger>
         <SelectContent
           align="end"

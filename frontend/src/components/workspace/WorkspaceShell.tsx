@@ -431,6 +431,7 @@ export function WorkspaceShell({
   const quickAddRef = useRef<HTMLInputElement | null>(null);
   const pendingQuickAddFocusRef = useRef(false);
   const [quickAddFocusSeq, setQuickAddFocusSeq] = useState(0);
+  const [boardAddRequested, setBoardAddRequested] = useState(false);
   const headerMobileMenuRef = useRef<HTMLButtonElement | null>(null);
   const settingsMobileMenuRef = useRef<HTMLButtonElement | null>(null);
   const headerExpandSidebarRef = useRef<HTMLButtonElement | null>(null);
@@ -514,6 +515,7 @@ export function WorkspaceShell({
 
   const handleSelectNavigation = useCallback(
     (nextNav: NavigationSelection) => {
+      setBoardAddRequested(false);
       setNavigation(nextNav);
       if (nextNav.kind === "view") {
         setFilters((prev) =>
@@ -633,6 +635,7 @@ export function WorkspaceShell({
           prev.status === "done" ? { ...prev, status: "" } : prev,
         );
       }
+      if (mode === "list") setBoardAddRequested(false);
     },
     [displayModeStorageKey, navigation.kind],
   );
@@ -808,6 +811,7 @@ export function WorkspaceShell({
     notificationsAbortRef.current?.abort();
     setNavigation({ kind: "view", view: defaultViewRef.current });
     setDisplayMode(readStoredDisplayMode(displayModeStorageKey));
+    setBoardAddRequested(false);
     setFilters({ ...EMPTY_TASK_FILTERS });
     setSelectedTaskId(null);
     setDetachedSelectedTask(null);
@@ -1126,9 +1130,10 @@ export function WorkspaceShell({
     }
     if (isCompletedView) {
       handleSelectNavigation({ kind: "view", view: "inbox" });
-    }
-    if (displayMode !== "list") {
-      handleChangeDisplayMode("list");
+      if (displayMode === "board") handleChangeDisplayMode("list");
+    } else if (displayMode === "board") {
+      setBoardAddRequested(true);
+      return;
     }
     pendingQuickAddFocusRef.current = true;
     setQuickAddFocusSeq((seq) => seq + 1);
@@ -1140,6 +1145,10 @@ export function WorkspaceShell({
     displayMode,
     handleChangeDisplayMode,
   ]);
+
+  const handleBoardAddRequestHandled = useCallback(() => {
+    setBoardAddRequested(false);
+  }, []);
 
   useEffect(() => {
     if (!pendingQuickAddFocusRef.current) return;
@@ -2330,6 +2339,9 @@ export function WorkspaceShell({
               navigation={navigation}
               selectedTaskId={selectedTaskId}
               loading={tasksLoading}
+              statusFilter={filters.status}
+              addRequested={boardAddRequested && !commandPaletteOpen && !settingsPageOpen}
+              onAddRequestHandled={handleBoardAddRequestHandled}
               onSelectTask={(id) => setSelectedTaskId(id)}
               onToggleComplete={handleToggleComplete}
               onCreateTask={handleCreateTask}

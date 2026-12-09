@@ -153,6 +153,7 @@ export const en: TranslationDictionary = {
   "header.board": "Board",
   "header.newTaskTitle": "New task (N)",
   "header.newTask": "New Task",
+  "header.filters": "Filters",
   "header.filterAssigneeAria": "Filter by assignee",
   "header.assigneeAll": "Assignee: All",
   "header.assignedToMe": "Assigned to me",
@@ -166,11 +167,9 @@ export const en: TranslationDictionary = {
   "header.clearFilters": "Clear ({count})",
 
   // QuickAddBar
-  "quickAdd.placeholderToday": "Add a task for Today... (press Enter)",
-  "quickAdd.placeholderUpcoming":
-    "Add an upcoming task (due Tomorrow)... (press Enter)",
-  "quickAdd.placeholderDefault":
-    "Add a task... (press N anytime, Enter to save)",
+  "quickAdd.placeholderToday": "Add a task for today",
+  "quickAdd.placeholderUpcoming": "Add a task for tomorrow",
+  "quickAdd.placeholderDefault": "Add a task",
   "quickAdd.priorityAria": "Quick add priority",
   "quickAdd.dueAria": "Quick add due date",
   "quickAdd.dueNone": "No due date",
@@ -187,6 +186,7 @@ export const en: TranslationDictionary = {
   "taskList.completeAria": "Complete \"{title}\"",
   "taskList.changeStatusAria": "Change status of \"{title}\"",
   "taskList.assignedTo": "Assigned to {name}",
+  "taskList.overdueWithDate": "Overdue · {date}",
   "taskList.repeatsTitle": "Repeats {label}",
   "taskList.reminderScheduled": "Reminder scheduled",
   "taskList.loadingAria": "Loading tasks",
@@ -205,11 +205,15 @@ export const en: TranslationDictionary = {
 
   // KanbanBoardView
   "kanban.moveAria": "Move {title}",
+  "kanban.moveMenuAria": "Change column for {title}",
+  "kanban.moveToStatus": "Move to {label}",
   "kanban.toggleAria": "Toggle {title}",
   "kanban.reminderSet": "Reminder set",
   "kanban.columnAria": "{label} column",
+  "kanban.columnsAria": "Board columns",
   "kanban.addTaskToColumnAria": "Add task to {label}",
   "kanban.dropHere": "Drop tasks here",
+  "kanban.emptyColumn": "No tasks in this column",
   "kanban.newColumnTaskPlaceholder": "New {label} task...",
   "kanban.addTask": "Add task",
 
@@ -231,6 +235,7 @@ export const en: TranslationDictionary = {
   "inspector.tags": "Tags",
   "inspector.noTags": "No workspace tags available.",
   "inspector.dueDate": "Due Date",
+  "inspector.schedule": "Schedule",
   "inspector.reminder": "Reminder",
   "inspector.snooze": "Snooze:",
   "inspector.snooze15m": "+15m",

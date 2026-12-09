@@ -1499,7 +1499,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       </I18nProvider>,
     );
 
-    const input = screen.getByPlaceholderText("添加任务...（随时按 N 聚焦，Enter 保存）");
+    const input = screen.getByRole("textbox", { name: "任务标题" });
     fireEvent.change(input, { target: { value: "测试任务" } });
     fireEvent.compositionStart(input);
     fireEvent.compositionEnd(input);

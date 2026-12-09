@@ -143,6 +143,7 @@ export const zhCN = {
   "header.board": "看板",
   "header.newTaskTitle": "新建任务 (N)",
   "header.newTask": "新建任务",
+  "header.filters": "筛选",
   "header.filterAssigneeAria": "按负责人筛选",
   "header.assigneeAll": "负责人：全部",
   "header.assignedToMe": "指派给我",
@@ -156,9 +157,9 @@ export const zhCN = {
   "header.clearFilters": "清除 ({count})",
 
   // QuickAddBar
-  "quickAdd.placeholderToday": "添加今天要完成的任务...（按 Enter 保存）",
-  "quickAdd.placeholderUpcoming": "添加即将到来的任务（明天截止）...（按 Enter 保存）",
-  "quickAdd.placeholderDefault": "添加任务...（随时按 N 聚焦，Enter 保存）",
+  "quickAdd.placeholderToday": "添加今天要完成的任务",
+  "quickAdd.placeholderUpcoming": "添加即将到来的任务（明天截止）",
+  "quickAdd.placeholderDefault": "添加任务",
   "quickAdd.priorityAria": "快速添加优先级",
   "quickAdd.dueAria": "快速添加截止日期",
   "quickAdd.dueNone": "无截止日期",
@@ -175,6 +176,7 @@ export const zhCN = {
   "taskList.completeAria": "完成「{title}」",
   "taskList.changeStatusAria": "修改「{title}」的状态",
   "taskList.assignedTo": "负责人：{name}",
+  "taskList.overdueWithDate": "逾期 · {date}",
   "taskList.repeatsTitle": "重复周期：{label}",
   "taskList.reminderScheduled": "已设置提醒",
   "taskList.loadingAria": "正在加载任务",
@@ -190,11 +192,15 @@ export const zhCN = {
 
   // KanbanBoardView
   "kanban.moveAria": "移动「{title}」",
+  "kanban.moveMenuAria": "更改「{title}」所在列",
+  "kanban.moveToStatus": "移至{label}",
   "kanban.toggleAria": "切换「{title}」完成状态",
   "kanban.reminderSet": "已设提醒",
   "kanban.columnAria": "{label}列",
+  "kanban.columnsAria": "看板分列",
   "kanban.addTaskToColumnAria": "向{label}列添加任务",
   "kanban.dropHere": "将任务拖拽到此处",
+  "kanban.emptyColumn": "此列暂无任务",
   "kanban.newColumnTaskPlaceholder": "新建「{label}」任务...",
   "kanban.addTask": "添加任务",
 
@@ -216,6 +222,7 @@ export const zhCN = {
   "inspector.tags": "标签",
   "inspector.noTags": "当前工作区暂无可用标签。",
   "inspector.dueDate": "截止时间",
+  "inspector.schedule": "计划",
   "inspector.reminder": "提醒",
   "inspector.snooze": "推迟：",
   "inspector.snooze15m": "+15 分钟",

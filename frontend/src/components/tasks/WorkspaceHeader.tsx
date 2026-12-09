@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import { useId, useState, type Ref } from "react";
 import type {
   ProjectDto,
   TagDto,
@@ -13,6 +13,7 @@ import {
   PanelLeftOpen,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
@@ -92,6 +93,8 @@ export function WorkspaceHeader({
   expandSidebarTriggerRef,
 }: WorkspaceHeaderProps) {
   const { locale, t } = useI18n();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersId = useId();
   const priorityOptions = getPriorityOptions(locale);
 
   const smartViewMeta =
@@ -135,7 +138,7 @@ export function WorkspaceHeader({
             data-viewport-only="mobile"
             onClick={onOpenMobileSidebar}
             aria-label={t("header.openNavAria")}
-            className="mt-0.5 lg:hidden"
+            className="mt-0.5 size-11 lg:hidden"
           >
             <Menu className="h-4 w-4" />
           </Button>
@@ -174,13 +177,18 @@ export function WorkspaceHeader({
                 {taskCount}
               </Badge>
             </div>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+            <p
+              className={cn(
+                "mt-0.5 truncate text-xs text-muted-foreground",
+                navigation.kind === "view" && "max-md:sr-only",
+              )}
+            >
               {description}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* List / Board segmented switcher */}
           <div
             role="group"
@@ -195,14 +203,14 @@ export function WorkspaceHeader({
                   aria-label={t("header.list")}
                   aria-pressed={displayMode === "list"}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
                     displayMode === "list"
                       ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
                       : "text-text-secondary hover:text-foreground",
                   )}
                 >
                   <List className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">{t("header.list")}</span>
+                  <span className="hidden md:inline">{t("header.list")}</span>
                 </button>
               </TooltipTrigger>
               <TooltipContent>{t("header.listViewTitle")}</TooltipContent>
@@ -216,23 +224,44 @@ export function WorkspaceHeader({
                   aria-label={t("header.board")}
                   aria-pressed={displayMode === "board"}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
                     displayMode === "board"
                       ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
                       : "text-text-secondary hover:text-foreground",
                   )}
                 >
                   <Kanban className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">{t("header.board")}</span>
+                  <span className="hidden md:inline">{t("header.board")}</span>
                 </button>
               </TooltipTrigger>
               <TooltipContent>{t("header.boardViewTitle")}</TooltipContent>
             </Tooltip>
           </div>
 
+          <Button
+            type="button"
+            variant={hasActiveFilters ? "secondary" : "outline"}
+            aria-expanded={filtersOpen}
+            aria-controls={filtersId}
+            onClick={() => setFiltersOpen(!filtersOpen)}
+            className="h-11 gap-1.5 px-2.5 md:hidden"
+          >
+            <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+            {t("header.filters")}
+            {hasActiveFilters && (
+              <Badge variant="muted" className="px-1.5 tabular-nums">
+                {activeFilterCount}
+              </Badge>
+            )}
+          </Button>
+
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button onClick={onNewTaskClick} size="default">
+              <Button
+                onClick={onNewTaskClick}
+                size="default"
+                className="max-md:h-11 max-md:px-2.5"
+              >
                 <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
                 <span>{t("header.newTask")}</span>
               </Button>
@@ -243,7 +272,13 @@ export function WorkspaceHeader({
       </div>
 
       {/* Facet filters bar */}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div
+        id={filtersId}
+        className={cn(
+          "mt-3 grid-cols-2 flex-wrap items-center gap-2 max-md:[&_[data-slot=select-trigger]]:h-11 max-md:[&_[data-slot=select-trigger]]:w-full max-md:[&_[data-slot=select-trigger]]:min-w-0 max-md:[&_[data-slot=select-trigger]]:max-w-none md:flex",
+          filtersOpen ? "grid" : "hidden",
+        )}
+      >
         <Select
           value={filters.assigneeId || ALL_SENTINEL}
           onValueChange={(next) =>
@@ -414,7 +449,7 @@ export function WorkspaceHeader({
             variant="ghost"
             size="sm"
             onClick={() => onChangeFilters({ ...EMPTY_TASK_FILTERS })}
-            className="text-primary hover:bg-brand-soft hover:text-primary"
+            className="text-primary hover:bg-brand-soft hover:text-primary max-md:col-span-2 max-md:h-11"
           >
             <RotateCcw className="h-3 w-3" />
             <span>{t("header.clearFilters", { count: activeFilterCount })}</span>

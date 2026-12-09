@@ -815,7 +815,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("B4 + B5: blocks Ctrl+K while a Select or NotificationCenter is open, and focuses QuickAddBar from CommandPalette in both List and Board views", async () => {
+  it("B4 + B5: blocks Ctrl+K while a Select or NotificationCenter is open, and focuses the current view's task input from CommandPalette", async () => {
     const user = userEvent.setup();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
@@ -867,7 +867,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     const quickAddInput = screen.getByPlaceholderText(/添加今天要完成的任务/);
     await waitFor(() => expect(document.activeElement).toBe(quickAddInput));
 
-    // B5 (Board -> List switch): Switch to Board, Ctrl+K -> "新建任务" switches to List and focuses QuickAddBar
+    // B5 (Board): Ctrl+K -> "新建任务" opens and focuses the board's composer.
     await user.click(screen.getByRole("button", { name: "看板" }));
     expect(
       screen.queryByPlaceholderText(/添加今天要完成的任务/),
@@ -879,10 +879,9 @@ describe("shadcn/ui full interactive upgrade", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("option", { name: /新建任务/ }));
 
-    await waitFor(() => {
-      const mountedQuickAdd = screen.getByPlaceholderText(/添加今天要完成的任务/);
-      expect(document.activeElement).toBe(mountedQuickAdd);
-    });
+    const boardInput = await screen.findByRole("textbox", { name: "向待办列添加任务" });
+    await waitFor(() => expect(boardInput).toHaveFocus());
+    expect(screen.getByRole("button", { name: "看板" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("B6 + I6 + N1: keeps Sonner action buttons clickable while modal TaskInspector is open without closing modal, supports durationMs <= 0 persistence, and localizes region aria-label", async () => {
@@ -1498,12 +1497,12 @@ describe("shadcn/ui full interactive upgrade", () => {
       // B5: Completed list view -> CommandPalette "新建任务" leaves Completed and focuses QuickAddBar
       await user.click(screen.getByRole("button", { name: /已完成/ }));
       expect(
-        screen.queryByPlaceholderText(/添加任务\.\.\.|添加今日任务/),
+        screen.queryByRole("textbox", { name: "任务标题" }),
       ).not.toBeInTheDocument();
       await user.keyboard("{Control>}k{/Control}");
       await user.click(screen.getByRole("option", { name: /新建任务/ }));
       await waitFor(() => {
-        const quickAdd = screen.getByPlaceholderText(/添加任务\.\.\./);
+        const quickAdd = screen.getByRole("textbox", { name: "任务标题" });
         expect(quickAdd).toHaveFocus();
       });
 
@@ -1518,7 +1517,7 @@ describe("shadcn/ui full interactive upgrade", () => {
       await user.keyboard("{Control>}k{/Control}");
       await user.click(screen.getByRole("option", { name: /新建任务/ }));
       await waitFor(() => {
-        const quickAdd = screen.getByPlaceholderText(/添加任务\.\.\./);
+        const quickAdd = screen.getByRole("textbox", { name: "任务标题" });
         expect(quickAdd).toHaveFocus();
       });
 

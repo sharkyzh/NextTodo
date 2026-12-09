@@ -140,11 +140,12 @@ export function QuickAddBar({
       onSubmit={handleSubmit}
       className="mb-4 rounded-xl border border-border bg-card shadow-[var(--shadow-sm)] transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
     >
-      <div className="flex items-center gap-2.5 px-3.5 py-2.5">
+      <div className="flex items-center gap-2.5 px-3.5 py-2.5 max-md:py-1.5">
         <Plus className="h-4 w-4 shrink-0 text-primary" />
         <input
           ref={inputRef}
           type="text"
+          aria-label={t("inspector.taskTitleAria")}
           value={title}
           onFocus={() => setExpanded(true)}
           onChange={(e) => setTitle(e.target.value)}
@@ -173,13 +174,13 @@ export function QuickAddBar({
                 ? t("quickAdd.placeholderUpcoming")
                 : t("quickAdd.placeholderDefault")
           }
-          className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none max-md:min-h-11 max-md:text-base"
         />
         <Button
           type="submit"
           size="sm"
           disabled={!title.trim() || submitting}
-          className="shrink-0"
+          className="shrink-0 max-md:h-11"
         >
           {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
           {t("common.add")}

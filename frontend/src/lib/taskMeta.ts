@@ -47,11 +47,11 @@ const PRIORITY_STYLES: Record<
   },
   high: {
     dotColor: "#D97706",
-    badgeClass: "text-amber-600 dark:text-amber-400 bg-amber-500/12",
+    badgeClass: "text-amber-800 dark:text-amber-300 bg-amber-500/12",
   },
   urgent: {
     dotColor: "#DC2626",
-    badgeClass: "text-red-600 dark:text-red-400 bg-red-500/12",
+    badgeClass: "text-red-700 dark:text-red-300 bg-red-500/12",
   },
 };
 

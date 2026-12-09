@@ -822,204 +822,6 @@ export function TaskInspector({
           </div>
         </div>
 
-        {/* Reminder & Quick Snooze */}
-        <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
-          <div className="flex items-center justify-between">
-            <Label
-              htmlFor="inspector-remind"
-              className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-            >
-              <Bell className="h-3 w-3" />
-              {t("inspector.reminder")}
-            </Label>
-            {task.remindAt && (
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => void onPatchTask(task.id, { remindAt: null })}
-                className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
-              >
-                {t("common.clear")}
-              </Button>
-            )}
-          </div>
-          <DateTimePicker
-            id="inspector-remind"
-            value={task.remindAt}
-            defaultTime="09:00"
-            popoverAriaLabel={t("inspector.reminder")}
-            onCommit={(iso) => void onPatchTask(task.id, { remindAt: iso })}
-          />
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
-              <AlarmClock className="h-3 w-3" />
-              {t("inspector.snooze")}
-            </span>
-            <Button
-              variant="outline"
-              size="xs"
-              disabled={busyAction === "snooze-15"}
-              onClick={() => void handleSnooze(15, "snooze-15")}
-              className="font-normal text-text-secondary"
-            >
-              {t("inspector.snooze15m")}
-            </Button>
-            <Button
-              variant="outline"
-              size="xs"
-              disabled={busyAction === "snooze-60"}
-              onClick={() => void handleSnooze(60, "snooze-60")}
-              className="font-normal text-text-secondary"
-            >
-              {t("inspector.snooze1h")}
-            </Button>
-            <Button
-              variant="outline"
-              size="xs"
-              disabled={busyAction === "snooze-tmrw"}
-              onClick={() =>
-                void handleSnooze(getMinutesUntilTomorrow9am(), "snooze-tmrw")
-              }
-              className="font-normal text-text-secondary"
-            >
-              {t("inspector.snoozeTomorrow")}
-            </Button>
-            {!task.remindAt && (
-              <Button
-                variant="link"
-                size="xs"
-                onClick={() =>
-                  void onPatchTask(task.id, {
-                    remindAt: getReminderPresetIso("in1h"),
-                  })
-                }
-                className="ml-auto px-1 text-[11px]"
-              >
-                {t("inspector.setReminder1h")}
-              </Button>
-            )}
-          </div>
-        </div>
-
-        {/* Recurrence Editor */}
-        <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <Repeat className="h-3 w-3" />
-            {t("inspector.recurrence")}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <Select
-              value={task.recurrenceRule}
-              onValueChange={(next) => {
-                const rule = next as RecurrenceRule;
-                if (rule === "none") {
-                  setRecurrenceIntervalDraft("1");
-                }
-                void onPatchTask(
-                  task.id,
-                  rule === "none"
-                    ? {
-                        recurrenceRule: "none",
-                        recurrenceInterval: 1,
-                        recurrenceEndAt: null,
-                      }
-                    : {
-                        recurrenceRule: rule,
-                        recurrenceInterval: Math.max(
-                          1,
-                          Math.min(3650, task.recurrenceInterval || 1),
-                        ),
-                      },
-                );
-              }}
-            >
-              <SelectTrigger
-                aria-label={t("inspector.recurrenceRuleAria")}
-                className="w-full"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">
-                  {t("inspector.recurrenceNone")}
-                </SelectItem>
-                <SelectItem value="daily">
-                  {t("inspector.recurrenceDaily")}
-                </SelectItem>
-                <SelectItem value="weekly">
-                  {t("inspector.recurrenceWeekly")}
-                </SelectItem>
-                <SelectItem value="monthly">
-                  {t("inspector.recurrenceMonthly")}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-
-            {task.recurrenceRule !== "none" && (
-              <label className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs text-text-secondary shadow-[var(--shadow-sm)] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25">
-                <span className="shrink-0">
-                  {t("inspector.recurrenceEvery")}
-                </span>
-                <input
-                  aria-label={t("inspector.recurrenceIntervalAria")}
-                  type="number"
-                  min={1}
-                  max={3650}
-                  value={recurrenceIntervalDraft}
-                  onChange={(e) => setRecurrenceIntervalDraft(e.target.value)}
-                  onBlur={() => void commitRecurrenceInterval()}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void commitRecurrenceInterval();
-                    }
-                  }}
-                  className="tabular-nums w-12 min-w-0 bg-transparent text-center font-medium text-foreground focus:outline-none"
-                />
-                {recurrenceUnit && (
-                  <span className="shrink-0">{recurrenceUnit}</span>
-                )}
-              </label>
-            )}
-          </div>
-
-          {task.recurrenceRule !== "none" && (
-            <div className="flex items-center gap-2 pt-0.5">
-              <Label
-                htmlFor="inspector-recurrence-end"
-                className="shrink-0 text-[11px] text-muted-foreground"
-              >
-                {t("inspector.endsOn")}
-              </Label>
-              <DatePicker
-                id="inspector-recurrence-end"
-                value={task.recurrenceEndAt}
-                popoverAriaLabel={t("inspector.endsOn")}
-                onChange={(ymd) =>
-                  void onPatchTask(task.id, {
-                    recurrenceEndAt: ymd ? fromDateInputEndOfDay(ymd) : null,
-                  })
-                }
-                className="flex-1"
-              />
-              {task.recurrenceEndAt && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() =>
-                    void onPatchTask(task.id, { recurrenceEndAt: null })
-                  }
-                  className="shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
-                >
-                  {t("common.clear")}
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
-
         {/* Markdown Notes */}
         <Tabs
           value={notesTab}
@@ -1306,6 +1108,209 @@ export function TaskInspector({
             </Button>
           </form>
         </div>
+
+        <section aria-labelledby="inspector-schedule" className="space-y-2 border-t border-border pt-4">
+          <h3 id="inspector-schedule" className="text-sm font-semibold text-foreground">
+            {t("inspector.schedule")}
+          </h3>
+          {/* Reminder & Quick Snooze */}
+          <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
+            <div className="flex items-center justify-between">
+              <Label
+                htmlFor="inspector-remind"
+                className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
+              >
+                <Bell className="h-3 w-3" />
+                {t("inspector.reminder")}
+              </Label>
+              {task.remindAt && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => void onPatchTask(task.id, { remindAt: null })}
+                  className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
+                >
+                  {t("common.clear")}
+                </Button>
+              )}
+            </div>
+            <DateTimePicker
+              id="inspector-remind"
+              value={task.remindAt}
+              defaultTime="09:00"
+              popoverAriaLabel={t("inspector.reminder")}
+              onCommit={(iso) => void onPatchTask(task.id, { remindAt: iso })}
+            />
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                <AlarmClock className="h-3 w-3" />
+                {t("inspector.snooze")}
+              </span>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={busyAction === "snooze-15"}
+                onClick={() => void handleSnooze(15, "snooze-15")}
+                className="font-normal text-text-secondary"
+              >
+                {t("inspector.snooze15m")}
+              </Button>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={busyAction === "snooze-60"}
+                onClick={() => void handleSnooze(60, "snooze-60")}
+                className="font-normal text-text-secondary"
+              >
+                {t("inspector.snooze1h")}
+              </Button>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={busyAction === "snooze-tmrw"}
+                onClick={() =>
+                  void handleSnooze(getMinutesUntilTomorrow9am(), "snooze-tmrw")
+                }
+                className="font-normal text-text-secondary"
+              >
+                {t("inspector.snoozeTomorrow")}
+              </Button>
+              {!task.remindAt && (
+                <Button
+                  variant="link"
+                  size="xs"
+                  onClick={() =>
+                    void onPatchTask(task.id, {
+                      remindAt: getReminderPresetIso("in1h"),
+                    })
+                  }
+                  className="ml-auto px-1 text-[11px]"
+                >
+                  {t("inspector.setReminder1h")}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Recurrence Editor */}
+          <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <Repeat className="h-3 w-3" />
+              {t("inspector.recurrence")}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Select
+                value={task.recurrenceRule}
+                onValueChange={(next) => {
+                  const rule = next as RecurrenceRule;
+                  if (rule === "none") {
+                    setRecurrenceIntervalDraft("1");
+                  }
+                  void onPatchTask(
+                    task.id,
+                    rule === "none"
+                      ? {
+                          recurrenceRule: "none",
+                          recurrenceInterval: 1,
+                          recurrenceEndAt: null,
+                        }
+                      : {
+                          recurrenceRule: rule,
+                          recurrenceInterval: Math.max(
+                            1,
+                            Math.min(3650, task.recurrenceInterval || 1),
+                          ),
+                        },
+                  );
+                }}
+              >
+                <SelectTrigger
+                  aria-label={t("inspector.recurrenceRuleAria")}
+                  className="w-full"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">
+                    {t("inspector.recurrenceNone")}
+                  </SelectItem>
+                  <SelectItem value="daily">
+                    {t("inspector.recurrenceDaily")}
+                  </SelectItem>
+                  <SelectItem value="weekly">
+                    {t("inspector.recurrenceWeekly")}
+                  </SelectItem>
+                  <SelectItem value="monthly">
+                    {t("inspector.recurrenceMonthly")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+
+              {task.recurrenceRule !== "none" && (
+                <label className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs text-text-secondary shadow-[var(--shadow-sm)] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25">
+                  <span className="shrink-0">
+                    {t("inspector.recurrenceEvery")}
+                  </span>
+                  <input
+                    aria-label={t("inspector.recurrenceIntervalAria")}
+                    type="number"
+                    min={1}
+                    max={3650}
+                    value={recurrenceIntervalDraft}
+                    onChange={(e) => setRecurrenceIntervalDraft(e.target.value)}
+                    onBlur={() => void commitRecurrenceInterval()}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void commitRecurrenceInterval();
+                      }
+                    }}
+                    className="tabular-nums w-12 min-w-0 bg-transparent text-center font-medium text-foreground focus:outline-none"
+                  />
+                  {recurrenceUnit && (
+                    <span className="shrink-0">{recurrenceUnit}</span>
+                  )}
+                </label>
+              )}
+            </div>
+
+            {task.recurrenceRule !== "none" && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <Label
+                  htmlFor="inspector-recurrence-end"
+                  className="shrink-0 text-[11px] text-muted-foreground"
+                >
+                  {t("inspector.endsOn")}
+                </Label>
+                <DatePicker
+                  id="inspector-recurrence-end"
+                  value={task.recurrenceEndAt}
+                  popoverAriaLabel={t("inspector.endsOn")}
+                  onChange={(ymd) =>
+                    void onPatchTask(task.id, {
+                      recurrenceEndAt: ymd ? fromDateInputEndOfDay(ymd) : null,
+                    })
+                  }
+                  className="flex-1"
+                />
+                {task.recurrenceEndAt && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() =>
+                      void onPatchTask(task.id, { recurrenceEndAt: null })
+                    }
+                    className="shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
+                  >
+                    {t("common.clear")}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
       </div>
 
       {/* Footer: timestamps & role-aware delete */}
