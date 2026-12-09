@@ -64,4 +64,10 @@ public sealed class NotificationUseCases(
             await unitOfWork.SaveChangesAsync(cancellationToken);
         }
     }
+
+    public async Task ClearReadAsync(Guid userId, Guid wid, CancellationToken cancellationToken)
+    {
+        await access.RequireMembershipAsync(wid, userId, cancellationToken);
+        await notifications.DeleteReadNotificationsAsync(wid, userId, cancellationToken);
+    }
 }

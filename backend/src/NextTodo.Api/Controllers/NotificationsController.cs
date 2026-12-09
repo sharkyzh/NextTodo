@@ -33,4 +33,11 @@ public sealed class NotificationsController(NotificationUseCases useCases) : Con
         await useCases.MarkAllReadAsync(CurrentUser.RequireId(User), wid, cancellationToken);
         return NoContent();
     }
+
+    [HttpDelete("read")]
+    public async Task<IActionResult> ClearRead(Guid wid, CancellationToken cancellationToken)
+    {
+        await useCases.ClearReadAsync(CurrentUser.RequireId(User), wid, cancellationToken);
+        return NoContent();
+    }
 }

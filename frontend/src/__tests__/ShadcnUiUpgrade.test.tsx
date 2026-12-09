@@ -1116,7 +1116,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     expect(screen.getByLabelText("项目")).toHaveTextContent("未知项目");
   });
 
-  it("I4 + I5: handles reactive 1024px breakpoint for NotificationCenter Popover and mobile Sidebar auto-close, plus focus restoration for modals and NotificationCenter", async () => {
+  it("I4 + I5: uses the workspace for NotificationCenter and restores focus for overlays across the 1024px breakpoint", async () => {
     const user = userEvent.setup();
     let isDesktopMatches = true;
     const listeners = new Set<(event: MediaQueryListEvent) => void>();
@@ -1199,11 +1199,13 @@ describe("shadcn/ui full interactive upgrade", () => {
         ).toBeInTheDocument(),
       );
 
-      // I5 desktop path: NotificationCenter uses anchored Popover when >= 1024px & sidebar expanded
+      // I5 desktop path: NotificationCenter renders inside the workspace content area
+      const workspace = screen.getByRole("main").parentElement;
       const bellBtn = screen.getByRole("button", { name: "打开通知中心" });
       await user.click(bellBtn);
-      const popoverDialog = await screen.findByRole("dialog", { name: "通知中心" });
-      expect(popoverDialog).toHaveAttribute("data-slot", "popover-content");
+      const notificationDialog = await screen.findByRole("dialog", { name: "通知中心" });
+      expect(notificationDialog.parentElement).toBe(workspace);
+      expect(notificationDialog).toHaveFocus();
       await user.keyboard("{Escape}");
       await waitFor(() => expect(document.activeElement).toBe(bellBtn));
 
@@ -1238,15 +1240,15 @@ describe("shadcn/ui full interactive upgrade", () => {
       await user.keyboard("{Escape}");
       await waitFor(() => expect(document.activeElement).toBe(newTagBtn));
 
-      // I4: Desktop collapsed sidebar + CommandPalette -> NotificationCenter restores focus to expand-sidebar button
+      // I4 + I5: Collapsing the sidebar keeps the same workspace container and the expand button receives focus on close
       await user.click(screen.getByRole("button", { name: "收起侧边栏" }));
       const expandBtn = screen.getByRole("button", { name: "展开侧边栏" });
       (document.activeElement as HTMLElement | null)?.blur();
       await user.keyboard("{Control>}k{/Control}");
       await user.click(screen.getByRole("option", { name: "打开通知中心" }));
       expect(
-        await screen.findByRole("dialog", { name: "通知中心" }),
-      ).toBeInTheDocument();
+        (await screen.findByRole("dialog", { name: "通知中心" })).parentElement,
+      ).toBe(workspace);
       await user.keyboard("{Escape}");
       await waitFor(() => expect(document.activeElement).toBe(expandBtn));
       await user.click(expandBtn);
@@ -1292,7 +1294,7 @@ describe("shadcn/ui full interactive upgrade", () => {
       expect(
         await screen.findByRole("dialog", { name: "通知中心" }),
       ).toBeInTheDocument();
-      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: "关闭通知中心" }));
       await waitFor(() => expect(document.activeElement).toBe(mobileMenuBtn));
     } finally {
       Object.defineProperty(window, "matchMedia", {
@@ -1679,21 +1681,20 @@ describe("shadcn/ui full interactive upgrade", () => {
       });
       await user.keyboard("{Control>}k{/Control}");
       await user.click(screen.getByRole("option", { name: "打开通知中心" }));
-      expect(
-        await screen.findByRole("dialog", { name: "通知中心" }),
-      ).toHaveAttribute("data-slot", "popover-content");
+      const notificationDialog = await screen.findByRole("dialog", { name: "通知中心" });
+      const openTaskButton = within(notificationDialog).getByRole("button", {
+        name: "查看任务",
+      });
+      act(() => openTaskButton.focus());
 
       act(() => {
         triggerBreakpointChange(false);
       });
-      await waitFor(() => {
-        const notifDialog = screen.getByRole("dialog", { name: "通知中心" });
-        expect(notifDialog).toBeInTheDocument();
-        expect(notifDialog).not.toHaveAttribute("data-slot", "popover-content");
-      });
+      expect(screen.getByRole("dialog", { name: "通知中心" })).toBe(notificationDialog);
+      expect(openTaskButton).toHaveFocus();
 
       // I4: Clicking a notification whose task returns 404 shows error toast and restores focus (not body)
-      await user.click(screen.getByRole("button", { name: "查看任务" }));
+      await user.click(openTaskButton);
       await screen.findByText("任务已不存在");
       await waitFor(() => expect(document.activeElement).not.toBe(document.body));
 

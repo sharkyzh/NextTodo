@@ -415,7 +415,10 @@ export const en: TranslationDictionary = {
     "Takes effect when entering the app or switching workspaces.",
   "settings.notifications.title": "Notifications",
   "settings.notifications.description":
-    "Configure desktop reminder alerts for this browser and inspect permission status.",
+    "Manage task sounds and desktop reminders for this browser.",
+  "settings.notifications.completionSoundTitle": "Task completion sound",
+  "settings.notifications.completionSoundDescription":
+    "Play a short sound after a task is saved as complete.",
   "settings.notifications.desktopToggleTitle": "Desktop reminder alerts",
   "settings.notifications.desktopToggleDesc":
     "Show native system notifications when task reminders become due.",
@@ -573,7 +576,6 @@ export const en: TranslationDictionary = {
 
   // NotificationCenter & Dynamic Notifications
   "notifications.dialogAria": "Notification center",
-  "notifications.title": "Notifications",
   "notifications.unreadCount": "{count} unread",
   "notifications.markAllReadTitle": "Mark all read",
   "notifications.allRead": "All read",
@@ -587,6 +589,11 @@ export const en: TranslationDictionary = {
   "notifications.filterAria": "Filter notifications by read status",
   "notifications.filterUnread": "Unread notifications",
   "notifications.filterRead": "Read notifications",
+  "notifications.unreadLabel": "Unread",
+  "notifications.readLabel": "Read",
+  "notifications.clearRead": "Clear read",
+  "notifications.clearReadDescription": "Permanently delete all your read notifications in this workspace.",
+  "notifications.clearReadConfirm": "Clear notifications",
   "notifications.emptyTitle": "No unread notifications in this list",
   "notifications.emptyReadTitle": "No read notifications yet",
   "notifications.emptyDesc": "Due reminders and task assignments appear here.",
@@ -637,6 +644,8 @@ export const en: TranslationDictionary = {
   "workspace.desktopPermissionHelp": "Click Enable again and choose Allow, or allow notifications in your browser's site settings.",
   "workspace.markReadError": "Could not mark read",
   "workspace.markAllReadError": "Could not mark all read",
+  "workspace.clearReadSuccess": "Read notifications cleared",
+  "workspace.clearReadError": "Could not clear read notifications",
   "workspace.taskUnavailable": "Task no longer available",
 
   // Drag & Drop accessibility

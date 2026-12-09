@@ -383,7 +383,9 @@ export const zhCN = {
   "settings.defaultView": "默认进入视图",
   "settings.defaultViewHint": "在登录进入应用或切换工作区时生效，不会打断当前正在浏览的视图。",
   "settings.notifications.title": "通知与桌面提醒",
-  "settings.notifications.description": "配置当前浏览器的桌面推送提醒并查看权限状态。",
+  "settings.notifications.description": "管理当前浏览器的任务提示音和桌面提醒。",
+  "settings.notifications.completionSoundTitle": "任务完成提示音",
+  "settings.notifications.completionSoundDescription": "任务标记为已完成并保存后，播放简短的提示音。",
   "settings.notifications.desktopToggleTitle": "桌面推送提醒",
   "settings.notifications.desktopToggleDesc": "当任务提醒到期时，在系统通知中心弹出桌面提醒。",
   "settings.notifications.statusLabel": "浏览器权限状态",
@@ -516,7 +518,6 @@ export const zhCN = {
 
   // NotificationCenter & Dynamic Notifications
   "notifications.dialogAria": "通知中心",
-  "notifications.title": "通知",
   "notifications.unreadCount": "{count} 条未读",
   "notifications.markAllReadTitle": "全部标为已读",
   "notifications.allRead": "全部已读",
@@ -530,6 +531,11 @@ export const zhCN = {
   "notifications.filterAria": "按已读状态筛选通知",
   "notifications.filterUnread": "未读消息",
   "notifications.filterRead": "已读消息",
+  "notifications.unreadLabel": "未读",
+  "notifications.readLabel": "已读",
+  "notifications.clearRead": "清除已读",
+  "notifications.clearReadDescription": "将永久清除你在当前工作区的所有已读通知。",
+  "notifications.clearReadConfirm": "确认清除",
   "notifications.emptyTitle": "列表中暂无未读通知",
   "notifications.emptyReadTitle": "暂无已读通知",
   "notifications.emptyDesc": "到期提醒与任务指派将显示在这里。",
@@ -580,6 +586,8 @@ export const zhCN = {
   "workspace.desktopPermissionHelp": "再次点击开启并选择允许，或在浏览器的网站设置中允许通知。",
   "workspace.markReadError": "无法标记为已读",
   "workspace.markAllReadError": "无法全部标记为已读",
+  "workspace.clearReadSuccess": "已清除已读通知",
+  "workspace.clearReadError": "无法清除已读通知",
   "workspace.taskUnavailable": "任务已不存在",
 
   // Drag & Drop accessibility

@@ -83,6 +83,7 @@ interface SettingsPageProps {
   desktopNotifEnabled?: boolean;
   desktopNotifSupported?: boolean;
   desktopNotifPermission?: DesktopNotificationPermission;
+  completionSoundEnabled?: boolean;
   unreadNotifications?: number;
   onChangeThemeMode?: (mode: ThemeMode) => void;
   onChangeThemePalette?: (palette: ThemePalette) => void;
@@ -93,6 +94,7 @@ interface SettingsPageProps {
   onUserUpdated?: (updatedUser: UserDto) => void;
   onLogout?: () => void;
   onToggleDesktopNotifications?: () => Promise<void>;
+  onChangeCompletionSound?: (enabled: boolean) => void;
   onDesktopPermissionChange?: (permission: DesktopNotificationPermission) => void;
   onOpenNotifications?: () => void;
   onSelectWorkspace?: (workspaceId: string) => void;
@@ -138,6 +140,7 @@ export function SettingsPage({
   desktopNotifEnabled = false,
   desktopNotifSupported = false,
   desktopNotifPermission = "unsupported",
+  completionSoundEnabled,
   unreadNotifications = 0,
   onChangeThemeMode,
   onChangeThemePalette,
@@ -148,6 +151,7 @@ export function SettingsPage({
   onUserUpdated,
   onLogout,
   onToggleDesktopNotifications,
+  onChangeCompletionSound,
   onDesktopPermissionChange,
   onOpenNotifications,
   onSelectWorkspace,
@@ -406,8 +410,10 @@ export function SettingsPage({
               desktopEnabled={desktopNotifEnabled}
               desktopSupported={desktopNotifSupported}
               desktopPermission={desktopNotifPermission}
+              completionSoundEnabled={completionSoundEnabled}
               unreadNotifications={unreadNotifications}
               onToggleDesktop={onToggleDesktopNotifications}
+              onChangeCompletionSound={onChangeCompletionSound}
               onDesktopPermissionChange={onDesktopPermissionChange}
               onOpenNotifications={onOpenNotifications}
             />

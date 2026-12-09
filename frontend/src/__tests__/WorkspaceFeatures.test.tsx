@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
+  NotificationDto,
   ProjectDto,
   TagDto,
   TaskDto,
@@ -171,7 +172,7 @@ function okJson(data: unknown): Response {
   });
 }
 
-describe("Workspace desktop reminders", () => {
+describe("Workspace notifications", () => {
   beforeEach(() => {
     vi.stubGlobal("isSecureContext", true);
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
@@ -290,11 +291,69 @@ describe("Workspace desktop reminders", () => {
     expect(center.queryByRole("button", { name: "开启" })).toBeNull();
     expect(requestPermission).not.toHaveBeenCalled();
   });
+
+  it("confirms clearing read history, preserves it on failure, and keeps unread notifications on retry", async () => {
+    const unread: NotificationDto = {
+      id: "notice-unread",
+      workspaceId: ADMIN_WORKSPACE.id,
+      userId: ADMIN_USER.id,
+      type: "task_assigned",
+      title: "未读通知示例",
+      message: "未读提醒内容",
+      taskId: null,
+      actorDisplayName: null,
+      taskTitle: null,
+      hasDueAt: null,
+      isRead: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      readAt: null,
+    };
+    let items = [unread, { ...unread, id: "notice-read", title: "已读通知示例", isRead: true }];
+    const readRoute = `/api/workspaces/${ADMIN_WORKSPACE.id}/notifications/read`;
+    const clearRead = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockImplementation(async () => {
+        items = items.filter((item) => !item.isRead);
+        return new Response(null, { status: 204 });
+      });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (path === readRoute && init?.method === "DELETE") return clearRead();
+      if (path.endsWith("/notifications")) return okJson({ items, unreadCount: 1 });
+      if (path.endsWith("/summary")) return okJson({ ...SUMMARY, unreadNotificationCount: 1 });
+      return okJson({ items: [] });
+    });
+
+    const { user, center } = await openNotifications();
+    expect(await center.findByText("未读通知示例")).toBeVisible();
+    await user.click(center.getByRole("button", { name: "已读消息" }));
+    const trigger = center.getByRole("button", { name: "清除已读" });
+    await user.click(trigger);
+    const confirm = () => within(screen.getByRole("alertdialog", { name: "清除已读" }));
+    expect(confirm().getByRole("button", { name: "取消" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(clearRead).not.toHaveBeenCalled();
+    await waitFor(() => expect(trigger).toHaveFocus());
+
+    await user.click(trigger);
+    await user.click(confirm().getByRole("button", { name: "确认清除" }));
+    expect(await screen.findByText("无法清除已读通知")).toBeVisible();
+    expect(center.getByText("已读通知示例")).toBeVisible();
+
+    await user.click(trigger);
+    await user.click(confirm().getByRole("button", { name: "确认清除" }));
+    expect(await center.findByText("暂无已读通知")).toBeVisible();
+    await user.click(center.getByRole("button", { name: "未读消息" }));
+    expect(center.getByText("未读通知示例")).toBeVisible();
+    expect(center.getByText("1 条未读")).toBeVisible();
+    expect(clearRead).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("Workspace task list, recurrence toast, and RBAC", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     const { pathname, search } = window.location;
     window.history.replaceState(null, "", `${pathname}${search}`);
   });
@@ -597,8 +656,37 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(wideDialog).toHaveClass("max-w-3xl");
   }, 15_000);
 
-  it("renders tasks, toggles completion, shows recurrence spawn toast, and queries includeCompleted=true in Board view", async () => {
+  it("plays the completion sound after a successful save when enabled in settings", async () => {
     const user = userEvent.setup();
+    const startNote = vi.fn();
+    const resumeAudio = vi.fn();
+    vi.stubGlobal("AudioContext", class {
+      state = "suspended";
+      currentTime = 0;
+      destination = {};
+
+      async resume() {
+        resumeAudio();
+        this.state = "running";
+      }
+
+      createOscillator() {
+        return {
+          frequency: { value: 0 },
+          connect: (volume: unknown) => volume,
+          start: startNote,
+          stop: vi.fn(),
+        };
+      }
+
+      createGain() {
+        return {
+          gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
+          connect: vi.fn(),
+        };
+      }
+    });
+
     const spawnedTask: TaskDto = {
       ...RECURRING_TASK,
       id: "t-rec-next",
@@ -615,8 +703,21 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       completedAt: "2026-01-05T11:00:00Z",
       recurrenceSpawnedTaskId: spawnedTask.id,
     };
+    const boardTask: TaskDto = {
+      ...RECURRING_TASK,
+      id: "t-board",
+      title: "Review launch notes",
+      recurrenceRule: "none",
+      subtasks: [],
+    };
+    let boardTaskStatus = boardTask.status;
 
     const taskListUrls: string[] = [];
+    let failCompletion = true;
+    let finishCompletion!: (response: Response) => void;
+    const completionResponse = new Promise<Response>((resolve) => {
+      finishCompletion = resolve;
+    });
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
@@ -632,22 +733,36 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       if (url.includes(`/tasks/${RECURRING_TASK.id}`) && method === "PATCH") {
         const body = JSON.parse(String(init?.body ?? "{}"));
         expect(body).toEqual({ status: "done" });
-        const resp: TaskMutationResponse = {
-          task: completedTask,
-          spawnedRecurringTask: spawnedTask,
-        };
-        return okJson(resp);
+        if (failCompletion) {
+          failCompletion = false;
+          return new Response(null, { status: 500 });
+        }
+        return completionResponse;
+      }
+
+      if (url.endsWith("/tasks/reorder") && method === "POST") {
+        const body = JSON.parse(String(init?.body));
+        expect(body.movedTaskId).toBe(boardTask.id);
+        boardTaskStatus = body.status;
+        return okJson({
+          items: [{ ...boardTask, status: boardTaskStatus }],
+          spawnedRecurringTask: null,
+        });
       }
 
       if (url.includes("/tasks") && method === "GET") {
         taskListUrls.push(url);
-        return okJson({ items: [RECURRING_TASK] });
+        return okJson({
+          items: url.includes("includeCompleted=true")
+            ? [completedTask, { ...boardTask, status: boardTaskStatus }]
+            : [RECURRING_TASK],
+        });
       }
 
       return okJson({});
     });
 
-    render(
+    const workspace = (
       <ThemeProvider>
         <ToastProvider>
           <WorkspaceShell
@@ -661,8 +776,9 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
             onLogout={vi.fn()}
           />
         </ToastProvider>
-      </ThemeProvider>,
+      </ThemeProvider>
     );
+    const initialRender = render(workspace);
 
     // Wait for task row + metadata
     expect(await screen.findByText("Weekly metrics sync")).toBeInTheDocument();
@@ -671,15 +787,25 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(within(taskRow).getByText("每周")).toBeInTheDocument();
     expect(within(taskRow).getByText("Product Launch")).toBeInTheDocument();
 
-    // Complete recurring task -> toast surfaces spawned occurrence
-    const checkbox = screen.getByRole("checkbox", {
-      name: /完成「Weekly metrics sync」/i,
-    });
-    await user.click(checkbox);
+    const completionCheckbox = () =>
+      screen.getByRole("checkbox", { name: "完成「Weekly metrics sync」" });
+    await user.click(completionCheckbox());
+    expect(await screen.findByText("无法更新任务")).toBeInTheDocument();
+    expect(resumeAudio).toHaveBeenCalledOnce();
+    expect(startNote).not.toHaveBeenCalled();
+
+    await user.click(completionCheckbox());
+    expect(startNote).not.toHaveBeenCalled();
+    const response: TaskMutationResponse = {
+      task: completedTask,
+      spawnedRecurringTask: spawnedTask,
+    };
+    finishCompletion(okJson(response));
 
     expect(
       await screen.findByText("已创建下一个重复任务"),
     ).toBeInTheDocument();
+    expect(startNote).toHaveBeenCalled();
 
     // Switch to Board view -> requests includeCompleted=true
     await user.click(screen.getByRole("button", { name: /^看板$/i }));
@@ -688,6 +814,46 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
         taskListUrls.some((u) => u.includes("includeCompleted=true")),
       ).toBe(true);
     });
+
+    async function openSoundSettings() {
+      await user.click(screen.getByRole("button", { name: /^打开账户菜单（/ }));
+      await user.click(screen.getByRole("menuitem", { name: "设置" }));
+      await user.click(screen.getByRole("button", { name: "通知提醒" }));
+      return screen.findByRole("switch", { name: "任务完成提示音" });
+    }
+
+    async function moveBoardTask(status: "已完成" | "待办") {
+      const columnMenu = await screen.findByRole("button", {
+        name: "更改「Review launch notes」所在列",
+      });
+      const taskRequestCount = taskListUrls.length;
+      await user.click(columnMenu);
+      await user.click(screen.getByRole("menuitem", { name: `移至${status}` }));
+      await waitFor(() => expect(taskListUrls.length).toBeGreaterThan(taskRequestCount));
+      expect(boardTaskStatus).toBe(status === "已完成" ? "done" : "todo");
+    }
+
+    const soundSetting = await openSoundSettings();
+    expect(soundSetting).toBeChecked();
+    await user.click(soundSetting);
+    expect(soundSetting).not.toBeChecked();
+
+    initialRender.unmount();
+    render(workspace);
+    expect(
+      await screen.findByRole("switch", { name: "任务完成提示音" }),
+    ).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "返回任务" }));
+
+    startNote.mockClear();
+    await moveBoardTask("已完成");
+    expect(startNote).not.toHaveBeenCalled();
+    await moveBoardTask("待办");
+
+    await user.click(await openSoundSettings());
+    await user.click(screen.getByRole("button", { name: "返回任务" }));
+    await moveBoardTask("已完成");
+    expect(startNote).toHaveBeenCalled();
   });
 
   it("enforces role-based controls in workspace settings and the member list", async () => {

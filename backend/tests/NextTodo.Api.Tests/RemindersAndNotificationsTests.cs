@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Application.Contracts;
 using NextTodo.Application.Notifications;
 using NextTodo.Domain;
+using NextTodo.Infrastructure.Persistence;
 
 namespace NextTodo.Api.Tests;
 
@@ -134,6 +135,57 @@ public sealed class RemindersAndNotificationsTests
             await admin.GetAsync($"/api/workspaces/{ws.Id}/notifications?unreadOnly=true"));
         Assert.Equal(0, adminNotifsFinal.UnreadCount);
         Assert.Empty(adminNotifsFinal.Items);
+    }
+
+    [Fact]
+    public async Task ClearReadNotifications_DeletesOnlyTheMembersReadHistoryInTheRequestedWorkspace()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var admin = factory.CreateApiClient();
+        var member = factory.CreateApiClient();
+        var adminAuth = await admin.RegisterAsync("clearadmin@team.dev", "Password123!", "Clear Admin");
+        var memberAuth = await member.RegisterAsync("clearmember@team.dev", "Password123!", "Clear Member");
+        var workspace = adminAuth.Workspaces[0];
+        var personalWorkspace = memberAuth.Workspaces[0];
+        (await member.PostJsonAsync("/api/workspaces/join", new { inviteCode = workspace.InviteCode })).EnsureSuccessStatusCode();
+
+        var now = DateTime.UtcNow;
+        Notification CreateNotification(Guid workspaceId, Guid userId, bool isRead) => new()
+        {
+            Id = Guid.NewGuid(), WorkspaceId = workspaceId, UserId = userId,
+            Type = NotificationType.TaskAssigned, Title = "Assigned task", Message = "Test assignment",
+            IsRead = isRead, ReadAt = isRead ? now : null, CreatedAt = now
+        };
+
+        var unread = CreateNotification(workspace.Id, memberAuth.User.Id, false);
+        var adminsRead = CreateNotification(workspace.Id, adminAuth.User.Id, true);
+        var personalRead = CreateNotification(personalWorkspace.Id, memberAuth.User.Id, true);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+            db.Notifications.AddRange(Enumerable.Range(0, 101).Select(_ => CreateNotification(workspace.Id, memberAuth.User.Id, true)));
+            db.Notifications.AddRange(unread, adminsRead, personalRead);
+            await db.SaveChangesAsync();
+        }
+
+        var readRoute = $"/api/workspaces/{workspace.Id}/notifications/read";
+        Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateApiClient().DeleteAsync(readRoute)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await admin.DeleteAsync($"/api/workspaces/{personalWorkspace.Id}/notifications/read")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await member.DeleteAsync(readRoute)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await member.DeleteAsync(readRoute)).StatusCode);
+
+        var remaining = await TestApiClient.ReadJsonAsync<NotificationListResponse>(
+            await member.GetAsync($"/api/workspaces/{workspace.Id}/notifications"));
+        Assert.Equal(1, remaining.UnreadCount);
+        Assert.Equal(unread.Id, Assert.Single(remaining.Items).Id);
+
+        var adminNotifications = await TestApiClient.ReadJsonAsync<NotificationListResponse>(
+            await admin.GetAsync($"/api/workspaces/{workspace.Id}/notifications"));
+        Assert.Equal(adminsRead.Id, Assert.Single(adminNotifications.Items).Id);
+
+        var personalNotifications = await TestApiClient.ReadJsonAsync<NotificationListResponse>(
+            await member.GetAsync($"/api/workspaces/{personalWorkspace.Id}/notifications"));
+        Assert.Equal(personalRead.Id, Assert.Single(personalNotifications.Items).Id);
     }
 
     [Fact]

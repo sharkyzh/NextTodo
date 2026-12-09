@@ -357,5 +357,9 @@ export const api = {
       apiRequest<void>(`/workspaces/${workspaceId}/notifications/read-all`, {
         method: "POST",
       }),
+    clearRead: (workspaceId: string) =>
+      apiRequest<void>(`/workspaces/${workspaceId}/notifications/read`, {
+        method: "DELETE",
+      }),
   },
 };

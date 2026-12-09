@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import type {
   AppLocale,
@@ -90,6 +91,56 @@ import { CommandPalette } from "@/components/overlays/CommandPalette";
 import { NotificationCenter } from "@/components/overlays/NotificationCenter";
 
 const DESKTOP_NOTIF_KEY = "nexttodo_desktop_notifications";
+const COMPLETION_SOUND_KEY = "nexttodo_task_completion_sound";
+
+let taskCompletionAudio: AudioContext | undefined;
+
+function prepareTaskCompletionSound(
+  enabled: RefObject<boolean>,
+): (() => void) | undefined {
+  if (!enabled.current || typeof AudioContext === "undefined") return;
+
+  try {
+    const audio = (taskCompletionAudio ??= new AudioContext());
+    // Resume during the user interaction, before waiting for the task save.
+    const ready =
+      audio.state === "running"
+        ? Promise.resolve(true)
+        : audio.resume().then(() => true, () => false);
+
+    return () => {
+      void ready
+        .then((canPlay) => {
+          if (!enabled.current || !canPlay || audio.state !== "running") return;
+
+          const start = audio.currentTime;
+          const notes = [[660, 0], [880, 0.09]];
+          for (const [frequency, offset] of notes) {
+            const noteStart = start + offset;
+            const noteEnd = noteStart + 0.16;
+            const tone = audio.createOscillator();
+            const volume = audio.createGain();
+            tone.frequency.value = frequency;
+            volume.gain.setValueAtTime(0, noteStart);
+            volume.gain.linearRampToValueAtTime(0.08, noteStart + 0.015);
+            volume.gain.linearRampToValueAtTime(0, noteEnd);
+            tone.connect(volume).connect(audio.destination);
+            tone.onended = () => {
+              tone.disconnect();
+              volume.disconnect();
+            };
+            tone.start(noteStart);
+            tone.stop(noteEnd);
+          }
+        })
+        .catch(() => {
+          // Audio playback is optional and must not affect the saved task.
+        });
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 function readStoredDisplayMode(storageKey: string): DisplayMode {
   try {
@@ -406,14 +457,24 @@ export function WorkspaceShell({
       return false;
     }
   });
+  const [completionSoundEnabled, setCompletionSoundEnabled] = useState(() => {
+    try {
+      return window.localStorage.getItem(COMPLETION_SOUND_KEY) !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const completionSoundEnabledRef = useRef(completionSoundEnabled);
   const seenReminderIdsRef = useRef<Set<string>>(new Set());
   const notificationsInitializedRef = useRef(false);
 
   // Overlays & modals
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [notificationAnchorEl, setNotificationAnchorEl] =
+  const [notificationTriggerEl, setNotificationTriggerEl] =
     useState<HTMLButtonElement | null>(null);
+  const [workspaceContainer, setWorkspaceContainer] =
+    useState<HTMLDivElement | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [teamModal, setTeamModal] = useState<{
     open: boolean;
@@ -1442,6 +1503,13 @@ export function WorkspaceShell({
       const mutationSeq = ++mutationSeqRef.current;
       const previousTasks = tasksRef.current;
       const previousDetached = detachedSelectedTaskRef.current;
+      const previousTask =
+        previousTasks.find((task) => task.id === taskId) ??
+        (previousDetached?.id === taskId ? previousDetached : null);
+      const playCompletionSound =
+        patch.status === "done" && previousTask && previousTask.status !== "done"
+          ? prepareTaskCompletionSound(completionSoundEnabledRef)
+          : undefined;
 
       // Optimistic patch for common immediate fields
       const applyOptimistic = (item: TaskDto): TaskDto => {
@@ -1511,6 +1579,7 @@ export function WorkspaceShell({
         const result = await api.tasks.update(workspaceId, taskId, patch);
         if (!isMountedRef.current) return;
         syncUpdatedTaskLocally(result.task);
+        if (result.task.status === "done") playCompletionSound?.();
         notifyRecurringSpawn(result.spawnedRecurringTask);
         void refreshCountsAndProjects();
         void refreshTasks({ silent: true });
@@ -1551,10 +1620,25 @@ export function WorkspaceShell({
       const mutationSeq = ++mutationSeqRef.current;
       const previousTasks = tasksRef.current;
       const previousDetached = detachedSelectedTaskRef.current;
+      const playCompletionSound =
+        req.status === "done" &&
+        previousTasks.some(
+          (task) => task.id === req.movedTaskId && task.status !== "done",
+        )
+          ? prepareTaskCompletionSound(completionSoundEnabledRef)
+          : undefined;
       setTasks(optimisticTasks);
       try {
         const res = await api.tasks.reorder(workspaceId, req);
         if (!isMountedRef.current) return;
+        if (
+          playCompletionSound &&
+          res.items.some(
+            (task) => task.id === req.movedTaskId && task.status === "done",
+          )
+        ) {
+          playCompletionSound();
+        }
         notifyRecurringSpawn(res.spawnedRecurringTask);
         void refreshCountsAndProjects();
         void refreshTasks({ silent: true });
@@ -1924,6 +2008,16 @@ export function WorkspaceShell({
   );
 
   // Notification center handlers
+  const handleCompletionSoundChange = (enabled: boolean) => {
+    completionSoundEnabledRef.current = enabled;
+    setCompletionSoundEnabled(enabled);
+    try {
+      window.localStorage.setItem(COMPLETION_SOUND_KEY, String(enabled));
+    } catch {
+      // Ignore storage errors while applying the preference for this session.
+    }
+  };
+
   const handleToggleDesktopNotifications = useCallback(async () => {
     const enable = !desktopNotifEnabled || desktopPermission !== "granted";
     if (enable) {
@@ -2018,6 +2112,24 @@ export function WorkspaceShell({
     }
   }, [workspaceId, pushToast]);
 
+  const handleClearReadNotifications = useCallback(async () => {
+    try {
+      await api.notifications.clearRead(workspaceId);
+      if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+      setNotifications((prev) => prev.filter((notification) => !notification.isRead));
+      void pollNotifications();
+      pushToast({ title: tRef.current("workspace.clearReadSuccess"), tone: "success" });
+    } catch (err) {
+      if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+        pushToast({
+          title: tRef.current("workspace.clearReadError"),
+          description: getErrorMessage(err),
+          tone: "error",
+        });
+      }
+    }
+  }, [workspaceId, pollNotifications, pushToast]);
+
   const getLiveMobileMenuTrigger = useCallback(
     () =>
       settingsPageOpen
@@ -2039,7 +2151,7 @@ export function WorkspaceShell({
       resolveFocusTarget([
         notificationReturnFocusRef.current,
         isDesktopViewport && !desktopSidebarCollapsed
-          ? notificationAnchorEl
+          ? notificationTriggerEl
           : null,
         isDesktopViewport && desktopSidebarCollapsed
           ? getLiveExpandSidebarTrigger()
@@ -2051,7 +2163,7 @@ export function WorkspaceShell({
     [
       isDesktopViewport,
       desktopSidebarCollapsed,
-      notificationAnchorEl,
+      notificationTriggerEl,
       getLiveExpandSidebarTrigger,
       getLiveMobileMenuTrigger,
     ],
@@ -2181,7 +2293,7 @@ export function WorkspaceShell({
         isCollapsedDesktop={desktopSidebarCollapsed}
         isOpenMobile={mobileSidebarOpen}
         settingsPageOpen={settingsPageOpen}
-        notificationTriggerRef={setNotificationAnchorEl}
+        notificationTriggerRef={setNotificationTriggerEl}
         mobileReturnFocusTo={getLiveMobileMenuTrigger}
         onToggleCollapseDesktop={() =>
           setDesktopSidebarCollapsed((prev) => !prev)
@@ -2204,7 +2316,7 @@ export function WorkspaceShell({
           const fromMobile = mobileSidebarOpen || !isDesktopViewport;
           notificationReturnFocusRef.current = fromMobile
             ? getLiveMobileMenuTrigger()
-            : notificationAnchorEl;
+            : notificationTriggerEl;
           setMobileSidebarOpen(false);
           setNotificationsOpen(true);
           void pollNotifications();
@@ -2254,165 +2366,169 @@ export function WorkspaceShell({
       />
 
       {/* Main Content Pane */}
-      <main
-        hidden={settingsPageOpen}
-        className={
-          settingsPageOpen ? undefined : "flex min-w-0 flex-1 flex-col overflow-hidden"
-        }
-      >
-        <WorkspaceHeader
-          navigation={navigation}
-          activeProject={activeProject}
-          displayMode={displayMode}
-          filters={filters}
-          members={members}
-          tags={tags}
-          taskCount={tasks.length}
-          sidebarCollapsedDesktop={desktopSidebarCollapsed}
-          onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
-          onChangeDisplayMode={handleChangeDisplayMode}
-          onChangeFilters={setFilters}
-          onNewTaskClick={focusNewTask}
-          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-          mobileMenuTriggerRef={headerMobileMenuRef}
-          expandSidebarTriggerRef={headerExpandSidebarRef}
-        />
+      <div ref={setWorkspaceContainer} className="relative flex min-w-0 flex-1">
+        <main
+          hidden={settingsPageOpen}
+          className={
+            settingsPageOpen ? undefined : "flex min-w-0 flex-1 flex-col overflow-hidden"
+          }
+        >
+          <WorkspaceHeader
+            navigation={navigation}
+            activeProject={activeProject}
+            displayMode={displayMode}
+            filters={filters}
+            members={members}
+            tags={tags}
+            taskCount={tasks.length}
+            sidebarCollapsedDesktop={desktopSidebarCollapsed}
+            onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
+            onChangeDisplayMode={handleChangeDisplayMode}
+            onChangeFilters={setFilters}
+            onNewTaskClick={focusNewTask}
+            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+            mobileMenuTriggerRef={headerMobileMenuRef}
+            expandSidebarTriggerRef={headerExpandSidebarRef}
+          />
 
-        <div className="flex-1 overflow-y-auto px-4 pt-4 sm:px-6">
-          {tasksError && (
-            <div
-              role="alert"
-              className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive-soft px-4 py-3 text-xs text-destructive"
-            >
-              <span className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                {tasksError}
-              </span>
-              <Button
-                variant="outline"
-                size="xs"
-                onClick={() => void refreshTasks()}
-                className="h-7 px-2.5 text-xs"
+          <div className="flex-1 overflow-y-auto px-4 pt-4 sm:px-6">
+            {tasksError && (
+              <div
+                role="alert"
+                className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive-soft px-4 py-3 text-xs text-destructive"
               >
-                <RefreshCw className="h-3 w-3" />
-                {t("common.retry")}
-              </Button>
-            </div>
-          )}
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  {tasksError}
+                </span>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => void refreshTasks()}
+                  className="h-7 px-2.5 text-xs"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  {t("common.retry")}
+                </Button>
+              </div>
+            )}
 
-          {displayMode === "list" ? (
-            <div className="mx-auto max-w-4xl">
-              {!(
-                navigation.kind === "view" && navigation.view === "completed"
-              ) && (
-                <QuickAddBar
-                  inputRef={quickAddRef}
+            {displayMode === "list" ? (
+              <div className="mx-auto max-w-4xl">
+                {!(
+                  navigation.kind === "view" && navigation.view === "completed"
+                ) && (
+                  <QuickAddBar
+                    inputRef={quickAddRef}
+                    navigation={navigation}
+                    projects={projects}
+                    members={members}
+                    onCreateTask={handleCreateTask}
+                  />
+                )}
+
+                <TaskListView
+                  tasks={tasks}
+                  projectsById={projectsById}
                   navigation={navigation}
-                  projects={projects}
-                  members={members}
-                  onCreateTask={handleCreateTask}
+                  selectedTaskId={selectedTaskId}
+                  hasActiveFilters={hasActiveFilters}
+                  loading={tasksLoading}
+                  density={listDensity}
+                  onSelectTask={(id) => setSelectedTaskId(id)}
+                  onChangeTaskStatus={(id, status) =>
+                    void handlePatchTask(id, { status })
+                  }
+                  onReorderTasks={(req, optimistic) =>
+                    void handleReorderTasks(req, optimistic)
+                  }
+                  onResetFilters={() => setFilters({ ...EMPTY_TASK_FILTERS })}
                 />
-              )}
-
-              <TaskListView
+              </div>
+            ) : (
+              <KanbanBoardView
                 tasks={tasks}
                 projectsById={projectsById}
                 navigation={navigation}
                 selectedTaskId={selectedTaskId}
-                hasActiveFilters={hasActiveFilters}
                 loading={tasksLoading}
-                density={listDensity}
+                statusFilter={filters.status}
+                addRequested={boardAddRequested && !commandPaletteOpen && !settingsPageOpen}
+                onAddRequestHandled={handleBoardAddRequestHandled}
                 onSelectTask={(id) => setSelectedTaskId(id)}
-                onChangeTaskStatus={(id, status) =>
-                  void handlePatchTask(id, { status })
-                }
+                onToggleComplete={handleToggleComplete}
+                onCreateTask={handleCreateTask}
                 onReorderTasks={(req, optimistic) =>
                   void handleReorderTasks(req, optimistic)
                 }
-                onResetFilters={() => setFilters({ ...EMPTY_TASK_FILTERS })}
               />
-            </div>
-          ) : (
-            <KanbanBoardView
-              tasks={tasks}
-              projectsById={projectsById}
-              navigation={navigation}
-              selectedTaskId={selectedTaskId}
-              loading={tasksLoading}
-              statusFilter={filters.status}
-              addRequested={boardAddRequested && !commandPaletteOpen && !settingsPageOpen}
-              onAddRequestHandled={handleBoardAddRequestHandled}
-              onSelectTask={(id) => setSelectedTaskId(id)}
-              onToggleComplete={handleToggleComplete}
-              onCreateTask={handleCreateTask}
-              onReorderTasks={(req, optimistic) =>
-                void handleReorderTasks(req, optimistic)
-              }
-            />
-          )}
-        </div>
-      </main>
+            )}
+          </div>
+        </main>
 
-      {settingsPageOpen && (
-        <SettingsPage
-          activeSection={settingsSection}
-          onSelectSection={handleSelectSettingsSection}
-          focusHeadingSeq={settingsFocusSeq}
-          restoreFocusOnUnmount={false}
-          user={effectiveUser}
-          workspaces={workspaces}
-          activeWorkspace={activeWorkspace}
-          taskDetailsPlacement={taskDetailsPlacement}
-          taskDetailsWidth={taskDetailsWidth}
-          listDensity={listDensity}
-          defaultView={defaultView}
-          desktopNotifEnabled={desktopNotifEnabled}
-          desktopNotifSupported={
-            desktopPermission !== "unsupported" &&
-            desktopPermission !== "insecure"
-          }
-          desktopNotifPermission={desktopPermission}
-          unreadNotifications={unreadCount}
-          sidebarCollapsedDesktop={desktopSidebarCollapsed}
-          onChangeThemeMode={handleThemeModeChange}
-          onChangeThemePalette={handleThemePaletteChange}
-          onChangeTaskDetailsPlacement={handleTaskDetailsPlacementChange}
-          onChangeTaskDetailsWidth={handleTaskDetailsWidthChange}
-          onChangeListDensity={handleListDensityChange}
-          onChangeDefaultView={handleDefaultViewChange}
-          onChangeLocale={handleLocaleChange}
-          onUpdateProfile={handleUpdateProfile}
-          onChangePassword={onChangePassword}
-          onUserUpdated={handleUserUpdated}
-          onLogout={onLogout}
-          onToggleDesktopNotifications={handleToggleDesktopNotifications}
-          onDesktopPermissionChange={setDesktopPermission}
-          onOpenNotifications={() => {
-            const active = document.activeElement;
-            notificationReturnFocusRef.current = isFocusableLiveElement(active)
-              ? active
-              : null;
-            setNotificationsOpen(true);
-            void pollNotifications();
-          }}
-          onSelectWorkspace={(id) => {
-            showTaskPage();
-            onSelectWorkspace(id);
-          }}
-          onOpenTeamModal={(tab) => {
-            const active = document.activeElement;
-            teamModalReturnFocusRef.current = isFocusableLiveElement(active)
-              ? active
-              : null;
-            setTeamModal({ open: true, tab });
-          }}
-          onBack={returnToTasks}
-          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-          onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
-          mobileMenuTriggerRef={settingsMobileMenuRef}
-          expandSidebarTriggerRef={settingsExpandSidebarRef}
-        />
-      )}
+        {settingsPageOpen && (
+          <SettingsPage
+            activeSection={settingsSection}
+            onSelectSection={handleSelectSettingsSection}
+            focusHeadingSeq={settingsFocusSeq}
+            restoreFocusOnUnmount={false}
+            user={effectiveUser}
+            workspaces={workspaces}
+            activeWorkspace={activeWorkspace}
+            taskDetailsPlacement={taskDetailsPlacement}
+            taskDetailsWidth={taskDetailsWidth}
+            listDensity={listDensity}
+            defaultView={defaultView}
+            desktopNotifEnabled={desktopNotifEnabled}
+            desktopNotifSupported={
+              desktopPermission !== "unsupported" &&
+              desktopPermission !== "insecure"
+            }
+            desktopNotifPermission={desktopPermission}
+            completionSoundEnabled={completionSoundEnabled}
+            unreadNotifications={unreadCount}
+            sidebarCollapsedDesktop={desktopSidebarCollapsed}
+            onChangeThemeMode={handleThemeModeChange}
+            onChangeThemePalette={handleThemePaletteChange}
+            onChangeTaskDetailsPlacement={handleTaskDetailsPlacementChange}
+            onChangeTaskDetailsWidth={handleTaskDetailsWidthChange}
+            onChangeListDensity={handleListDensityChange}
+            onChangeDefaultView={handleDefaultViewChange}
+            onChangeLocale={handleLocaleChange}
+            onUpdateProfile={handleUpdateProfile}
+            onChangePassword={onChangePassword}
+            onUserUpdated={handleUserUpdated}
+            onLogout={onLogout}
+            onToggleDesktopNotifications={handleToggleDesktopNotifications}
+            onChangeCompletionSound={handleCompletionSoundChange}
+            onDesktopPermissionChange={setDesktopPermission}
+            onOpenNotifications={() => {
+              const active = document.activeElement;
+              notificationReturnFocusRef.current = isFocusableLiveElement(active)
+                ? active
+                : null;
+              setNotificationsOpen(true);
+              void pollNotifications();
+            }}
+            onSelectWorkspace={(id) => {
+              showTaskPage();
+              onSelectWorkspace(id);
+            }}
+            onOpenTeamModal={(tab) => {
+              const active = document.activeElement;
+              teamModalReturnFocusRef.current = isFocusableLiveElement(active)
+                ? active
+                : null;
+              setTeamModal({ open: true, tab });
+            }}
+            onBack={returnToTasks}
+            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+            onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
+            mobileMenuTriggerRef={settingsMobileMenuRef}
+            expandSidebarTriggerRef={settingsExpandSidebarRef}
+          />
+        )}
+      </div>
 
       {/* Task Detail Modal */}
       {!settingsPageOpen && selectedTask && (
@@ -2492,13 +2608,13 @@ export function WorkspaceShell({
           desktopPermission !== "unsupported" && desktopPermission !== "insecure"
         }
         desktopPermission={desktopPermission}
-        anchorEl={notificationAnchorEl}
-        sidebarCollapsedDesktop={desktopSidebarCollapsed}
+        workspaceContainer={workspaceContainer}
         returnFocusTo={resolveNotificationReturnFocus}
         onClose={() => setNotificationsOpen(false)}
         onToggleDesktop={handleToggleDesktopNotifications}
         onMarkRead={handleMarkNotificationRead}
         onMarkAllRead={handleMarkAllNotificationsRead}
+        onClearRead={handleClearReadNotifications}
         onJumpToTask={handleJumpToNotificationTask}
         onSnoozeNotificationTask={handleSnoozeTask}
       />

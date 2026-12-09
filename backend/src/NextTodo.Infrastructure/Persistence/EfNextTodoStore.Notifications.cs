@@ -47,6 +47,11 @@ internal sealed partial class EfNextTodoStore
                 && notification.Type == NotificationType.ReminderDue && !notification.IsRead)
             .ToListAsync(cancellationToken);
 
+    public Task DeleteReadNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken)
+        => _db.Notifications.Where(notification =>
+                notification.WorkspaceId == workspaceId && notification.UserId == userId && notification.IsRead)
+            .ExecuteDeleteAsync(cancellationToken);
+
     public async Task RemoveMemberNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken)
     {
         var notifications = await _db.Notifications

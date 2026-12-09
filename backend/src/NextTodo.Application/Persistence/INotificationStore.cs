@@ -13,6 +13,7 @@ public interface INotificationStore
         Guid workspaceId, Guid userId, CancellationToken cancellationToken);
     Task<List<Notification>> ListUnreadTaskRemindersForUpdateAsync(
         Guid workspaceId, Guid userId, Guid taskId, CancellationToken cancellationToken);
+    Task DeleteReadNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken);
     Task RemoveMemberNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken);
     void Add(Notification notification);
 }

@@ -7,6 +7,7 @@ import {
   Info,
   Monitor,
   ShieldAlert,
+  Volume2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,8 +35,10 @@ interface NotificationsSectionProps {
   desktopEnabled: boolean;
   desktopSupported: boolean;
   desktopPermission: DesktopNotificationPermission;
+  completionSoundEnabled?: boolean;
   unreadNotifications: number;
   onToggleDesktop?: () => Promise<void>;
+  onChangeCompletionSound?: (enabled: boolean) => void;
   onOpenNotifications?: () => void;
   onDesktopPermissionChange?: (permission: DesktopNotificationPermission) => void;
 }
@@ -44,8 +47,10 @@ export function NotificationsSection({
   desktopEnabled,
   desktopSupported,
   desktopPermission,
+  completionSoundEnabled = true,
   unreadNotifications,
   onToggleDesktop,
+  onChangeCompletionSound,
   onOpenNotifications,
   onDesktopPermissionChange,
 }: NotificationsSectionProps) {
@@ -154,6 +159,44 @@ export function NotificationsSection({
           {t("settings.scope.browser")}
         </Badge>
       </div>
+
+      {onChangeCompletionSound && (
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <span
+              aria-hidden="true"
+              className={cn(
+                "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border",
+                completionSoundEnabled
+                  ? "border-primary/30 bg-brand-soft text-primary"
+                  : "border-border bg-sidebar text-muted-foreground",
+              )}
+            >
+              <Volume2 className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <Label
+                htmlFor="settings-completion-sound-switch"
+                className="cursor-pointer text-sm font-medium text-foreground"
+              >
+                {t("settings.notifications.completionSoundTitle")}
+              </Label>
+              <p
+                id="settings-completion-sound-description"
+                className="mt-0.5 text-xs text-muted-foreground"
+              >
+                {t("settings.notifications.completionSoundDescription")}
+              </p>
+            </div>
+          </div>
+          <Switch
+            id="settings-completion-sound-switch"
+            aria-describedby="settings-completion-sound-description"
+            checked={completionSoundEnabled}
+            onCheckedChange={onChangeCompletionSound}
+          />
+        </div>
+      )}
 
       {/* Desktop Notification Toggle Row */}
       <div className="space-y-4">

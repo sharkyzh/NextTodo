@@ -500,6 +500,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
             onToggleDesktop={vi.fn().mockResolvedValue(undefined)}
             onMarkRead={vi.fn().mockResolvedValue(undefined)}
             onMarkAllRead={vi.fn().mockResolvedValue(undefined)}
+            onClearRead={vi.fn().mockResolvedValue(undefined)}
             onJumpToTask={vi.fn().mockResolvedValue(undefined)}
             onSnoozeNotificationTask={vi.fn().mockResolvedValue(undefined)}
           />
@@ -1087,6 +1088,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
           onToggleDesktop={vi.fn().mockResolvedValue(undefined)}
           onMarkRead={vi.fn().mockResolvedValue(undefined)}
           onMarkAllRead={vi.fn().mockResolvedValue(undefined)}
+          onClearRead={vi.fn().mockResolvedValue(undefined)}
           onJumpToTask={vi.fn().mockResolvedValue(undefined)}
           onSnoozeNotificationTask={vi.fn().mockResolvedValue(undefined)}
         />
