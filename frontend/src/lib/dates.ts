@@ -4,6 +4,9 @@ import {
   type SmartView,
   type TaskDto,
 } from "@contracts/api";
+import { TZDate } from "react-day-picker";
+
+export const TASK_REMINDER_TIME_ZONE = "Asia/Shanghai";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -119,17 +122,15 @@ export function getReminderPresetIso(
   ).toISOString();
 }
 
-/** Minutes from now until tomorrow 09:00 local time, clamped to contract range 1..43200. */
+/** Minutes until tomorrow at 09:00 in the task reminder time zone. */
 export function getMinutesUntilTomorrow9am(): number {
-  const now = new Date();
-  const target = new Date(
+  const now = new TZDate(Date.now(), TASK_REMINDER_TIME_ZONE);
+  const target = new TZDate(
     now.getFullYear(),
     now.getMonth(),
     now.getDate() + 1,
     9,
-    0,
-    0,
-    0,
+    TASK_REMINDER_TIME_ZONE,
   );
   const diffMin = Math.round((target.getTime() - now.getTime()) / 60_000);
   return Math.max(1, Math.min(43200, diffMin));

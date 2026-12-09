@@ -4,7 +4,7 @@ using NextTodo.Application.Persistence;
 namespace NextTodo.Infrastructure.Persistence;
 
 internal sealed partial class EfNextTodoStore(NextTodoDbContext db)
-    : IUnitOfWork, IUserStore, IWorkspaceStore, IProjectStore, ITagStore, ITaskStore, ISubtaskStore, INotificationStore
+    : IUnitOfWork, IUserStore, IWorkspaceStore, IProjectStore, ITagStore, ITaskStore, ISubtaskStore, INotificationStore, ITaskAttachmentStore
 {
     private readonly NextTodoDbContext _db = db;
 

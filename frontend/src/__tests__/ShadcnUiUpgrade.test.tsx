@@ -1078,6 +1078,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     unmount();
 
     // TaskInspector displays explicit labeled fallback options instead of blank triggers
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => okJson({ items: [] }));
     render(
       <I18nProvider>
         <TaskInspector
@@ -1108,6 +1109,7 @@ describe("shadcn/ui full interactive upgrade", () => {
       </I18nProvider>,
     );
 
+    await screen.findByText("暂无附件");
     expect(screen.getByLabelText("负责人")).toHaveTextContent(
       "Sam Former（已移除成员）",
     );
@@ -1434,7 +1436,8 @@ describe("shadcn/ui full interactive upgrade", () => {
             spawnedRecurringTask: nextTask,
           });
         }
-        if (url.includes(`/tasks/${nextTask.id}`) && method === "GET") {
+        if (url.endsWith("/attachments")) return okJson({ items: [] });
+        if (url.endsWith(`/tasks/${nextTask.id}`) && method === "GET") {
           return okJson(nextTask);
         }
         if (url.includes("/tasks")) {

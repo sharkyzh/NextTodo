@@ -1,3 +1,4 @@
+import { API_BASE_PATH } from "@contracts/api";
 import type {
   AuthResponse,
   ChangePasswordRequest,
@@ -21,6 +22,7 @@ import type {
   SnoozeTaskRequest,
   SubtaskDto,
   TagDto,
+  TaskAttachmentDto,
   TaskDto,
   TaskMutationResponse,
   TaskQueryParams,
@@ -38,6 +40,10 @@ import type {
   WorkspaceSummaryDto,
 } from "@contracts/api";
 import { apiRequest, getTzOffsetMinutes } from "./client";
+
+function taskAttachmentsPath(workspaceId: string, taskId: string) {
+  return `/workspaces/${workspaceId}/tasks/${taskId}/attachments`;
+}
 
 export const api = {
   health: {
@@ -266,6 +272,22 @@ export const api = {
       apiRequest<void>(`/workspaces/${workspaceId}/tasks/${taskId}`, {
         method: "DELETE",
       }),
+  },
+
+  attachments: {
+    list: (workspaceId: string, taskId: string, signal?: AbortSignal) =>
+      apiRequest<ListResponse<TaskAttachmentDto>>(taskAttachmentsPath(workspaceId, taskId), { signal }),
+    upload: (workspaceId: string, taskId: string, file: File, signal?: AbortSignal) => {
+      const body = new FormData();
+      body.append("file", file);
+      return apiRequest<TaskAttachmentDto>(taskAttachmentsPath(workspaceId, taskId), { method: "POST", body, signal });
+    },
+    download: (workspaceId: string, taskId: string, attachmentId: string, signal?: AbortSignal) =>
+      apiRequest(`${taskAttachmentsPath(workspaceId, taskId)}/${attachmentId}/download`, { responseType: "blob", signal }),
+    previewUrl: (workspaceId: string, taskId: string, attachmentId: string) =>
+      `${API_BASE_PATH}${taskAttachmentsPath(workspaceId, taskId)}/${attachmentId}/preview`,
+    delete: (workspaceId: string, taskId: string, attachmentId: string, signal?: AbortSignal) =>
+      apiRequest<void>(`${taskAttachmentsPath(workspaceId, taskId)}/${attachmentId}`, { method: "DELETE", signal }),
   },
 
   subtasks: {

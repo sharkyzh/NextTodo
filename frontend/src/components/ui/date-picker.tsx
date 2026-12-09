@@ -8,8 +8,10 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { constructFrom, getWeek, startOfDay } from "date-fns";
 import { enUS, zhCN } from "date-fns/locale";
 import { Calendar as CalendarIcon, Clock } from "lucide-react";
+import { TZDate, type DateLib } from "react-day-picker";
 import { cn } from "@/lib/utils";
 import { useI18n, type AppLocale } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -40,27 +42,23 @@ function pad4(n: number): string {
   return String(n).padStart(4, "0");
 }
 
-function buildLocalDate(
-  year: number,
-  monthIndex: number,
-  day: number,
-  hours = 0,
-  minutes = 0,
-  seconds = 0,
-  ms = 0,
-): Date {
-  const d = new Date(year, monthIndex, day, hours, minutes, seconds, ms);
+function buildLocalDate(year: number, monthIndex: number, day: number): Date {
+  const d = new Date(year, monthIndex, day);
   if (year >= 0 && year < 100) {
     d.setFullYear(year, monthIndex, day);
-    d.setHours(hours, minutes, seconds, ms);
+    d.setHours(0, 0, 0, 0);
   }
   return d;
 }
 
-function parseIsoToDate(iso: string | null | undefined): Date | undefined {
+function parseIsoToDate(
+  iso: string | null | undefined,
+  timeZone?: string,
+): Date | undefined {
   if (!iso) return undefined;
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? undefined : d;
+  const timestamp = Date.parse(iso);
+  if (Number.isNaN(timestamp)) return undefined;
+  return timeZone ? new TZDate(timestamp, timeZone) : new Date(timestamp);
 }
 
 function parseYmdToDate(value: string | null | undefined): Date | undefined {
@@ -123,7 +121,8 @@ function buildExactLocalDateTime(
   const year = date.getFullYear();
   const month = date.getMonth();
   const day = date.getDate();
-  const combined = buildLocalDate(year, month, day, hours, minutes, 0, 0);
+  const combined = constructFrom(date, date.getTime());
+  combined.setHours(hours, minutes, 0, 0);
   if (
     Number.isNaN(combined.getTime()) ||
     combined.getFullYear() !== year ||
@@ -247,6 +246,33 @@ function isSameCalendarDay(
   );
 }
 
+function createZonedCalendarDateLib(weekStartsOn: number): Partial<DateLib> {
+  let cachedWeekStart = NaN;
+  let cachedWeekNumber = 0;
+
+  return {
+    // DayPicker has already converted both dates to the calendar's time zone.
+    isSameDay: isSameCalendarDay,
+    isSameMonth: (a, b) =>
+      a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth(),
+    getWeek(date, options) {
+      // Use the calendar date as the cache key and compute the zoned week once per row.
+      const start = new Date(0);
+      const dayOffset = (date.getDay() - weekStartsOn + 7) % 7;
+      const weekStart = start.setUTCFullYear(
+        date.getFullYear(),
+        date.getMonth(),
+        date.getDate() - dayOffset,
+      );
+      if (weekStart !== cachedWeekStart) {
+        cachedWeekNumber = getWeek(date, options);
+        cachedWeekStart = weekStart;
+      }
+      return cachedWeekNumber;
+    },
+  };
+}
+
 export interface DatePickerProps {
   id?: string;
   value: string | null; // ISO string or YYYY-MM-DD
@@ -361,6 +387,7 @@ export interface DateTimePickerProps {
   value: string | null; // ISO string
   onCommit: (iso: string | null) => void;
   defaultTime?: string; // e.g., "23:59" or "09:00"
+  timeZone?: string;
   presets?: readonly { label: string; getValue: () => string }[];
   placeholder?: string;
   ariaLabel?: string;
@@ -375,6 +402,7 @@ export const DateTimePicker = memo(function DateTimePicker({
   value,
   onCommit,
   defaultTime = "23:59",
+  timeZone: configuredTimeZone,
   presets = EMPTY_PRESETS,
   placeholder,
   ariaLabel,
@@ -386,16 +414,20 @@ export const DateTimePicker = memo(function DateTimePicker({
   const { locale, t } = useI18n();
   const [open, setOpen] = useState(false);
   const dfLocale = locale === "zh-CN" ? zhCN : enUS;
-  const committedDate = useMemo(() => parseIsoToDate(value), [value]);
+  // In the browser's own time zone, native dates avoid conversions for every calendar day.
+  const timeZone =
+    configuredTimeZone &&
+    configuredTimeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone
+      ? configuredTimeZone
+      : undefined;
+  const committedDate = useMemo(
+    () => parseIsoToDate(value, timeZone),
+    [value, timeZone],
+  );
+  const syncKey = `${value ?? ""}\0${defaultTime}\0${timeZone ?? ""}`;
 
   const [draftDate, setDraftDate] = useState<Date | undefined>(() =>
-    committedDate
-      ? buildLocalDate(
-          committedDate.getFullYear(),
-          committedDate.getMonth(),
-          committedDate.getDate(),
-        )
-      : undefined,
+    committedDate ? startOfDay(committedDate) : undefined,
   );
   const [draftTime, setDraftTime] = useState<string>(() =>
     extractTimeString(committedDate, defaultTime),
@@ -410,41 +442,30 @@ export const DateTimePicker = memo(function DateTimePicker({
         }
       : null,
   );
-  const lastSyncedKeyRef = useRef<string>(`${value ?? ""}\0${defaultTime}`);
+  const lastSyncedKeyRef = useRef(syncKey);
 
   const syncDraftFromValue = useCallback(() => {
-    const parsed = parseIsoToDate(value);
-    const timeStr = extractTimeString(parsed, defaultTime);
-    const nextDate = parsed
-      ? buildLocalDate(
-          parsed.getFullYear(),
-          parsed.getMonth(),
-          parsed.getDate(),
-        )
-      : undefined;
-    setDraftDate((prev) =>
-      isSameCalendarDay(prev, nextDate) ? prev : nextDate,
-    );
+    const timeStr = extractTimeString(committedDate, defaultTime);
+    setDraftDate(committedDate ? startOfDay(committedDate) : undefined);
     setDraftTime((prev) => (prev === timeStr ? prev : timeStr));
-    initialSnapshotRef.current = parsed
+    initialSnapshotRef.current = committedDate
       ? {
-          year: parsed.getFullYear(),
-          month: parsed.getMonth(),
-          day: parsed.getDate(),
+          year: committedDate.getFullYear(),
+          month: committedDate.getMonth(),
+          day: committedDate.getDate(),
           time: timeStr,
         }
       : null;
-    lastSyncedKeyRef.current = `${value ?? ""}\0${defaultTime}`;
-  }, [value, defaultTime]);
+    lastSyncedKeyRef.current = syncKey;
+  }, [committedDate, defaultTime, syncKey]);
 
   // Only resync on external prop changes while open; opening syncs in handleOpenChange.
   useEffect(() => {
     if (!open) return;
-    const nextKey = `${value ?? ""}\0${defaultTime}`;
-    if (lastSyncedKeyRef.current !== nextKey) {
+    if (lastSyncedKeyRef.current !== syncKey) {
       syncDraftFromValue();
     }
-  }, [open, value, defaultTime, syncDraftFromValue]);
+  }, [open, syncKey, syncDraftFromValue]);
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -458,11 +479,7 @@ export const DateTimePicker = memo(function DateTimePicker({
 
   const handleSelectDay = useCallback((day: Date | undefined) => {
     if (!day) return;
-    const nextDate = buildLocalDate(
-      day.getFullYear(),
-      day.getMonth(),
-      day.getDate(),
-    );
+    const nextDate = startOfDay(day);
     setDraftDate((prev) =>
       isSameCalendarDay(prev, nextDate) ? prev : nextDate,
     );
@@ -478,18 +495,28 @@ export const DateTimePicker = memo(function DateTimePicker({
     ? formatTriggerDateTime(committedDate, locale)
     : (placeholder ?? t("datePicker.selectDateTime"));
 
+  const calendarDateLib = useMemo(
+    () =>
+      timeZone
+        ? createZonedCalendarDateLib(dfLocale.options?.weekStartsOn ?? 0)
+        : undefined,
+    [dfLocale, timeZone],
+  );
+
   // Keep time edits from rendering the calendar grid again.
   const calendar = useMemo(
     () => (
       <Calendar
         mode="single"
         locale={dfLocale}
+        timeZone={timeZone}
+        dateLib={calendarDateLib}
         selected={draftDate}
         defaultMonth={draftDate ?? committedDate}
         onSelect={handleSelectDay}
       />
     ),
-    [committedDate, dfLocale, draftDate, handleSelectDay],
+    [calendarDateLib, committedDate, dfLocale, draftDate, handleSelectDay, timeZone],
   );
 
   const snap = initialSnapshotRef.current;
@@ -538,7 +565,7 @@ export const DateTimePicker = memo(function DateTimePicker({
       return;
     }
 
-    const nextIso = validatedCombined.toISOString();
+    const nextIso = new Date(validatedCombined.getTime()).toISOString();
     setOpen(false);
     if (nextIso !== value) {
       onCommit(nextIso);
@@ -549,7 +576,6 @@ export const DateTimePicker = memo(function DateTimePicker({
     setDraftDate(undefined);
     setDraftTime(defaultTime);
     initialSnapshotRef.current = null;
-    lastSyncedKeyRef.current = `\0${defaultTime}`;
     setOpen(false);
     if (value !== null) {
       onCommit(null);
@@ -629,14 +655,10 @@ export const DateTimePicker = memo(function DateTimePicker({
                 const nextValue = e.target.value;
                 setDraftTime(nextValue);
                 if (!draftDate && nextValue.trim() !== "") {
-                  const now = new Date();
-                  setDraftDate(
-                    buildLocalDate(
-                      now.getFullYear(),
-                      now.getMonth(),
-                      now.getDate(),
-                    ),
-                  );
+                  const now = timeZone
+                    ? new TZDate(Date.now(), timeZone)
+                    : new Date();
+                  setDraftDate(startOfDay(now));
                 }
               }}
               onKeyDown={(e) => {

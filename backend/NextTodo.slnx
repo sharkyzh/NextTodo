@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="../Publish.ps1" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/NextTodo.Api/NextTodo.Api.csproj" />
     <Project Path="src/NextTodo.Application/NextTodo.Application.csproj" />

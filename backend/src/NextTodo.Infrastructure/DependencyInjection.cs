@@ -34,6 +34,9 @@ public static class DependencyInjection
         services.AddScoped<IProjectStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
         services.AddScoped<ITagStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
         services.AddScoped<ITaskStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
+        services.AddScoped<ITaskAttachmentStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
+        services.AddSingleton<LocalAttachmentFileStore>();
+        services.AddSingleton<IAttachmentFileStore>(sp => sp.GetRequiredService<LocalAttachmentFileStore>());
         services.AddScoped<ISubtaskStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
         services.AddScoped<INotificationStore>(sp => sp.GetRequiredService<EfNextTodoStore>());
 

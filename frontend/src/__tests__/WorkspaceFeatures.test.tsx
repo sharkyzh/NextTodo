@@ -799,8 +799,9 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(onMembersChanged).toHaveBeenCalledExactlyOnceWith(MEMBER_USER.id);
   });
 
-  it("restricts task deletion for non-creator Members, permits Admin & Creator, and renders safe Markdown", () => {
+  it("restricts task deletion for non-creator Members, permits Admin & Creator, and renders safe Markdown", async () => {
     const asyncNoop = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => okJson({ items: [] }));
 
     // Member viewing a task created by Admin -> cannot delete
     const { rerender, container } = render(
@@ -822,6 +823,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       />,
     );
 
+    await screen.findByText("暂无附件");
     expect(screen.queryByTestId("delete-task-button")).not.toBeInTheDocument();
     expect(screen.getByTestId("delete-restricted-note")).toHaveTextContent(
       /仅管理员或创建者可删除/i,

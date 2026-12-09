@@ -108,14 +108,16 @@ export function isAbortError(err: unknown): boolean {
   );
 }
 
+export function apiRequest(path: string, options: RequestOptions & { responseType: "blob" }): Promise<Blob>;
+export function apiRequest<T>(path: string, options?: RequestOptions): Promise<T>;
 export async function apiRequest<T>(
   path: string,
-  options: RequestOptions = {},
-): Promise<T> {
+  options: RequestOptions & { responseType?: "blob" } = {},
+): Promise<T | Blob> {
   const requestSessionGen = authSessionGeneration;
   const method = options.method ?? "GET";
   const headers: Record<string, string> = {
-    Accept: "application/json",
+    Accept: options.responseType === "blob" ? "application/octet-stream, application/json" : "application/json",
     [API_LOCALE_HEADER]: currentRequestLocale,
   };
 
@@ -123,10 +125,12 @@ export async function apiRequest<T>(
     headers[API_CSRF_HEADER] = API_CSRF_HEADER_VALUE;
   }
 
-  let bodyString: string | undefined;
-  if (options.body !== undefined) {
+  let body: BodyInit | undefined;
+  if (options.body instanceof FormData) {
+    body = options.body;
+  } else if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
-    bodyString = JSON.stringify(options.body);
+    body = JSON.stringify(options.body);
   }
 
   let response: Response;
@@ -134,7 +138,7 @@ export async function apiRequest<T>(
     response = await fetch(buildUrl(path, options.query), {
       method,
       headers,
-      body: bodyString,
+      body,
       credentials: "include",
       signal: options.signal,
     });
@@ -153,6 +157,10 @@ export async function apiRequest<T>(
 
   if (response.status === 204) {
     return undefined as T;
+  }
+
+  if (response.ok && options.responseType === "blob") {
+    return response.blob();
   }
 
   const contentType = response.headers.get("content-type") ?? "";

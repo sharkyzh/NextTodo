@@ -100,16 +100,8 @@ export function formatNotificationContent(
     notification.hasDueAt !== null
   ) {
     return {
-      title: t("notifications.reminderTitle", {
-        title: notification.taskTitle,
-      }),
-      message: notification.hasDueAt
-        ? t("notifications.reminderDueMessage", {
-            title: notification.taskTitle,
-          })
-        : t("notifications.reminderCheckMessage", {
-            title: notification.taskTitle,
-          }),
+      title: notification.taskTitle,
+      message: t("notifications.reminderMessage"),
     };
   }
 

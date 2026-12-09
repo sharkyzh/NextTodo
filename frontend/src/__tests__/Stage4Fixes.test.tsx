@@ -328,7 +328,10 @@ describe("Stage 4 frontend fixes", () => {
 
   it("isolates TaskInspector drafts on task switch, buffers interval/date edits, opens Markdown links safely, and stops Escape propagation on subtask rename", async () => {
     const user = userEvent.setup();
+    vi.setSystemTime(new Date("2026-12-09T02:41:00Z"));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => okJson({ items: [] }));
     const onPatchTask = vi.fn().mockResolvedValue(undefined);
+    const onSnoozeTask = vi.fn().mockResolvedValue(undefined);
     const windowEscapeSpy = vi.fn();
     const onWindowKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") windowEscapeSpy();
@@ -337,7 +340,7 @@ describe("Stage 4 frontend fixes", () => {
 
     try {
       const initialDueAt = new Date(2026, 5, 10, 9, 0, 0, 0).toISOString();
-      const initialRemindAt = new Date(2026, 5, 10, 8, 0, 0, 0).toISOString();
+      const initialRemindAt = "2026-12-09T03:41:00.809Z";
       const initialRecurrenceEndAt = new Date(
         2026,
         5,
@@ -385,7 +388,7 @@ describe("Stage 4 frontend fixes", () => {
           members={MEMBERS}
           onClose={vi.fn()}
           onPatchTask={onPatchTask}
-          onSnoozeTask={vi.fn().mockResolvedValue(undefined)}
+          onSnoozeTask={onSnoozeTask}
           onDeleteTask={vi.fn().mockResolvedValue(undefined)}
           onCreateSubtask={vi.fn().mockResolvedValue(undefined)}
           onUpdateSubtask={vi.fn().mockResolvedValue(undefined)}
@@ -394,6 +397,7 @@ describe("Stage 4 frontend fixes", () => {
         />,
       );
 
+      await screen.findByText("暂无附件");
       // Markdown preview opens links in new tab and does not switch to Write mode
       const mdLink = screen.getByRole("link", { name: "NextTodo Docs" });
       expect(mdLink).toHaveAttribute("target", "_blank");
@@ -434,14 +438,20 @@ describe("Stage 4 frontend fixes", () => {
         dueAt: new Date(2026, 5, 15, 14, 30, 0, 0).toISOString(),
       });
 
-      // Buffered remindAt via localized DateTimePicker commits exact local ISO
+      // Scheduled reminders use Beijing time even when the browser is in another time zone.
       onPatchTask.mockClear();
       const remindTrigger = screen.getByLabelText("提醒");
-      expect(remindTrigger).toHaveTextContent("2026年6月10日 08:00");
+      expect(remindTrigger).toHaveTextContent("2026年12月9日 11:41");
+      const reminderActions = within(screen.getByRole("region", { name: "计划" }));
+      await user.click(reminderActions.getByRole("button", { name: "+1 小时" }));
+      expect(onSnoozeTask).toHaveBeenLastCalledWith("t-a", 60);
+      await user.click(reminderActions.getByRole("button", { name: "明天" }));
+      expect(onSnoozeTask).toHaveBeenLastCalledWith("t-a", 22 * 60 + 19);
       await user.click(remindTrigger);
       const remindPopover = screen.getByRole("dialog", { name: "提醒" });
+      expect(within(remindPopover).getByLabelText("时间")).toHaveValue("11:41");
       await user.click(
-        within(remindPopover).getByRole("button", { name: /2026年6月16日/ }),
+        within(remindPopover).getByRole("button", { name: /2026年12月10日/ }),
       );
       fireEvent.change(within(remindPopover).getByLabelText("时间"), {
         target: { value: "08:15" },
@@ -452,7 +462,7 @@ describe("Stage 4 frontend fixes", () => {
       );
       expect(onPatchTask).toHaveBeenCalledTimes(1);
       expect(onPatchTask).toHaveBeenCalledWith("t-a", {
-        remindAt: new Date(2026, 5, 16, 8, 15, 0, 0).toISOString(),
+        remindAt: "2026-12-10T00:15:00.000Z",
       });
 
       // Recurrence end DatePicker displays local June 25 (even in negative UTC offsets) and commits exact end-of-day ISO
@@ -502,6 +512,7 @@ describe("Stage 4 frontend fixes", () => {
         />,
       );
 
+      await screen.findByText("暂无附件");
       expect(screen.getByPlaceholderText("添加子任务...")).toHaveValue("");
       // Empty description starts in Write tab
       expect(screen.getByLabelText("任务备注")).toBeInTheDocument();

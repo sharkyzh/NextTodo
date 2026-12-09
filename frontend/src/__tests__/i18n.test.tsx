@@ -417,7 +417,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("zh-CN");
   });
 
-  it("dynamically re-renders structured notifications when switching zh-CN <-> en and falls back for legacy notifications", async () => {
+  it("filters notifications by read status and localizes both views", async () => {
     const user = userEvent.setup();
     const notifications: NotificationDto[] = [
       {
@@ -482,7 +482,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       },
     ];
 
-    function NotificationHarness() {
+    function NotificationHarness({ items }: { items: NotificationDto[] }) {
       const { toggleLocale } = useI18n();
       return (
         <>
@@ -491,8 +491,8 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
           </button>
           <NotificationCenter
             open
-            notifications={notifications}
-            unreadCount={2}
+            notifications={items}
+            unreadCount={items.filter((item) => !item.isRead).length}
             desktopEnabled={false}
             desktopSupported={false}
             desktopPermission="unsupported"
@@ -507,18 +507,23 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       );
     }
 
-    render(
+    const { rerender } = render(
       <I18nProvider>
-        <NotificationHarness />
+        <NotificationHarness items={notifications} />
       </I18nProvider>,
     );
 
     // Simplified Chinese (default)
+    expect(screen.getByRole("button", { name: "未读消息", pressed: true })).toBeVisible();
     expect(screen.getByText("林晚 将一项任务指派给了你")).toBeInTheDocument();
     expect(screen.getByText("评审架构方案")).toBeInTheDocument();
-    expect(screen.getByText("提醒：发布 v2")).toBeInTheDocument();
-    expect(screen.getByText("任务「发布 v2」的提醒时间已到。")).toBeInTheDocument();
-    expect(screen.getByText("该查看「梳理需求清单」了。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "发布 v2" })).toBeInTheDocument();
+    expect(screen.getByText("提醒时间到了。")).toBeInTheDocument();
+    expect(screen.queryByText("Legacy stored title")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "已读消息", pressed: false }));
+    expect(screen.queryByRole("button", { name: "发布 v2" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "梳理需求清单" })).toBeInTheDocument();
     expect(screen.getByText("Legacy stored title")).toBeInTheDocument();
     expect(screen.getByText("Legacy stored body")).toBeInTheDocument();
 
@@ -527,15 +532,25 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       screen.getByRole("button", { name: "Toggle Test Locale" }),
     );
 
-    expect(screen.getByText("林晚 assigned you a task")).toBeInTheDocument();
-    expect(screen.getByText("Reminder: 发布 v2")).toBeInTheDocument();
-    expect(screen.getByText('Reminder due for "发布 v2".')).toBeInTheDocument();
-    expect(
-      screen.getByText("Time to check on \"梳理需求清单\"."),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Read notifications", pressed: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "梳理需求清单" })).toBeInTheDocument();
+    expect(screen.getByText("Your reminder is due.")).toBeInTheDocument();
     // Legacy notification remains unchanged
     expect(screen.getByText("Legacy stored title")).toBeInTheDocument();
     expect(screen.getByText("Legacy stored body")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Unread notifications" }));
+    expect(screen.getByText("林晚 assigned you a task")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "发布 v2" })).toBeInTheDocument();
+
+    rerender(
+      <I18nProvider>
+        <NotificationHarness items={notifications.map((item) => ({ ...item, isRead: true }))} />
+      </I18nProvider>,
+    );
+    expect(screen.getByText("No unread notifications in this list")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Read notifications" }));
+    expect(screen.getByRole("button", { name: "发布 v2" })).toBeVisible();
   });
 
   it("formats due dates, relative times, and recurrence summaries in both zh-CN and en", () => {
@@ -1080,7 +1095,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     expect(screen.getByText("已存储的提醒标题")).toBeInTheDocument();
     expect(screen.getByText("已存储的原始提醒内容")).toBeInTheDocument();
-    expect(screen.queryByText(/该查看「发版检查」/)).not.toBeInTheDocument();
+    expect(screen.queryByText("提醒时间到了。")).not.toBeInTheDocument();
   });
 
   it("localizes non-JSON proxy 502 error messages in zh-CN without leaking raw statusText (I5)", async () => {
@@ -1115,8 +1130,9 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     });
   });
 
-  it("renders singular and plural English recurrence units in TaskInspector (I10)", () => {
+  it("renders singular and plural English recurrence units in TaskInspector (I10)", async () => {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, "en");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => okJson({ items: [] }));
 
     const baseProps = {
       user: ADMIN_USER_ZH,
@@ -1142,6 +1158,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
         />
       </I18nProvider>,
     );
+    await screen.findByText("No attachments yet");
     expect(screen.getByText("day")).toBeInTheDocument();
 
     rerender(

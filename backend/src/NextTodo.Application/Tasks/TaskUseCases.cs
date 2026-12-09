@@ -8,6 +8,8 @@ namespace NextTodo.Application.Tasks;
 
 public sealed class TaskUseCases(
     ITaskStore tasks,
+    ITaskAttachmentStore attachments,
+    IAttachmentFileStore attachmentFiles,
     IUserStore users,
     INotificationStore notifications,
     WorkspaceAccessService access,
@@ -565,9 +567,15 @@ public sealed class TaskUseCases(
             throw UseCaseException.Forbidden("FORBIDDEN", BackendMessages.CannotDeleteTask);
         }
 
+        var taskAttachments = await attachments.ListAsync(tid, cancellationToken);
         tasks.Remove(task);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
+
+        foreach (var attachment in taskAttachments)
+        {
+            attachmentFiles.TryDelete(attachment.StoragePath);
+        }
     }
 
     private async Task AddTaskAssignedNotificationAsync(

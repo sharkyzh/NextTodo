@@ -77,8 +77,29 @@ pnpm --dir frontend build
 pnpm --dir frontend test
 ```
 
+## 打包发布
+
+在仓库根目录运行以下命令，生成一份前端和后端生产产物。
+
+```powershell
+.\Publish.ps1
+```
+
+产物位于 `artifacts/publish/<时间戳>/`。每次成功发布都会生成一个新目录。构建失败时，`.pending-*` 目录会保留中间产物，便于排查。
+
+- `frontend/` 包含 Vite 构建的静态网站文件。部署时在同一站点将 `/api` 请求转发到后端。
+- `backend/` 包含 .NET Release 发布文件。在安装了 ASP.NET Core 11 运行时的主机上，进入该目录后执行 `dotnet NextTodo.Api.dll`。
+
 ## 生产环境配置
 
 1. 通过环境变量 `Jwt__SigningKey` 设置至少 32 字节的随机签名密钥。非开发环境启动时要求配置独立于开发环境的签名密钥。
 2. 设置 `Seed__EnableDemoData=false`，关闭演示数据初始化。
 3. 通过 `Cors__AllowedOrigins__0=https://your-domain.example` 设置允许访问 API 的前端来源，并使用 HTTPS，使登录 Cookie 带有 `Secure` 属性。
+
+### 附件目录和备份
+
+附件默认保存在后端内容根目录下的 `data/attachments/`，按 UTC 上传日期分目录。SQLite 保存附件信息和相对路径。生产环境可用 `Attachments__RootPath` 指向发布目录之外的持久化目录。相对路径以应用内容根为基准。每个数据库使用独立的附件目录，并授予后端进程读写权限。
+
+如果 `/api` 经过反向代理，请将请求体上限设为至少 11,000,000 字节，以容纳 10 MB 的文件和 multipart 表单数据。
+
+备份和恢复时使用同一时点的 SQLite 数据库和整个附件目录。可先停止后端再复制，或对两者取一致的存储快照。若使用文件复制，数据库旁仍存在的 SQLite WAL 文件也应随库保留。

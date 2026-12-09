@@ -272,6 +272,14 @@ export interface SubtaskDto {
   createdAt: string;
 }
 
+export interface TaskAttachmentDto {
+  id: string;
+  fileName: string;
+  sizeBytes: number;
+  createdAt: string;
+  canPreview: boolean;
+}
+
 export interface TaskAssigneeDto {
   userId: string;
   displayName: string;

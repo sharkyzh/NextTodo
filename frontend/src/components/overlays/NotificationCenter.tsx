@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Dialog as DialogPrimitive,
   VisuallyHidden,
@@ -79,6 +79,10 @@ export function NotificationCenter({
 }: NotificationCenterProps) {
   const { locale, t } = useI18n();
   const isDesktopViewport = useIsDesktop();
+  const [showRead, setShowRead] = useState(false);
+  const visibleNotifications = notifications.filter(
+    (item) => item.isRead === showRead,
+  );
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const isOpenRef = useRef(open);
@@ -255,20 +259,52 @@ export function NotificationCenter({
 
       <Separator />
 
+      <div
+        role="group"
+        aria-label={t("notifications.filterAria")}
+        className="mx-4 my-2 grid shrink-0 grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+      >
+        <Button
+          type="button"
+          variant={showRead ? "ghost" : "outline"}
+          size="sm"
+          aria-pressed={!showRead}
+          onClick={() => setShowRead(false)}
+        >
+          {t("notifications.filterUnread")}
+        </Button>
+        <Button
+          type="button"
+          variant={showRead ? "outline" : "ghost"}
+          size="sm"
+          aria-pressed={showRead}
+          onClick={() => setShowRead(true)}
+        >
+          {t("notifications.filterRead")}
+        </Button>
+      </div>
+
       {/* List */}
-      <div className="flex-1 divide-y divide-border overflow-y-auto">
-        {notifications.length === 0 ? (
+      <div
+        key={showRead ? "read" : "unread"}
+        className="min-h-0 flex-1 divide-y divide-border overflow-y-auto overscroll-contain"
+      >
+        {visibleNotifications.length === 0 ? (
           <div className="px-6 py-10 text-center">
             <Bell className="mx-auto mb-2 h-6 w-6 text-muted-foreground opacity-60" />
             <p className="text-xs font-medium text-foreground">
-              {t("notifications.emptyTitle")}
+              {t(
+                showRead ? "notifications.emptyReadTitle" : "notifications.emptyTitle",
+              )}
             </p>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              {t("notifications.emptyDesc")}
-            </p>
+            {!showRead && notifications.length === 0 && (
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {t("notifications.emptyDesc")}
+              </p>
+            )}
           </div>
         ) : (
-          notifications.map((item) => {
+          visibleNotifications.map((item) => {
             const Icon =
               item.type === "reminder_due" ? AlarmClock : UserCheck;
             const content = formatNotificationContent(item, t);
@@ -293,22 +329,28 @@ export function NotificationCenter({
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleJump(item)}
-                        className="text-left text-xs font-semibold text-foreground transition-colors hover:text-primary"
-                      >
-                        {content.title}
-                      </button>
-                      <span className="tabular-nums shrink-0 text-[10px] text-muted-foreground">
-                        {formatRelativeTime(item.createdAt, undefined, locale)}
-                      </span>
-                    </div>
+                    <div className="relative">
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleJump(item)}
+                          className={cn(
+                            "text-left text-xs font-semibold text-foreground transition-colors hover:text-primary",
+                            item.taskId &&
+                              "cursor-pointer after:absolute after:inset-0 after:rounded-sm focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring/50",
+                          )}
+                        >
+                          {content.title}
+                        </button>
+                        <span className="tabular-nums shrink-0 text-[10px] text-muted-foreground">
+                          {formatRelativeTime(item.createdAt, undefined, locale)}
+                        </span>
+                      </div>
 
-                    <p className="mt-0.5 text-xs text-text-secondary">
-                      {content.message}
-                    </p>
+                      <p className="mt-0.5 text-xs text-text-secondary">
+                        {content.message}
+                      </p>
+                    </div>
 
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       {item.taskId && (

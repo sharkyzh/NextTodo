@@ -96,10 +96,12 @@ import {
   getReminderPresetIso,
   getTodayEndOfDayIso,
   getTomorrowEndOfDayIso,
+  TASK_REMINDER_TIME_ZONE,
 } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
 import { getPriorityOptions, getStatusOptions } from "@/lib/taskMeta";
 import { cn } from "@/lib/utils";
+import { TaskAttachments } from "./TaskAttachments";
 
 export type { TaskDetailsPlacement, TaskDetailsWidth };
 
@@ -911,6 +913,8 @@ export function TaskInspector({
           </TabsContent>
         </Tabs>
 
+        <TaskAttachments key={`${task.workspaceId}/${task.id}`} workspaceId={task.workspaceId} taskId={task.id} canManage={canDelete} />
+
         {/* Subtasks Checklist */}
         <div>
           <div className="mb-2 flex items-center justify-between">
@@ -1138,6 +1142,7 @@ export function TaskInspector({
               id="inspector-remind"
               value={task.remindAt}
               defaultTime="09:00"
+              timeZone={TASK_REMINDER_TIME_ZONE}
               popoverAriaLabel={t("inspector.reminder")}
               onCommit={(iso) => void onPatchTask(task.id, { remindAt: iso })}
             />

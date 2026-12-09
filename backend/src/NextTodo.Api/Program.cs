@@ -37,6 +37,7 @@ builder.Services.AddScoped<InviteCodeGenerator>();
 builder.Services.AddScoped<ProjectUseCases>();
 builder.Services.AddScoped<TagUseCases>();
 builder.Services.AddScoped<TaskUseCases>();
+builder.Services.AddScoped<AttachmentUseCases>();
 builder.Services.AddScoped<SubtaskUseCases>();
 builder.Services.AddScoped<RecurrenceService>();
 builder.Services.AddScoped<NotificationUseCases>();

@@ -58,6 +58,13 @@ public static class DatabaseInitializer
             await db.Database.EnsureCreatedAsync(cancellationToken);
             await EnsureSchemaUpgradesAsync(db, cancellationToken);
 
+            if (scope.ServiceProvider.GetService<LocalAttachmentFileStore>() is { } attachmentFiles)
+            {
+                var referencedFiles = await db.TaskAttachments.Select(attachment => attachment.StoragePath).ToListAsync(cancellationToken);
+                var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+                attachmentFiles.CleanOrphans(referencedFiles.ToHashSet(pathComparer), cancellationToken);
+            }
+
             if (!isInMemory && !string.IsNullOrWhiteSpace(csb.DataSource))
             {
                 await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;", cancellationToken);
@@ -125,6 +132,19 @@ public static class DatabaseInitializer
         {
             await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Notifications" ADD COLUMN "HasDueAt" INTEGER NULL;""", ct);
         }
+
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS "TaskAttachments" (
+                "Id" TEXT NOT NULL PRIMARY KEY,
+                "TaskId" TEXT NOT NULL REFERENCES "Tasks" ("Id") ON DELETE CASCADE,
+                "FileName" TEXT NOT NULL,
+                "StoragePath" TEXT NOT NULL,
+                "SizeBytes" INTEGER NOT NULL,
+                "PreviewContentType" TEXT NULL,
+                "CreatedAt" TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS "IX_TaskAttachments_TaskId_CreatedAt" ON "TaskAttachments" ("TaskId", "CreatedAt");
+            """, ct);
 
         await transaction.CommitAsync(ct);
     }

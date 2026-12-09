@@ -37,6 +37,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
     }
 
     public string DatabasePath => _dbPath;
+    public string AttachmentRootPath => $"{_dbPath}.attachments";
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -47,6 +48,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Default"] = $"Data Source={_dbPath}",
+                ["Attachments:RootPath"] = AttachmentRootPath,
                 ["Jwt:SigningKey"] = "test-suite-jwt-signing-key-with-more-than-32-bytes-0123456789",
                 ["Reminders:EnableBackgroundScanner"] = "false",
                 ["Seed:EnableDemoData"] = _enableDemoSeed ? "true" : "false",
@@ -107,6 +109,18 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
                     // Best-effort cleanup of temporary test SQLite files.
                 }
             }
+        }
+
+        try
+        {
+            if (Directory.Exists(AttachmentRootPath))
+            {
+                Directory.Delete(AttachmentRootPath, recursive: true);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort cleanup of temporary attachment files.
         }
     }
 }

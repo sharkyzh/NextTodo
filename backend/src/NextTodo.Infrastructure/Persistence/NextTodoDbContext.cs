@@ -12,6 +12,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<Tag> Tags => Set<Tag>();
     public DbSet<TodoTask> Tasks => Set<TodoTask>();
+    public DbSet<TaskAttachment> TaskAttachments => Set<TaskAttachment>();
     public DbSet<Subtask> Subtasks => Set<Subtask>();
     public DbSet<TaskTag> TaskTags => Set<TaskTag>();
     public DbSet<Notification> Notifications => Set<Notification>();
@@ -132,6 +133,17 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
                 .WithMany()
                 .HasForeignKey(t => t.CreatedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<TaskAttachment>(entity =>
+        {
+            entity.ToTable("TaskAttachments");
+            entity.HasKey(attachment => attachment.Id);
+            entity.Property(attachment => attachment.FileName).IsRequired().HasMaxLength(255);
+            entity.Property(attachment => attachment.StoragePath).IsRequired().HasMaxLength(266);
+            entity.Property(attachment => attachment.PreviewContentType).HasMaxLength(32);
+            entity.HasIndex(attachment => new { attachment.TaskId, attachment.CreatedAt });
+            entity.HasOne<TodoTask>().WithMany().HasForeignKey(attachment => attachment.TaskId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Subtask>(entity =>
