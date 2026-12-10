@@ -87,6 +87,7 @@ interface SettingsPageProps {
   unreadNotifications?: number;
   onChangeThemeMode?: (mode: ThemeMode) => void;
   onChangeThemePalette?: (palette: ThemePalette) => void;
+  onChangeLiquidGlass?: (enabled: boolean) => void;
   onChangeListDensity?: (density: ListDensity) => void;
   onChangeDefaultView?: (view: DefaultSmartView) => void;
   onUpdateProfile?: (patch: UpdateProfileRequest) => Promise<UserDto>;
@@ -144,6 +145,7 @@ export function SettingsPage({
   unreadNotifications = 0,
   onChangeThemeMode,
   onChangeThemePalette,
+  onChangeLiquidGlass,
   onChangeListDensity,
   onChangeDefaultView,
   onUpdateProfile,
@@ -364,6 +366,7 @@ export function SettingsPage({
               onChangeLocale={onChangeLocale}
               onChangeThemeMode={onChangeThemeMode}
               onChangeThemePalette={onChangeThemePalette}
+              onChangeLiquidGlass={onChangeLiquidGlass}
             />
           )}
 

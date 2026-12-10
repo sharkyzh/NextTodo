@@ -34,6 +34,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
             entity.Property(u => u.Locale).IsRequired().HasMaxLength(16).HasDefaultValue("zh-CN");
             entity.Property(u => u.ThemeMode).IsRequired().HasMaxLength(16).HasDefaultValue("system");
             entity.Property(u => u.ThemePalette).IsRequired().HasMaxLength(16).HasDefaultValue("indigo");
+            entity.Property(u => u.LiquidGlassEnabled).HasDefaultValue(false);
             entity.Property(u => u.TaskDetailsPlacement).IsRequired().HasMaxLength(16).HasDefaultValue("center");
             entity.Property(u => u.TaskDetailsWidth).IsRequired().HasMaxLength(16).HasDefaultValue("wide");
             entity.Property(u => u.ListDensity).IsRequired().HasMaxLength(16).HasDefaultValue("comfortable");

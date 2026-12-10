@@ -50,7 +50,8 @@ public static class BackendMessages
 
     public static readonly BackendMessage AtLeastOnePreferenceRequired = new("请至少提供一项偏好设置。", "At least one preference is required.");
     public static readonly BackendMessage InvalidThemeMode = new("主题模式必须为 system、light 或 dark。", "Theme mode must be system, light, or dark.");
-    public static readonly BackendMessage InvalidThemePalette = new("主题配色必须为 indigo、teal、amber、rose 或 liquid-glass。", "Theme palette must be indigo, teal, amber, rose, or liquid-glass.");
+    public static readonly BackendMessage InvalidThemePalette = new("主题配色必须为 indigo、teal、amber 或 rose。", "Theme palette must be indigo, teal, amber, or rose.");
+    public static readonly BackendMessage InvalidLiquidGlassEnabled = new("液态玻璃开关必须为 true 或 false。", "Liquid Glass must be true or false.");
     public static readonly BackendMessage InvalidTaskDetailsPlacement = new("任务详情位置必须为 center 或 right。", "Task details placement must be center or right.");
     public static readonly BackendMessage InvalidTaskDetailsWidth = new("任务详情宽度必须为 standard 或 wide。", "Task details width must be standard or wide.");
     public static readonly BackendMessage InvalidListDensity = new("列表密度必须为 comfortable 或 compact。", "List density must be comfortable or compact.");

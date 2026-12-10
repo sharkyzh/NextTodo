@@ -24,12 +24,14 @@ public sealed class ContractWireFidelityTests
             var user = doc.RootElement.GetProperty("user");
             string[] expectedFields =
             [
-                "id", "email", "displayName", "avatarColor", "locale", "themeMode", "themePalette",
+                "id", "email", "displayName", "avatarColor", "locale", "themeMode", "themePalette", "liquidGlassEnabled",
                 "taskDetailsPlacement", "taskDetailsWidth", "listDensity", "defaultView", "createdAt"
             ];
             var properties = user.EnumerateObject().ToArray();
             Assert.Equal(expectedFields.Order(StringComparer.Ordinal), properties.Select(p => p.Name).Order(StringComparer.Ordinal));
-            Assert.All(properties, property => Assert.Equal(JsonValueKind.String, property.Value.ValueKind));
+            Assert.All(properties.Where(property => property.Name != "liquidGlassEnabled"),
+                property => Assert.Equal(JsonValueKind.String, property.Value.ValueKind));
+            Assert.False(user.GetProperty("liquidGlassEnabled").GetBoolean());
             Assert.Equal("zh-CN", user.GetProperty("locale").GetString());
             Assert.Equal("system", user.GetProperty("themeMode").GetString());
             Assert.Equal("indigo", user.GetProperty("themePalette").GetString());

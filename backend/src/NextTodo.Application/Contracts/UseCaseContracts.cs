@@ -16,6 +16,7 @@ public sealed record UserDto(
     string Locale,
     string ThemeMode,
     string ThemePalette,
+    bool LiquidGlassEnabled,
     string TaskDetailsPlacement,
     string TaskDetailsWidth,
     string ListDensity,
@@ -47,6 +48,7 @@ public sealed class UpdateUserPreferencesRequest
     public Optional<string?> Locale { get; set; }
     public Optional<string?> ThemeMode { get; set; }
     public Optional<string?> ThemePalette { get; set; }
+    public Optional<bool?> LiquidGlassEnabled { get; set; }
     public Optional<string?> TaskDetailsPlacement { get; set; }
     public Optional<string?> TaskDetailsWidth { get; set; }
     public Optional<string?> ListDensity { get; set; }

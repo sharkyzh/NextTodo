@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   DEFAULT_LOCALE,
-  DEFAULT_THEME_PALETTE,
   type AppLocale,
   type AuthResponse,
   type ChangePasswordRequest,
   type ThemeMode,
-  type ThemePalette,
   type UpdateProfileRequest,
   type UpdateUserPreferencesRequest,
   type UserDto,
@@ -69,6 +67,7 @@ const SYNCED_PREF_KEYS: readonly PrefKey[] = [
   "locale",
   "themeMode",
   "themePalette",
+  "liquidGlassEnabled",
   "taskDetailsPlacement",
   "taskDetailsWidth",
   "listDensity",
@@ -80,6 +79,7 @@ function createZeroPrefEditSeqs(): PrefEditSeqMap {
     locale: 0,
     themeMode: 0,
     themePalette: 0,
+    liquidGlassEnabled: 0,
     taskDetailsPlacement: 0,
     taskDetailsWidth: 0,
     listDensity: 0,
@@ -176,7 +176,7 @@ function formatLogoutErrorDescription(
 
 function AppContent() {
   const { locale, setLocale, t } = useI18n();
-  const { theme, palette, setTheme, setPalette, hydrateTheme } = useTheme();
+  const { theme, setTheme, setPalette, setLiquidGlass, hydrateTheme } = useTheme();
   const { pushToast } = useToast();
   const [bootstrapping, setBootstrapping] = useState(true);
   const [user, setUser] = useState<UserDto | null>(null);
@@ -198,11 +198,6 @@ function AppContent() {
   localeRef.current = locale;
   const themeModeRef = useRef<ThemeMode>(theme);
   themeModeRef.current = theme;
-  const paletteRef = useRef<ThemePalette>(palette);
-  paletteRef.current = palette;
-  const lastConfirmedClassicPaletteRef = useRef<ThemePalette>(
-    DEFAULT_THEME_PALETTE,
-  );
   const loggingOutRef = useRef(false);
   const confirmedPrefsRef = useRef<SyncedUserPreferences | null>(null);
   const desiredPrefsRef = useRef<SyncedUserPreferences | null>(null);
@@ -250,9 +245,12 @@ function AppContent() {
       if (patch.themePalette !== undefined) {
         setPalette(patch.themePalette);
       }
+      if (patch.liquidGlassEnabled !== undefined) {
+        setLiquidGlass(patch.liquidGlassEnabled);
+      }
       writeStoredWorkspacePreferences(patch);
     },
-    [setLocale, setTheme, setPalette],
+    [setLocale, setTheme, setPalette, setLiquidGlass],
   );
 
   const hasPendingDirtyPreferences = useCallback(() => {
@@ -287,7 +285,6 @@ function AppContent() {
     (expired: boolean) => {
       abortPendingPreferenceSync();
       confirmedPrefsRef.current = null;
-      lastConfirmedClassicPaletteRef.current = DEFAULT_THEME_PALETTE;
       userRef.current = null;
       setUser(null);
       setWorkspaces([]);
@@ -303,10 +300,6 @@ function AppContent() {
       const confirmed = extractUserPreferences(auth.user);
       confirmedPrefsRef.current = confirmed;
       desiredPrefsRef.current = { ...confirmed };
-      lastConfirmedClassicPaletteRef.current =
-        confirmed.themePalette !== "liquid-glass"
-          ? confirmed.themePalette
-          : DEFAULT_THEME_PALETTE;
 
       const normalizedUser: UserDto = { ...auth.user, ...confirmed };
       userRef.current = normalizedUser;
@@ -317,7 +310,11 @@ function AppContent() {
       localeRef.current = confirmed.locale;
       setLocale(confirmed.locale);
       themeModeRef.current = confirmed.themeMode;
-      hydrateTheme(confirmed.themeMode, confirmed.themePalette);
+      hydrateTheme(
+        confirmed.themeMode,
+        confirmed.themePalette,
+        confirmed.liquidGlassEnabled,
+      );
       writeStoredWorkspacePreferences(confirmed);
 
       const storedId = readStoredWorkspaceId();
@@ -435,9 +432,6 @@ function AppContent() {
 
           const confirmed = extractUserPreferences(updatedUser);
           confirmedPrefsRef.current = confirmed;
-          if (confirmed.themePalette !== "liquid-glass") {
-            lastConfirmedClassicPaletteRef.current = confirmed.themePalette;
-          }
 
           const serverAdoptPatch: UpdateUserPreferencesRequest = {};
           for (const key of SYNCED_PREF_KEYS) {
@@ -475,7 +469,7 @@ function AppContent() {
             applyLocalPreferences(serverAdoptPatch);
           }
 
-          // Merge ONLY the 7 preference fields onto existing user (never clobber profile fields)
+          // Merge confirmed and pending preferences onto the existing user.
           const nextPrefs: SyncedUserPreferences = {
             ...desiredPrefsRef.current,
           };
@@ -650,16 +644,9 @@ function AppContent() {
   }, [handleUpdatePreferences]);
 
   const handleToggleLiquidGlass = useCallback(() => {
-    const currentPalette =
-      desiredPrefsRef.current?.themePalette ??
-      confirmedPrefsRef.current?.themePalette ??
-      paletteRef.current;
-    handleUpdatePreferences({
-      themePalette:
-        currentPalette === "liquid-glass"
-          ? lastConfirmedClassicPaletteRef.current
-          : "liquid-glass",
-    });
+    const enabled = desiredPrefsRef.current?.liquidGlassEnabled
+      ?? userRef.current?.liquidGlassEnabled;
+    handleUpdatePreferences({ liquidGlassEnabled: !enabled });
   }, [handleUpdatePreferences]);
 
   const handleUserUpdated = useCallback((updatedUser: UserDto) => {

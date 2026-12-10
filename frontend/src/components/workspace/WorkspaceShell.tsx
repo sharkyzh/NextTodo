@@ -42,7 +42,6 @@ import {
   restoreFocusIfLost,
 } from "@/lib/focusRestore";
 import {
-  DEFAULT_THEME_PALETTE,
   getNextThemeMode,
   useTheme,
 } from "@/lib/theme";
@@ -247,8 +246,8 @@ interface WorkspaceShellProps {
   onUpdatePreferences?: (
     patch: UpdateUserPreferencesRequest,
   ) => boolean | void;
-  onCycleTheme?: () => void;
   onToggleLiquidGlass?: () => void;
+  onCycleTheme?: () => void;
   onUpdateProfile?: (patch: UpdateProfileRequest) => Promise<UserDto>;
   onChangePassword?: (body: ChangePasswordRequest) => Promise<void>;
   onUserUpdated?: (updatedUser: UserDto) => void;
@@ -267,15 +266,16 @@ export function WorkspaceShell({
   onChangeLocale,
   onToggleLocale,
   onUpdatePreferences,
-  onCycleTheme,
   onToggleLiquidGlass,
+  onCycleTheme,
   onUpdateProfile,
   onChangePassword,
   onUserUpdated,
   onLogout,
 }: WorkspaceShellProps) {
   const { locale, setLocale, toggleLocale, t } = useI18n();
-  const { theme, palette, setTheme, cycleTheme, setPalette } = useTheme();
+  const { theme, liquidGlassEnabled, setTheme, cycleTheme, setPalette, setLiquidGlass } =
+    useTheme();
   const { pushToast } = useToast();
   const isDesktopViewport = useIsDesktop();
   const isDesktopViewportRef = useRef(isDesktopViewport);
@@ -344,15 +344,6 @@ export function WorkspaceShell({
     [onUpdatePreferences, setTheme],
   );
 
-  const lastClassicPaletteRef = useRef<ThemePalette>(
-    palette !== "liquid-glass" ? palette : DEFAULT_THEME_PALETTE,
-  );
-  useEffect(() => {
-    if (palette !== "liquid-glass") {
-      lastClassicPaletteRef.current = palette;
-    }
-  }, [palette]);
-
   const handleThemePaletteChange = useCallback(
     (nextPalette: ThemePalette) => {
       if (onUpdatePreferences) {
@@ -364,17 +355,24 @@ export function WorkspaceShell({
     [onUpdatePreferences, setPalette],
   );
 
+  const handleLiquidGlassChange = useCallback(
+    (enabled: boolean) => {
+      if (onUpdatePreferences) {
+        onUpdatePreferences({ liquidGlassEnabled: enabled });
+      } else {
+        setLiquidGlass(enabled);
+      }
+    },
+    [onUpdatePreferences, setLiquidGlass],
+  );
+
   const handleToggleLiquidGlass = useCallback(() => {
     if (onToggleLiquidGlass) {
       onToggleLiquidGlass();
-      return;
+    } else {
+      handleLiquidGlassChange(!liquidGlassEnabled);
     }
-    handleThemePaletteChange(
-      palette === "liquid-glass"
-        ? lastClassicPaletteRef.current
-        : "liquid-glass",
-    );
-  }, [onToggleLiquidGlass, palette, handleThemePaletteChange]);
+  }, [onToggleLiquidGlass, handleLiquidGlassChange, liquidGlassEnabled]);
 
   const handleCycleTheme = useCallback(() => {
     if (onCycleTheme) {
@@ -2588,6 +2586,7 @@ export function WorkspaceShell({
             sidebarCollapsedDesktop={desktopSidebarCollapsed}
             onChangeThemeMode={handleThemeModeChange}
             onChangeThemePalette={handleThemePaletteChange}
+            onChangeLiquidGlass={handleLiquidGlassChange}
             onChangeTaskDetailsPlacement={handleTaskDetailsPlacementChange}
             onChangeTaskDetailsWidth={handleTaskDetailsWidthChange}
             onChangeListDensity={handleListDensityChange}
@@ -2683,7 +2682,7 @@ export function WorkspaceShell({
           handleChangeDisplayMode(displayMode === "list" ? "board" : "list");
         }}
         onCycleTheme={handleCycleTheme}
-        themePalette={palette}
+        liquidGlassEnabled={liquidGlassEnabled}
         onToggleLiquidGlass={handleToggleLiquidGlass}
         onToggleLanguage={handleLocaleToggle}
         onOpenSettings={() =>

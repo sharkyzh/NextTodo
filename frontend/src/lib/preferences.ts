@@ -32,6 +32,7 @@ export interface SyncedUserPreferences {
   locale: AppLocale;
   themeMode: ThemeMode;
   themePalette: ThemePalette;
+  liquidGlassEnabled: boolean;
   taskDetailsPlacement: TaskDetailsPlacement;
   taskDetailsWidth: TaskDetailsWidth;
   listDensity: ListDensity;
@@ -97,6 +98,7 @@ export function extractUserPreferences(
     themePalette: isThemePalette(user.themePalette)
       ? user.themePalette
       : DEFAULT_THEME_PALETTE,
+    liquidGlassEnabled: user.liquidGlassEnabled === true,
     taskDetailsPlacement: normalizeTaskDetailsPlacement(
       user.taskDetailsPlacement,
     ),
@@ -119,6 +121,9 @@ export function computePreferencesDelta(
   }
   if (desired.themePalette !== confirmed.themePalette) {
     delta.themePalette = desired.themePalette;
+  }
+  if (desired.liquidGlassEnabled !== confirmed.liquidGlassEnabled) {
+    delta.liquidGlassEnabled = desired.liquidGlassEnabled;
   }
   if (desired.taskDetailsPlacement !== confirmed.taskDetailsPlacement) {
     delta.taskDetailsPlacement = desired.taskDetailsPlacement;

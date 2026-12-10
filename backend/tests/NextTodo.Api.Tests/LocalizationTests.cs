@@ -363,10 +363,13 @@ public sealed class LocalizationTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task DatabaseInitializer_UpgradesLegacySchemaIdempotentlyAndPreservesRows(bool useSharedMemory, bool hasLocale)
+    [InlineData(false, false, null)]
+    [InlineData(true, false, null)]
+    [InlineData(false, true, null)]
+    [InlineData(false, true, "liquid-glass")]
+    [InlineData(true, true, "teal")]
+    public async Task DatabaseInitializer_UpgradesLegacySchemaIdempotentlyAndPreservesRows(
+        bool useSharedMemory, bool hasLocale, string? themePalette)
     {
         await using var factory = new TestWebApplicationFactory();
         var userId = Guid.NewGuid();
@@ -422,6 +425,17 @@ public sealed class LocalizationTests
             await command.ExecuteNonQueryAsync();
         }
 
+        if (themePalette is not null)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                ALTER TABLE "Users" ADD COLUMN "ThemePalette" TEXT NOT NULL DEFAULT 'indigo';
+                UPDATE "Users" SET "ThemePalette" = $themePalette;
+                """;
+            command.Parameters.AddWithValue("$themePalette", themePalette);
+            await command.ExecuteNonQueryAsync();
+        }
+
         var services = new ServiceCollection();
         if (useSharedMemory)
         {
@@ -449,7 +463,8 @@ public sealed class LocalizationTests
         Assert.Equal(createdAt, user.CreatedAt);
         Assert.Equal(hasLocale ? "en" : "zh-CN", user.Locale);
         Assert.Equal("system", user.ThemeMode);
-        Assert.Equal("indigo", user.ThemePalette);
+        Assert.Equal(themePalette is null or "liquid-glass" ? "indigo" : themePalette, user.ThemePalette);
+        Assert.Equal(themePalette == "liquid-glass", user.LiquidGlassEnabled);
         Assert.Equal("center", user.TaskDetailsPlacement);
         Assert.Equal("wide", user.TaskDetailsWidth);
         Assert.Equal("comfortable", user.ListDensity);

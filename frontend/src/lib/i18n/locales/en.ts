@@ -381,7 +381,7 @@ export const en: TranslationDictionary = {
   "settings.session.description": "Sign out of NextTodo on this device.",
   "settings.appearance.title": "Appearance & language",
   "settings.appearance.description":
-    "Customize display mode, color theme, and interface language.",
+    "Customize display mode, color theme, Liquid Glass, and interface language.",
   "settings.theme": "Display mode",
   "settings.themeDesc.system": "Match your system appearance",
   "settings.themeDesc.light": "Crisp, bright daylight surface",
@@ -391,9 +391,11 @@ export const en: TranslationDictionary = {
   "settings.palette.teal": "Teal",
   "settings.palette.amber": "Amber",
   "settings.palette.rose": "Rose",
-  "settings.palette.liquid-glass": "Liquid Glass",
   "settings.paletteScope":
-    "Display mode and color theme sync to your account across devices.",
+    "Display mode, color theme, and Liquid Glass sync across devices.",
+  "settings.liquidGlass": "Liquid Glass",
+  "settings.liquidGlassDescription":
+    "Add translucency to the sidebar, header, and dialogs using your current colors.",
   "settings.languageDesc.zhCN": "Simplified Chinese",
   "settings.languageDesc.en": "English",
   "settings.prefs.title": "Workspace preferences",
@@ -576,8 +578,8 @@ export const en: TranslationDictionary = {
   "palette.switchToList": "Switch to List View",
   "palette.shortcutV": "Shortcut: V",
   "palette.switchTheme": "Switch display mode (Light / Dark / System)",
-  "palette.enableLiquidGlass": "Switch to Liquid Glass theme",
-  "palette.disableLiquidGlass": "Exit Liquid Glass theme (Restore classic)",
+  "palette.enableLiquidGlass": "Enable Liquid Glass",
+  "palette.disableLiquidGlass": "Disable Liquid Glass",
   "palette.switchLanguageToEn": "Switch language (English)",
   "palette.switchLanguageToZh": "Switch language (简体中文)",
   "palette.openNotifications": "Open Notifications",

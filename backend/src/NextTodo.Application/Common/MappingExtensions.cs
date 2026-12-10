@@ -13,6 +13,7 @@ public static class MappingExtensions
         LocaleHelper.NormalizeStoredLocale(user.Locale),
         UserPreferenceHelper.NormalizeStoredThemeMode(user.ThemeMode),
         UserPreferenceHelper.NormalizeStoredThemePalette(user.ThemePalette),
+        user.LiquidGlassEnabled,
         UserPreferenceHelper.NormalizeStoredTaskDetailsPlacement(user.TaskDetailsPlacement),
         UserPreferenceHelper.NormalizeStoredTaskDetailsWidth(user.TaskDetailsWidth),
         UserPreferenceHelper.NormalizeStoredListDensity(user.ListDensity),

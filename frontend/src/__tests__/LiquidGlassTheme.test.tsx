@@ -17,6 +17,7 @@ import { AuthView } from "@/components/auth/AuthView";
 import { CommandPalette } from "@/components/overlays/CommandPalette";
 import { I18nProvider, LOCALE_STORAGE_KEY } from "@/lib/i18n";
 import {
+  LIQUID_GLASS_STORAGE_KEY,
   THEME_MODE_STORAGE_KEY,
   THEME_PALETTE_STORAGE_KEY,
   ThemeProvider,
@@ -31,6 +32,7 @@ const BASE_USER: UserDto = {
   locale: "zh-CN",
   themeMode: "light",
   themePalette: "indigo",
+  liquidGlassEnabled: false,
   taskDetailsPlacement: "center",
   taskDetailsWidth: "wide",
   listDensity: "comfortable",
@@ -120,13 +122,13 @@ function clearHash() {
   window.history.replaceState(null, "", `${pathname}${search}`);
 }
 
-describe("Apple Liquid Glass Theme (liquid-glass)", () => {
+describe("Liquid Glass appearance setting", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     clearHash();
   });
 
-  it("renders all 5 palette previews in Settings -> Appearance, selects liquid-glass, persists via PATCH /api/auth/me/preferences, and exposes full-site glass hooks", async () => {
+  it("syncs the glass switch separately from palette changes in Appearance", async () => {
     const user = userEvent.setup();
     const prefRequests: {
       body: Record<string, unknown>;
@@ -195,33 +197,45 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
       container.querySelector('[data-glass-surface="settings-pane"]'),
     ).not.toBeNull();
 
-    // All 5 palettes render independent previews including the bespoke Liquid Glass preview
+    const paletteOptions = within(screen.getByRole("group", { name: "主题配色" }));
+    expect(paletteOptions.getAllByRole("radio")).toHaveLength(4);
     for (const palette of THEME_PALETTES) {
       expect(
         container.querySelector(`[data-theme-palette="${palette}"]`),
       ).not.toBeNull();
     }
-    expect(
-      container.querySelector('[data-glass-preview="liquid-glass"]'),
-    ).not.toBeNull();
+    const glassSwitch = screen.getByRole("switch", { name: "液态玻璃" });
+    expect(glassSwitch).not.toBeChecked();
+    await user.click(glassSwitch);
 
-    // Select liquid-glass
-    const liquidGlassRadio = screen.getByRole("radio", { name: "液态玻璃" });
-    await user.click(liquidGlassRadio);
-
-    expect(liquidGlassRadio).toBeChecked();
-    expect(document.documentElement).toHaveAttribute(
-      "data-theme-palette",
-      "liquid-glass",
-    );
-    expect(window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe(
-      "liquid-glass",
-    );
+    expect(glassSwitch).toBeChecked();
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "indigo");
+    expect(window.localStorage.getItem(LIQUID_GLASS_STORAGE_KEY)).toBe("true");
 
     await waitFor(() => expect(prefRequests).toHaveLength(1));
-    expect(prefRequests[0].body).toEqual({ themePalette: "liquid-glass" });
+    expect(prefRequests[0].body).toEqual({ liquidGlassEnabled: true });
     expect(prefRequests[0].headers[API_CSRF_HEADER]).toBe(
       API_CSRF_HEADER_VALUE,
+    );
+
+    await user.click(screen.getByRole("radio", { name: "琥珀" }));
+    expect(glassSwitch).toBeChecked();
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "amber");
+    expect(window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe("amber");
+
+    await user.click(glassSwitch);
+    expect(glassSwitch).not.toBeChecked();
+    expect(document.documentElement).not.toHaveAttribute("data-liquid-glass");
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "amber");
+    expect(window.localStorage.getItem(LIQUID_GLASS_STORAGE_KEY)).toBe("false");
+    await waitFor(() =>
+      expect(prefRequests.map(({ body }) => body)).toEqual([
+        { liquidGlassEnabled: true },
+        { themePalette: "amber" },
+        { liquidGlassEnabled: false },
+      ]),
     );
   });
 
@@ -231,7 +245,8 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     let currentUser: UserDto = {
       ...BASE_USER,
       themeMode: "dark",
-      themePalette: "liquid-glass",
+      themePalette: "rose",
+      liquidGlassEnabled: true,
     };
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -263,13 +278,14 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
 
     expect(document.documentElement).toHaveClass("dark");
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
     expect(document.documentElement).toHaveAttribute(
       "data-theme-palette",
-      "liquid-glass",
+      "rose",
     );
     expect(window.localStorage.getItem(THEME_MODE_STORAGE_KEY)).toBe("dark");
     expect(window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe(
-      "liquid-glass",
+      "rose",
     );
 
     // Open Settings -> Appearance and switch to Light mode
@@ -279,20 +295,21 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     await user.click(screen.getByRole("menuitem", { name: "设置" }));
     await user.click(screen.getByRole("button", { name: "外观与语言" }));
 
-    expect(screen.getByRole("radio", { name: "液态玻璃" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "液态玻璃" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "深色" })).toBeChecked();
 
     await user.click(screen.getByRole("radio", { name: "浅色" }));
 
     expect(document.documentElement).not.toHaveClass("dark");
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
     expect(document.documentElement).toHaveAttribute(
       "data-theme-palette",
-      "liquid-glass",
+      "rose",
     );
     await waitFor(() => expect(prefBodies).toEqual([{ themeMode: "light" }]));
   });
 
-  it("toggles liquid-glass via CommandPalette (Ctrl+K), remembers and restores the previous classic palette (teal -> liquid-glass -> teal), and syncs via PATCH", async () => {
+  it("toggles glass from the command palette with teal selected", async () => {
     const user = userEvent.setup();
     const prefBodies: Record<string, unknown>[] = [];
     let currentUser: UserDto = {
@@ -337,45 +354,43 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     const palette1 = await screen.findByRole("dialog", { name: "命令面板" });
     await user.type(within(palette1).getByPlaceholderText(/搜索任务/), "毛玻璃");
     await user.click(
-      within(palette1).getByRole("option", { name: "切换为液态玻璃主题" }),
+      within(palette1).getByRole("option", { name: "开启液态玻璃" }),
     );
 
-    expect(document.documentElement).toHaveAttribute(
-      "data-theme-palette",
-      "liquid-glass",
-    );
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "teal");
     await waitFor(() =>
-      expect(prefBodies).toEqual([{ themePalette: "liquid-glass" }]),
+      expect(prefBodies).toEqual([{ liquidGlassEnabled: true }]),
     );
 
-    // 2. Open CommandPalette -> exit Liquid Glass -> restores previously active "teal"
     await user.keyboard("{Control>}k{/Control}");
     const palette2 = await screen.findByRole("dialog", { name: "命令面板" });
     await user.click(
       within(palette2).getByRole("option", {
-        name: "退出液态玻璃主题（恢复经典配色）",
+        name: "关闭液态玻璃",
       }),
     );
 
+    expect(document.documentElement).not.toHaveAttribute("data-liquid-glass");
     expect(document.documentElement).toHaveAttribute(
       "data-theme-palette",
       "teal",
     );
     await waitFor(() =>
       expect(prefBodies).toEqual([
-        { themePalette: "liquid-glass" },
-        { themePalette: "teal" },
+        { liquidGlassEnabled: true },
+        { liquidGlassEnabled: false },
       ]),
     );
   });
 
-  it("restores default indigo when starting on liquid-glass and rolls back cleanly when PATCH /api/auth/me/preferences fails", async () => {
+  it("rolls back the glass switch when saving fails and can retry", async () => {
     const user = userEvent.setup();
     let shouldFailPatch = true;
     const prefBodies: Record<string, unknown>[] = [];
     let currentUser: UserDto = {
       ...BASE_USER,
-      themePalette: "liquid-glass",
+      liquidGlassEnabled: true,
     };
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -416,39 +431,32 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
 
     render(<App />);
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
-    expect(document.documentElement).toHaveAttribute(
-      "data-theme-palette",
-      "liquid-glass",
-    );
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
 
     // 1. Attempt exit while server returns 500 -> rolls back to liquid-glass with error toast
     await user.keyboard("{Control>}k{/Control}");
     const paletteFail = await screen.findByRole("dialog", { name: "命令面板" });
     await user.click(
       within(paletteFail).getByRole("option", {
-        name: "退出液态玻璃主题（恢复经典配色）",
+        name: "关闭液态玻璃",
       }),
     );
 
     expect(await screen.findByText("无法保存偏好设置")).toBeInTheDocument();
-    expect(document.documentElement).toHaveAttribute(
-      "data-theme-palette",
-      "liquid-glass",
-    );
-    expect(window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe(
-      "liquid-glass",
-    );
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    expect(window.localStorage.getItem(LIQUID_GLASS_STORAGE_KEY)).toBe("true");
 
-    // 2. Retry when server succeeds -> restores default classic "indigo"
+    // Retry after the server recovers.
     shouldFailPatch = false;
     await user.keyboard("{Control>}k{/Control}");
     const paletteOk = await screen.findByRole("dialog", { name: "命令面板" });
     await user.click(
       within(paletteOk).getByRole("option", {
-        name: "退出液态玻璃主题（恢复经典配色）",
+        name: "关闭液态玻璃",
       }),
     );
 
+    expect(document.documentElement).not.toHaveAttribute("data-liquid-glass");
     expect(document.documentElement).toHaveAttribute(
       "data-theme-palette",
       "indigo",
@@ -458,8 +466,8 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     );
     await waitFor(() =>
       expect(prefBodies).toEqual([
-        { themePalette: "indigo" },
-        { themePalette: "indigo" },
+        { liquidGlassEnabled: false },
+        { liquidGlassEnabled: false },
       ]),
     );
   });
@@ -477,7 +485,7 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
           workspaceId={WORKSPACE.id}
           projects={[]}
           displayMode="list"
-          themePalette="indigo"
+          liquidGlassEnabled={false}
           onToggleLiquidGlass={onToggleLiquidGlass}
           onClose={vi.fn()}
           onSelectTask={vi.fn()}
@@ -494,13 +502,13 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     const searchInput = screen.getByPlaceholderText(/Search tasks/i);
     await user.type(searchInput, "frosted");
     const enableOptionEn = screen.getByRole("option", {
-      name: "Switch to Liquid Glass theme",
+      name: "Enable Liquid Glass",
     });
     expect(enableOptionEn).toBeInTheDocument();
     await user.click(enableOptionEn);
     expect(onToggleLiquidGlass).toHaveBeenCalledTimes(1);
 
-    // Active liquid-glass in English shows Exit action
+    // The active state exposes the disable action.
     rerender(
       <I18nProvider>
         <CommandPalette
@@ -508,7 +516,7 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
           workspaceId={WORKSPACE.id}
           projects={[]}
           displayMode="list"
-          themePalette="liquid-glass"
+          liquidGlassEnabled
           onToggleLiquidGlass={onToggleLiquidGlass}
           onClose={vi.fn()}
           onSelectTask={vi.fn()}
@@ -524,16 +532,15 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
 
     expect(
       screen.getByRole("option", {
-        name: "Exit Liquid Glass theme (Restore classic)",
+        name: "Disable Liquid Glass",
       }),
     ).toBeInTheDocument();
     unmount();
 
-    // English Settings Appearance palette label ("Liquid Glass")
-    let currentUserEn: UserDto = {
+    const currentUserEn: UserDto = {
       ...BASE_USER,
       locale: "en",
-      themePalette: "liquid-glass",
+      liquidGlassEnabled: true,
     };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
@@ -550,8 +557,8 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
 
     window.history.replaceState(null, "", "#/settings/appearance");
     const appEn = render(<App />);
-    const enRadio = await screen.findByRole("radio", { name: "Liquid Glass" });
-    expect(enRadio).toBeChecked();
+    const glassSwitch = await screen.findByRole("switch", { name: "Liquid Glass" });
+    expect(glassSwitch).toBeChecked();
     appEn.unmount();
 
     // AuthView renders root canvas and auth-card glass hooks
@@ -570,7 +577,7 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     ).not.toBeNull();
   });
 
-  it("preserves the remembered classic palette across workspace switches (teal -> liquid-glass -> switch workspace -> exit -> teal)", async () => {
+  it("preserves both appearance settings across workspace switches", async () => {
     const user = userEvent.setup();
     const prefBodies: Record<string, unknown>[] = [];
     let currentUser: UserDto = {
@@ -624,14 +631,11 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     await user.keyboard("{Control>}k{/Control}");
     const palette1 = await screen.findByRole("dialog", { name: "命令面板" });
     await user.click(
-      within(palette1).getByRole("option", { name: "切换为液态玻璃主题" }),
+      within(palette1).getByRole("option", { name: "开启液态玻璃" }),
     );
-    expect(document.documentElement).toHaveAttribute(
-      "data-theme-palette",
-      "liquid-glass",
-    );
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
     await waitFor(() =>
-      expect(prefBodies).toEqual([{ themePalette: "liquid-glass" }]),
+      expect(prefBodies).toEqual([{ liquidGlassEnabled: true }]),
     );
 
     // 2. Switch to Workspace B (causes WorkspaceShell to remount with new key)
@@ -644,29 +648,32 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
       await screen.findByRole("menuitem", { name: /协作产品组/ }),
     );
     expect(await screen.findByText(taskB.title)).toBeInTheDocument();
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "teal");
 
-    // 3. Exit Liquid Glass in Workspace B -> must restore "teal", NOT default "indigo"
+    // Disable the effect in Workspace B.
     await user.keyboard("{Control>}k{/Control}");
     const palette2 = await screen.findByRole("dialog", { name: "命令面板" });
     await user.click(
       within(palette2).getByRole("option", {
-        name: "退出液态玻璃主题（恢复经典配色）",
+        name: "关闭液态玻璃",
       }),
     );
 
+    expect(document.documentElement).not.toHaveAttribute("data-liquid-glass");
     expect(document.documentElement).toHaveAttribute(
       "data-theme-palette",
       "teal",
     );
     await waitFor(() =>
       expect(prefBodies).toEqual([
-        { themePalette: "liquid-glass" },
-        { themePalette: "teal" },
+        { liquidGlassEnabled: true },
+        { liquidGlassEnabled: false },
       ]),
     );
   });
 
-  it("does not pollute the remembered classic palette when an optimistic palette change PATCH fails and rolls back", async () => {
+  it("rolls back a failed palette change independently of the glass switch", async () => {
     const user = userEvent.setup();
     const prefBodies: Record<string, unknown>[] = [];
     let currentUser: UserDto = {
@@ -729,10 +736,10 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     await user.keyboard("{Control>}k{/Control}");
     const palette1 = await screen.findByRole("dialog", { name: "命令面板" });
     await user.click(
-      within(palette1).getByRole("option", { name: "切换为液态玻璃主题" }),
+      within(palette1).getByRole("option", { name: "开启液态玻璃" }),
     );
     await waitFor(() =>
-      expect(prefBodies).toEqual([{ themePalette: "liquid-glass" }]),
+      expect(prefBodies).toEqual([{ liquidGlassEnabled: true }]),
     );
 
     // 2. Open Settings -> Appearance and click "暮莓" (rose) while PATCH is delayed & will 500
@@ -750,23 +757,25 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
       "rose",
     );
 
-    // Release failing 500 response -> rolls back to confirmed "liquid-glass"
+    // Release the failed color update and verify the confirmed color and effect.
     releaseFailedRosePatch();
     expect(await screen.findByText("无法保存偏好设置")).toBeInTheDocument();
     await waitFor(() =>
       expect(document.documentElement).toHaveAttribute(
         "data-theme-palette",
-        "liquid-glass",
+        "teal",
       ),
     );
 
-    // 3. Return from Settings and exit Liquid Glass via Ctrl+K -> must submit confirmed "teal", NOT failed "rose"
+    expect(screen.getByRole("switch", { name: "液态玻璃" })).toBeChecked();
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+
     await user.click(screen.getByRole("button", { name: "返回任务" }));
     await user.keyboard("{Control>}k{/Control}");
     const palette2 = await screen.findByRole("dialog", { name: "命令面板" });
     await user.click(
       within(palette2).getByRole("option", {
-        name: "退出液态玻璃主题（恢复经典配色）",
+        name: "关闭液态玻璃",
       }),
     );
 
@@ -776,14 +785,14 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     );
     await waitFor(() =>
       expect(prefBodies).toEqual([
-        { themePalette: "liquid-glass" },
+        { liquidGlassEnabled: true },
         { themePalette: "rose" },
-        { themePalette: "teal" },
+        { liquidGlassEnabled: false },
       ]),
     );
   });
 
-  it("scopes --radius: 0.875rem to liquid-glass previews consistently, enforces accessibility rules in liquid-glass.css, and tags NotificationCenter overlay", async () => {
+  it("scopes glass styling, keeps accessibility fallbacks, and tags the notifications overlay", async () => {
     const user = userEvent.setup();
     let currentUser: UserDto = {
       ...BASE_USER,
@@ -834,25 +843,19 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
 
     // 1. Verify scoped --radius token in liquid-glass.css & accessibility contracts
     const scopedTokenBlockMatch = liquidGlassCss.match(
-      /:root\[data-theme-palette="liquid-glass"\],\s*\[data-theme-palette="liquid-glass"\]\[data-theme-palette\]\s*\{([\s\S]*?)\n\}/,
+      /:root\[data-liquid-glass\]\s*\{([\s\S]*?)\n\}/,
     );
     expect(scopedTokenBlockMatch).not.toBeNull();
     expect(scopedTokenBlockMatch?.[1]).toContain("--radius: 0.875rem;");
     expect(scopedTokenBlockMatch?.[1]).toContain(
-      "--glass-primary-gradient: linear-gradient(180deg, #0071e3 0%, #005dc4 100%);",
+      "180deg, var(--brand),",
     );
     expect(scopedTokenBlockMatch?.[1]).toContain(
-      "--glass-brand-badge-fg: #0058b3;",
+      "--glass-bg-active-pill-solid: var(--bg-active);",
     );
     expect(scopedTokenBlockMatch?.[1]).toContain(
-      "--glass-bg-active-pill-solid: #dcebff;",
+      "--glass-bg-selected-row-solid: var(--bg-active);",
     );
-    expect(scopedTokenBlockMatch?.[1]).toContain(
-      "--glass-bg-selected-row-solid: #e2efff;",
-    );
-
-    // Classic preview isolation still resets --radius to 0.5rem
-    expect(liquidGlassCss).toContain("--radius: 0.5rem;");
 
     // Unlayered keyboard focus-visible rings & pill button/brand badge selectors
     expect(liquidGlassCss).toContain(
@@ -918,36 +921,21 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     expect(reducedMotionBlock).toContain("[data-glass-button]");
     expect(reducedMotionBlock).toContain("animation: none;");
 
-    // 2. Verify miniature Liquid Glass preview renders under both classic "indigo" and active "liquid-glass" roots
     window.history.replaceState(null, "", "#/settings/appearance");
     const { container } = render(<App />);
 
-    const liquidGlassRadio = await screen.findByRole("radio", {
+    const glassSwitch = await screen.findByRole("switch", {
       name: "液态玻璃",
     });
-    expect(document.documentElement).toHaveAttribute(
-      "data-theme-palette",
-      "indigo",
-    );
-    const previewUnderClassic = container.querySelector(
-      '[data-theme-palette="liquid-glass"][data-glass-preview="liquid-glass"]',
-    );
-    expect(previewUnderClassic).not.toBeNull();
+    expect(document.documentElement).not.toHaveAttribute("data-liquid-glass");
 
     // Brand badge exposes data-variant="brand" for high-contrast Liquid Glass styling
     expect(
       container.querySelector('[data-slot="badge"][data-variant="brand"]'),
     ).not.toBeNull();
 
-    await user.click(liquidGlassRadio);
-    expect(document.documentElement).toHaveAttribute(
-      "data-theme-palette",
-      "liquid-glass",
-    );
-    const previewUnderGlass = container.querySelector(
-      '[data-theme-palette="liquid-glass"][data-glass-preview="liquid-glass"]',
-    );
-    expect(previewUnderGlass).not.toBeNull();
+    await user.click(glassSwitch);
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
 
     // 3. Return to workspace, verify TooltipTrigger-wrapped primary button keeps data-glass-button, and open NotificationCenter
     await user.click(screen.getByRole("button", { name: "返回任务" }));
@@ -966,5 +954,15 @@ describe("Apple Liquid Glass Theme (liquid-glass)", () => {
     expect(
       document.querySelector('[data-glass-surface="notification-overlay"]'),
     ).not.toBeNull();
+  });
+
+  it("migrates the old local palette to indigo with glass enabled before sign-in", () => {
+    window.localStorage.setItem(THEME_PALETTE_STORAGE_KEY, "liquid-glass");
+    render(<ThemeProvider><div /></ThemeProvider>);
+
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "indigo");
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    expect(window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe("indigo");
+    expect(window.localStorage.getItem(LIQUID_GLASS_STORAGE_KEY)).toBe("true");
   });
 });

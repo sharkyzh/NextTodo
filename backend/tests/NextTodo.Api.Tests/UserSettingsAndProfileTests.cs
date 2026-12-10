@@ -41,6 +41,11 @@ public sealed class UserSettingsAndProfileTests
         var afterPartial = registered.User with { ThemeMode = "dark" };
         Assert.Equal(afterPartial, await TestApiClient.ReadJsonAsync<UserDto>(partial));
 
+        using var glassOnly = await client.PatchJsonAsync(PreferencesPath, new { liquidGlassEnabled = true });
+        Assert.Equal(HttpStatusCode.OK, glassOnly.StatusCode);
+        var withGlass = afterPartial with { LiquidGlassEnabled = true };
+        Assert.Equal(withGlass, await TestApiClient.ReadJsonAsync<UserDto>(glassOnly));
+
         using var multiple = await client.PatchJsonAsync(PreferencesPath, new
         {
             locale = "en",
@@ -50,7 +55,7 @@ public sealed class UserSettingsAndProfileTests
             listDensity = "compact",
             defaultView = "all"
         });
-        var expected = afterPartial with
+        var expected = withGlass with
         {
             Locale = "en",
             ThemePalette = "teal",
@@ -65,6 +70,12 @@ public sealed class UserSettingsAndProfileTests
 
         var login = await factory.CreateApiClient().LoginAsync(AccountEmail, OriginalPassword);
         Assert.Equal(expected, login.User);
+
+        using var turnOff = await client.PatchJsonAsync(PreferencesPath, new { liquidGlassEnabled = false });
+        Assert.Equal(HttpStatusCode.OK, turnOff.StatusCode);
+        var withoutGlass = expected with { LiquidGlassEnabled = false };
+        Assert.Equal(withoutGlass, await TestApiClient.ReadJsonAsync<UserDto>(turnOff));
+        Assert.Equal(withoutGlass, await ReadMeAsync(client));
     }
 
     [Theory]
@@ -72,7 +83,6 @@ public sealed class UserSettingsAndProfileTests
     [InlineData("teal")]
     [InlineData("amber")]
     [InlineData("rose")]
-    [InlineData("liquid-glass")]
     public async Task Preferences_PatchThemePaletteReturnsAndPersistsExactValue(string themePalette)
     {
         await using var factory = new TestWebApplicationFactory();
@@ -91,24 +101,21 @@ public sealed class UserSettingsAndProfileTests
     }
 
     [Theory]
-    [InlineData("zh-CN", "主题配色必须为 indigo、teal、amber、rose 或 liquid-glass。")]
-    [InlineData(English, "Theme palette must be indigo, teal, amber, rose, or liquid-glass.")]
-    public async Task Preferences_RejectsInvalidLiquidGlassThemePaletteVariants(string locale, string expectedMessage)
+    [InlineData("zh-CN", "主题配色必须为 indigo、teal、amber 或 rose。")]
+    [InlineData(English, "Theme palette must be indigo, teal, amber, or rose.")]
+    public async Task Preferences_RejectsRetiredLiquidGlassPalette(string locale, string expectedMessage)
     {
         await using var factory = new TestWebApplicationFactory();
         var client = factory.CreateApiClient();
         var registered = await client.RegisterAsync(AccountEmail, OriginalPassword, OriginalName);
         client.Http.DefaultRequestHeaders.AcceptLanguage.ParseAdd(locale);
 
-        foreach (var themePalette in new[] { "LIQUID-GLASS", " liquid-glass ", "liquid_glass" })
-        {
-            using var rejected = await client.PatchJsonAsync(PreferencesPath, new { themePalette });
-            var error = await AssertErrorAsync(rejected, HttpStatusCode.BadRequest, "VALIDATION_ERROR");
-            Assert.NotNull(error.Details);
-            var detail = Assert.Single(error.Details);
-            Assert.Equal("themePalette", detail.Key);
-            Assert.Equal(expectedMessage, Assert.Single(detail.Value));
-        }
+        using var rejected = await client.PatchJsonAsync(PreferencesPath, new { themePalette = "liquid-glass" });
+        var error = await AssertErrorAsync(rejected, HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        Assert.NotNull(error.Details);
+        var detail = Assert.Single(error.Details);
+        Assert.Equal("themePalette", detail.Key);
+        Assert.Equal(expectedMessage, Assert.Single(detail.Value));
 
         Assert.Equal(registered.User, await ReadMeAsync(client));
     }
@@ -128,6 +135,7 @@ public sealed class UserSettingsAndProfileTests
                 "locale": "EN",
                 "themeMode": "Dark",
                 "themePalette": " teal ",
+                "liquidGlassEnabled": null,
                 "taskDetailsPlacement": null,
                 "taskDetailsWidth": "",
                 "listDensity": "dense",
@@ -138,6 +146,7 @@ public sealed class UserSettingsAndProfileTests
             ("locale", BackendMessages.InvalidLocale),
             ("themeMode", BackendMessages.InvalidThemeMode),
             ("themePalette", BackendMessages.InvalidThemePalette),
+            ("liquidGlassEnabled", BackendMessages.InvalidLiquidGlassEnabled),
             ("taskDetailsPlacement", BackendMessages.InvalidTaskDetailsPlacement),
             ("taskDetailsWidth", BackendMessages.InvalidTaskDetailsWidth),
             ("listDensity", BackendMessages.InvalidListDensity),
@@ -154,17 +163,20 @@ public sealed class UserSettingsAndProfileTests
         Assert.Equal(registered.User, await ReadMeAsync(client));
     }
 
-    [Fact]
-    public async Task Preferences_RejectNumericValuesWithoutCoercingThem()
+    [Theory]
+    [InlineData("""{"themeMode":1}""", "themeMode")]
+    [InlineData("""{"liquidGlassEnabled":1}""", "liquidGlassEnabled")]
+    [InlineData("""{"liquidGlassEnabled":"true"}""", "liquidGlassEnabled")]
+    public async Task Preferences_RejectWrongValueTypesWithoutCoercingThem(string json, string field)
     {
         await using var factory = new TestWebApplicationFactory();
         var client = factory.CreateApiClient();
         var registered = await client.RegisterAsync(AccountEmail, OriginalPassword, OriginalName);
 
-        using var rejected = await client.PatchJsonAsync(PreferencesPath, new { themeMode = 1 });
+        using var rejected = await client.PatchRawJsonAsync(PreferencesPath, json);
         var error = await AssertErrorAsync(rejected, HttpStatusCode.BadRequest, "VALIDATION_ERROR");
         Assert.NotNull(error.Details);
-        Assert.Equal("themeMode", Assert.Single(error.Details).Key);
+        Assert.Equal(field, Assert.Single(error.Details).Key);
         Assert.Equal(registered.User, await ReadMeAsync(client));
     }
 

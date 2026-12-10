@@ -39,10 +39,15 @@ public sealed class OptionalJsonConverterFactory : JsonConverterFactory
                 return new Optional<T>(default!);
             }
 
-            // Report the outer JSON property path for a string type mismatch.
+            // Report the outer JSON property path for primitive type mismatches.
             if (typeof(T) == typeof(string) && reader.TokenType != JsonTokenType.String)
             {
                 throw new JsonException("Expected a JSON string.");
+            }
+            if ((typeof(T) == typeof(bool) || typeof(T) == typeof(bool?))
+                && reader.TokenType is not (JsonTokenType.True or JsonTokenType.False))
+            {
+                throw new JsonException("Expected a JSON boolean.");
             }
 
             var value = JsonSerializer.Deserialize<T>(ref reader, options);

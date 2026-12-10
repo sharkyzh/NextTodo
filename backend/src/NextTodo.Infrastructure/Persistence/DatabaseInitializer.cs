@@ -102,6 +102,13 @@ public static class DatabaseInitializer
         {
             await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "ThemePalette" TEXT NOT NULL DEFAULT 'indigo';""", ct);
         }
+        if (!userColumns.Contains("LiquidGlassEnabled"))
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                ALTER TABLE "Users" ADD COLUMN "LiquidGlassEnabled" INTEGER NOT NULL DEFAULT 0;
+                UPDATE "Users" SET "LiquidGlassEnabled" = 1, "ThemePalette" = 'indigo' WHERE "ThemePalette" = 'liquid-glass';
+                """, ct);
+        }
         if (!userColumns.Contains("TaskDetailsPlacement"))
         {
             await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "TaskDetailsPlacement" TEXT NOT NULL DEFAULT 'center';""", ct);

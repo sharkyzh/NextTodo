@@ -21,6 +21,7 @@ const MOCK_AUTH_RESPONSE: AuthResponse = {
     locale: "zh-CN",
     themeMode: "system",
     themePalette: "indigo",
+    liquidGlassEnabled: false,
     taskDetailsPlacement: "center",
     taskDetailsWidth: "wide",
     listDensity: "comfortable",

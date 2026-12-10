@@ -24,15 +24,17 @@
           }
           storedMode = localStorage.getItem("nexttodo_theme");
           var storedPalette = localStorage.getItem("nexttodo_theme_palette");
-          if (
+          var storedGlass = localStorage.getItem("nexttodo_liquid_glass");
+          var glassEnabled = storedGlass === "true" || (
+            storedGlass !== "false" && storedPalette === "liquid-glass"
+          );
+          root.toggleAttribute("data-liquid-glass", glassEnabled);
+          root.dataset.themePalette = (
             storedPalette === "indigo" ||
             storedPalette === "teal" ||
             storedPalette === "amber" ||
-            storedPalette === "rose" ||
-            storedPalette === "liquid-glass"
-          ) {
-            root.dataset.themePalette = storedPalette;
-          }
+            storedPalette === "rose"
+          ) ? storedPalette : "indigo";
         } catch (e) {}
         var prefersDark =
           window.matchMedia &&

@@ -46,6 +46,7 @@ const BASE_USER: UserDto = {
   locale: "zh-CN",
   themeMode: "system",
   themePalette: "indigo",
+  liquidGlassEnabled: false,
   taskDetailsPlacement: "center",
   taskDetailsWidth: "wide",
   listDensity: "comfortable",

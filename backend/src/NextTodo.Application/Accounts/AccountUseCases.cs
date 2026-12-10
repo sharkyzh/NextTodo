@@ -170,7 +170,7 @@ public sealed class AccountUseCases(
     public async Task<UserDto> UpdatePreferencesAsync(
         Guid? userId, UpdateUserPreferencesRequest? request, CancellationToken cancellationToken)
     {
-        if (request is null || !(request.Locale.HasValue || request.ThemeMode.HasValue || request.ThemePalette.HasValue
+        if (request is null || !(request.Locale.HasValue || request.ThemeMode.HasValue || request.ThemePalette.HasValue || request.LiquidGlassEnabled.HasValue
             || request.TaskDetailsPlacement.HasValue || request.TaskDetailsWidth.HasValue
             || request.ListDensity.HasValue || request.DefaultView.HasValue))
         {
@@ -189,6 +189,10 @@ public sealed class AccountUseCases(
         if (request.ThemePalette.HasValue && !UserPreferenceHelper.TryNormalizeStrictThemePalette(request.ThemePalette.Value, out _))
         {
             InputValidation.AddError(errors, "themePalette", BackendMessages.InvalidThemePalette);
+        }
+        if (request.LiquidGlassEnabled.HasValue && request.LiquidGlassEnabled.Value is null)
+        {
+            InputValidation.AddError(errors, "liquidGlassEnabled", BackendMessages.InvalidLiquidGlassEnabled);
         }
         if (request.TaskDetailsPlacement.HasValue && !UserPreferenceHelper.TryNormalizeStrictTaskDetailsPlacement(request.TaskDetailsPlacement.Value, out _))
         {
@@ -221,6 +225,10 @@ public sealed class AccountUseCases(
         if (request.ThemePalette.HasValue)
         {
             user.ThemePalette = request.ThemePalette.Value!;
+        }
+        if (request.LiquidGlassEnabled.Value is { } liquidGlassEnabled)
+        {
+            user.LiquidGlassEnabled = liquidGlassEnabled;
         }
         if (request.TaskDetailsPlacement.HasValue)
         {

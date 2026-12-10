@@ -8,7 +8,9 @@ import {
 } from "@contracts/api";
 import { Check, Cloud, Monitor, Moon, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -17,46 +19,10 @@ interface AppearanceSectionProps {
   onChangeLocale: (locale: AppLocale) => void;
   onChangeThemeMode?: (mode: ThemeMode) => void;
   onChangeThemePalette?: (palette: ThemePalette) => void;
+  onChangeLiquidGlass?: (enabled: boolean) => void;
 }
 
 function ThemePalettePreview({ palette }: { palette: ThemePalette }) {
-  if (palette === "liquid-glass") {
-    return (
-      <span
-        aria-hidden="true"
-        data-theme-palette={palette}
-        data-glass-preview="liquid-glass"
-        className="flex h-14 gap-1.5 overflow-hidden rounded-lg border border-border p-1.5"
-      >
-        <span
-          data-glass-preview-sidebar=""
-          className="flex w-1/3 shrink-0 flex-col gap-1 rounded-md border p-1.5"
-        >
-          <span className="h-1.5 w-3/5 rounded-full bg-primary" />
-          <span className="h-1 w-full rounded-full bg-primary/25" />
-          <span className="h-1 w-4/5 rounded-full bg-foreground/20" />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <span
-            data-glass-preview-header=""
-            className="flex items-center justify-between gap-1.5 rounded-full border px-1.5 py-0.5"
-          >
-            <span className="h-1 w-2/5 rounded-full bg-foreground/30" />
-            <span className="h-1.5 w-3.5 rounded-full bg-primary" />
-          </span>
-          <span
-            data-glass-preview-card=""
-            className="h-2.5 rounded-md border"
-          />
-          <span
-            data-glass-preview-card=""
-            className="h-2.5 rounded-md border"
-          />
-        </span>
-      </span>
-    );
-  }
-
   return (
     <span
       aria-hidden="true"
@@ -90,9 +56,11 @@ export function AppearanceSection({
   onChangeLocale,
   onChangeThemeMode,
   onChangeThemePalette,
+  onChangeLiquidGlass,
 }: AppearanceSectionProps) {
   const { locale, t } = useI18n();
-  const { theme, setTheme, palette, setPalette } = useTheme();
+  const { theme, setTheme, palette, setPalette, liquidGlassEnabled, setLiquidGlass } =
+    useTheme();
 
   const handleSelectThemeMode = (next: ThemeMode) => {
     if (onChangeThemeMode) {
@@ -216,7 +184,7 @@ export function AppearanceSection({
           <legend className="text-sm font-semibold text-foreground">
             {t("settings.palette")}
           </legend>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {THEME_PALETTES.map((option) => {
               const selected = palette === option;
               const label = t(`settings.palette.${option}`);
@@ -269,6 +237,31 @@ export function AppearanceSection({
         <p id="settings-palette-scope" className="text-xs text-muted-foreground">
           {t("settings.paletteScope")}
         </p>
+      </div>
+
+      <Separator />
+
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          <Label
+            htmlFor="settings-liquid-glass"
+            className="cursor-pointer font-semibold"
+          >
+            {t("settings.liquidGlass")}
+          </Label>
+          <p
+            id="settings-liquid-glass-description"
+            className="text-xs text-muted-foreground"
+          >
+            {t("settings.liquidGlassDescription")}
+          </p>
+        </div>
+        <Switch
+          id="settings-liquid-glass"
+          aria-describedby="settings-liquid-glass-description"
+          checked={liquidGlassEnabled}
+          onCheckedChange={onChangeLiquidGlass ?? setLiquidGlass}
+        />
       </div>
 
       <Separator />

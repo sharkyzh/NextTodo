@@ -7,7 +7,7 @@ import { TaskInspector } from "@/components/tasks/TaskInspector";
 const now = "2026-12-09T00:00:00Z";
 const viewer: UserDto = {
   id: "user", email: "user@example.test", displayName: "Test User", avatarColor: "#4F46E5",
-  locale: "zh-CN", themeMode: "system", themePalette: "indigo", taskDetailsPlacement: "center",
+  locale: "zh-CN", themeMode: "system", themePalette: "indigo", liquidGlassEnabled: false, taskDetailsPlacement: "center",
   taskDetailsWidth: "wide", listDensity: "comfortable", defaultView: "today", createdAt: now,
 };
 const firstTask: TaskDto = {

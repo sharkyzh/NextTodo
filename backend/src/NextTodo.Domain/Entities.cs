@@ -9,6 +9,7 @@ public sealed class User
     public string Locale { get; set; } = "zh-CN";
     public string ThemeMode { get; set; } = "system";
     public string ThemePalette { get; set; } = "indigo";
+    public bool LiquidGlassEnabled { get; set; }
     public string TaskDetailsPlacement { get; set; } = "center";
     public string TaskDetailsWidth { get; set; } = "wide";
     public string ListDensity { get; set; } = "comfortable";

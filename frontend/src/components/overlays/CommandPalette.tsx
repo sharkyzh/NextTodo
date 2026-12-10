@@ -3,7 +3,6 @@ import type {
   ProjectDto,
   SmartView,
   TaskDto,
-  ThemePalette,
 } from "@contracts/api";
 import {
   Archive,
@@ -52,11 +51,11 @@ import {
 
 type CommandPaletteLiquidGlassProps =
   | {
-      themePalette: ThemePalette;
+      liquidGlassEnabled: boolean;
       onToggleLiquidGlass: () => void;
     }
   | {
-      themePalette?: undefined;
+      liquidGlassEnabled?: undefined;
       onToggleLiquidGlass?: undefined;
     };
 
@@ -139,7 +138,7 @@ export function CommandPalette({
   onQuickAddFocus,
   onToggleDisplayMode,
   onCycleTheme,
-  themePalette,
+  liquidGlassEnabled,
   onToggleLiquidGlass,
   onToggleLanguage,
   onOpenSettings,
@@ -334,7 +333,7 @@ export function CommandPalette({
               id: "action-liquid-glass",
               section: "actions" as const,
               title:
-                themePalette === "liquid-glass"
+                liquidGlassEnabled
                   ? t("palette.disableLiquidGlass")
                   : t("palette.enableLiquidGlass"),
               keywords:
@@ -432,7 +431,7 @@ export function CommandPalette({
     onQuickAdd,
     onToggleDisplayMode,
     onCycleTheme,
-    themePalette,
+    liquidGlassEnabled,
     onToggleLiquidGlass,
     onToggleLanguage,
     onOpenSettings,
