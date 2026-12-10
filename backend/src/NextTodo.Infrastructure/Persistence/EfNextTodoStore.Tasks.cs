@@ -10,49 +10,28 @@ internal sealed partial class EfNextTodoStore
     {
         var query = WithTaskGraph(_db.Tasks.AsNoTracking()).Where(task => task.WorkspaceId == filter.WorkspaceId);
 
-        if (filter.View is not null)
+        query = filter.View switch
         {
-            switch (filter.View.Value)
+            SmartView.Inbox => query.Where(t => t.ProjectId == null),
+            SmartView.Today => query.Where(t => t.DueAt != null && t.DueAt < filter.LocalTomorrowStartUtc),
+            SmartView.Upcoming => query.Where(t => t.DueAt != null && t.DueAt >= filter.LocalTomorrowStartUtc),
+            SmartView.Completed => FilterByArchiveStatus(query, filter.UtcNow, archived: false)
+                .Where(t => t.Status == TodoTaskStatus.Done),
+            SmartView.Archived => FilterByArchiveStatus(query, filter.UtcNow, archived: true),
+            _ => query
+        };
+
+        if (filter.View is not (SmartView.Completed or SmartView.Archived))
+        {
+            if (filter.Status is null && !filter.IncludeCompleted)
             {
-                case SmartView.Inbox:
-                    query = query.Where(t => t.ProjectId == null);
-                    if (filter.Status is null && !filter.IncludeCompleted)
-                    {
-                        query = query.Where(t => t.Status != TodoTaskStatus.Done);
-                    }
-                    break;
-
-                case SmartView.Today:
-                    query = query.Where(t => t.DueAt != null && t.DueAt < filter.LocalTomorrowStartUtc);
-                    if (filter.Status is null && !filter.IncludeCompleted)
-                    {
-                        query = query.Where(t => t.Status != TodoTaskStatus.Done);
-                    }
-                    break;
-
-                case SmartView.Upcoming:
-                    query = query.Where(t => t.DueAt != null && t.DueAt >= filter.LocalTomorrowStartUtc);
-                    if (filter.Status is null && !filter.IncludeCompleted)
-                    {
-                        query = query.Where(t => t.Status != TodoTaskStatus.Done);
-                    }
-                    break;
-
-                case SmartView.All:
-                    if (filter.Status is null && !filter.IncludeCompleted)
-                    {
-                        query = query.Where(t => t.Status != TodoTaskStatus.Done);
-                    }
-                    break;
-
-                case SmartView.Completed:
-                    query = query.Where(t => t.Status == TodoTaskStatus.Done);
-                    break;
+                query = query.Where(t => t.Status != TodoTaskStatus.Done);
             }
-        }
-        else if (filter.Status is null && !filter.IncludeCompleted)
-        {
-            query = query.Where(t => t.Status != TodoTaskStatus.Done);
+
+            else if (!filter.IncludeArchived)
+            {
+                query = FilterByArchiveStatus(query, filter.UtcNow, archived: false);
+            }
         }
 
         if (filter.ProjectId is not null)
@@ -104,7 +83,7 @@ internal sealed partial class EfNextTodoStore
 
         query = filter.View switch
         {
-            SmartView.Completed => query
+            SmartView.Completed or SmartView.Archived => query
                 .OrderByDescending(t => t.CompletedAt)
                 .ThenByDescending(t => t.UpdatedAt),
             SmartView.Upcoming => query
@@ -131,6 +110,16 @@ internal sealed partial class EfNextTodoStore
         }
 
         return tasks;
+    }
+
+    private static IQueryable<TodoTask> FilterByArchiveStatus(IQueryable<TodoTask> query, DateTime utcNow, bool archived)
+    {
+        var cutoffUtc = utcNow.AddDays(-TodoTask.AutoArchiveAfterDays);
+        return archived
+            ? query.Where(t => t.Status == TodoTaskStatus.Done
+                && (t.ManuallyArchivedAt != null || t.CompletedAt <= cutoffUtc))
+            : query.Where(t => t.Status != TodoTaskStatus.Done
+                || (t.ManuallyArchivedAt == null && (t.CompletedAt == null || t.CompletedAt > cutoffUtc)));
     }
 
     public Task<TodoTask?> FindTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken)

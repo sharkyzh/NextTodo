@@ -78,6 +78,8 @@ public sealed class Tag
 
 public sealed class TodoTask
 {
+    public const int AutoArchiveAfterDays = 30;
+
     public Guid Id { get; set; }
     public Guid WorkspaceId { get; set; }
     public Guid? ProjectId { get; set; }
@@ -96,6 +98,7 @@ public sealed class TodoTask
     public Guid? AssigneeId { get; set; }
     public Guid CreatedByUserId { get; set; }
     public DateTime? CompletedAt { get; set; }
+    public DateTime? ManuallyArchivedAt { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 
@@ -105,6 +108,9 @@ public sealed class TodoTask
     public User? CreatedByUser { get; set; }
     public ICollection<Subtask> Subtasks { get; set; } = [];
     public ICollection<TaskTag> TaskTags { get; set; } = [];
+
+    public bool IsArchived(DateTime utcNow) => Status == TodoTaskStatus.Done
+        && (ManuallyArchivedAt.HasValue || CompletedAt <= utcNow.AddDays(-AutoArchiveAfterDays));
 
     public bool ChangeStatus(TodoTaskStatus status, DateTime utcNow)
     {
@@ -125,6 +131,7 @@ public sealed class TodoTask
         if (wasCompleted)
         {
             CompletedAt = null;
+            ManuallyArchivedAt = null;
         }
 
         return false;

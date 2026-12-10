@@ -61,7 +61,7 @@ public static class MappingExtensions
         subtask.Position,
         subtask.CreatedAt);
 
-    public static TaskDto ToDto(this TodoTask task) => new(
+    public static TaskDto ToDto(this TodoTask task, DateTime utcNow) => new(
         task.Id,
         task.WorkspaceId,
         task.ProjectId,
@@ -87,6 +87,7 @@ public static class MappingExtensions
                 task.Assignee.Email),
         task.CreatedByUserId,
         task.CompletedAt,
+        task.IsArchived(utcNow),
         task.CreatedAt,
         task.UpdatedAt,
         task.TaskTags

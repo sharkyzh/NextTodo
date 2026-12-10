@@ -31,7 +31,7 @@ import type {
   WorkspaceSummaryCountsDto,
   WorkspaceSummaryDto,
 } from "@contracts/api";
-import { AlertCircle, RefreshCw } from "lucide-react";
+import { AlertCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "@/api/endpoints";
 import { getErrorMessage, isAbortError } from "@/api/client";
 import { formatNotificationContent, useI18n } from "@/lib/i18n";
@@ -59,6 +59,7 @@ import {
 import { isTypingTarget } from "@/lib/taskMeta";
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/ToastProvider";
 import {
   Sidebar,
@@ -428,6 +429,18 @@ export function WorkspaceShell({
   const [filters, setFilters] = useState<TaskFilters>({
     ...EMPTY_TASK_FILTERS,
   });
+  const [archiveSearch, setArchiveSearch] = useState("");
+  const [archiveSearchTerm, setArchiveSearchTerm] = useState("");
+
+  useEffect(() => {
+    const term = archiveSearch.trim();
+    if (!term) {
+      setArchiveSearchTerm("");
+      return;
+    }
+    const timeout = window.setTimeout(() => setArchiveSearchTerm(term), 250);
+    return () => window.clearTimeout(timeout);
+  }, [archiveSearch]);
 
   // Core workspace entities
   const [summary, setSummary] = useState<WorkspaceSummaryCountsDto | null>(null);
@@ -564,14 +577,20 @@ export function WorkspaceShell({
   }, [selectedTaskId, tasks, detachedSelectedTask]);
   const taskDetailsOpen = !settingsPageOpen && selectedTask !== null;
 
-  const isCompletedView =
-    navigation.kind === "view" && navigation.view === "completed";
+  const isArchivedView =
+    navigation.kind === "view" && navigation.view === "archived";
+  const isDoneView =
+    isArchivedView ||
+    (navigation.kind === "view" && navigation.view === "completed");
+  const effectiveDisplayMode = isArchivedView ? "list" : displayMode;
+  const activeArchiveSearch = isArchivedView ? archiveSearchTerm : "";
 
   const hasActiveFilters = Boolean(
     filters.assigneeId ||
       filters.priority ||
-      (!isCompletedView && filters.status) ||
-      filters.tagId,
+    (!isDoneView && filters.status) ||
+    filters.tagId ||
+    activeArchiveSearch,
   );
 
   const handleSelectNavigation = useCallback(
@@ -582,6 +601,7 @@ export function WorkspaceShell({
         setFilters((prev) =>
           prev.status &&
           (nextNav.view === "completed" ||
+            nextNav.view === "archived" ||
             (displayMode === "list" && prev.status === "done"))
             ? { ...prev, status: "" }
             : prev,
@@ -685,6 +705,7 @@ export function WorkspaceShell({
 
   const handleChangeDisplayMode = useCallback(
     (mode: DisplayMode) => {
+      if (isArchivedView) return;
       setDisplayMode(mode);
       try {
         window.localStorage.setItem(displayModeStorageKey, mode);
@@ -698,7 +719,7 @@ export function WorkspaceShell({
       }
       if (mode === "list") setBoardAddRequested(false);
     },
-    [displayModeStorageKey, navigation.kind],
+    [displayModeStorageKey, isArchivedView, navigation.kind],
   );
 
   const handleTaskDetailsPlacementChange = useCallback(
@@ -874,6 +895,8 @@ export function WorkspaceShell({
     setDisplayMode(readStoredDisplayMode(displayModeStorageKey));
     setBoardAddRequested(false);
     setFilters({ ...EMPTY_TASK_FILTERS });
+    setArchiveSearch("");
+    setArchiveSearchTerm("");
     setSelectedTaskId(null);
     setDetachedSelectedTask(null);
     seenReminderIdsRef.current = new Set();
@@ -955,11 +978,12 @@ export function WorkspaceShell({
 
   const buildTaskQuery = useCallback((): TaskQueryParams => {
     const query: TaskQueryParams = {
-      includeCompleted: displayMode === "board" ? true : undefined,
+      includeCompleted: effectiveDisplayMode === "board" ? true : undefined,
       assigneeId: filters.assigneeId || undefined,
       priority: filters.priority || undefined,
-      status: isCompletedView ? undefined : filters.status || undefined,
+      status: isDoneView ? undefined : filters.status || undefined,
       tagId: filters.tagId || undefined,
+      ...(activeArchiveSearch ? { q: activeArchiveSearch } : {}),
     };
     if (navigation.kind === "project") {
       query.projectId = navigation.projectId;
@@ -967,7 +991,7 @@ export function WorkspaceShell({
       query.view = navigation.view;
     }
     return query;
-  }, [displayMode, filters, isCompletedView, navigation]);
+  }, [activeArchiveSearch, effectiveDisplayMode, filters, isDoneView, navigation]);
 
   const refreshTasks = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -1095,6 +1119,10 @@ export function WorkspaceShell({
   }, [refreshTasks]);
 
   useEffect(() => {
+    if (isDoneView) void refreshCountsAndProjects();
+  }, [isDoneView, navigation, refreshCountsAndProjects]);
+
+  useEffect(() => {
     void pollNotifications();
     const interval = window.setInterval(() => {
       void pollNotifications();
@@ -1186,10 +1214,11 @@ export function WorkspaceShell({
   }, []);
 
   const focusNewTask = useCallback(() => {
+    if (isArchivedView) return;
     if (settingsPageOpen) {
       showTaskPage();
     }
-    if (isCompletedView) {
+    if (isDoneView) {
       handleSelectNavigation({ kind: "view", view: "inbox" });
       if (displayMode === "board") handleChangeDisplayMode("list");
     } else if (displayMode === "board") {
@@ -1201,7 +1230,8 @@ export function WorkspaceShell({
   }, [
     settingsPageOpen,
     showTaskPage,
-    isCompletedView,
+    isArchivedView,
+    isDoneView,
     handleSelectNavigation,
     displayMode,
     handleChangeDisplayMode,
@@ -1217,7 +1247,7 @@ export function WorkspaceShell({
       commandPaletteOpen ||
       settingsPageOpen ||
       displayMode !== "list" ||
-      isCompletedView
+      isDoneView
     ) {
       return;
     }
@@ -1229,7 +1259,7 @@ export function WorkspaceShell({
     commandPaletteOpen,
     settingsPageOpen,
     displayMode,
-    isCompletedView,
+    isDoneView,
     focusQuickAddInput,
   ]);
 
@@ -1354,6 +1384,7 @@ export function WorkspaceShell({
         "3": "upcoming",
         "4": "all",
         "5": "completed",
+        "6": "archived",
       };
       if (viewMap[key]) {
         e.preventDefault();
@@ -1661,6 +1692,35 @@ export function WorkspaceShell({
       rollbackOrRefetch,
       pushToast,
     ],
+  );
+
+  const refreshTasksRef = useRef(refreshTasks);
+  refreshTasksRef.current = refreshTasks;
+
+  const handleArchiveTask = useCallback(
+    async (taskId: string) => {
+      mutationSeqRef.current++;
+      try {
+        const updated = await api.tasks.archive(workspaceId, taskId);
+        if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+        syncUpdatedTaskLocally(updated);
+        if (selectedTaskIdRef.current === taskId) {
+          setDetachedSelectedTask(reconcileTaskWithCurrentUser(updated, userRef.current));
+        }
+        void refreshTasksRef.current({ silent: true });
+        void refreshCountsAndProjects();
+        pushToast({ title: tRef.current("workspace.taskArchived"), tone: "success" });
+      } catch (err) {
+        if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+          pushToast({
+            title: tRef.current("workspace.archiveTaskError"),
+            description: getErrorMessage(err),
+            tone: "error",
+          });
+        }
+      }
+    },
+    [workspaceId, syncUpdatedTaskLocally, refreshCountsAndProjects, pushToast],
   );
 
   const handleSnoozeTask = useCallback(
@@ -2376,7 +2436,7 @@ export function WorkspaceShell({
           <WorkspaceHeader
             navigation={navigation}
             activeProject={activeProject}
-            displayMode={displayMode}
+            displayMode={effectiveDisplayMode}
             filters={filters}
             members={members}
             tags={tags}
@@ -2413,11 +2473,25 @@ export function WorkspaceShell({
               </div>
             )}
 
-            {displayMode === "list" ? (
+            {effectiveDisplayMode === "list" ? (
               <div className="mx-auto max-w-4xl">
-                {!(
-                  navigation.kind === "view" && navigation.view === "completed"
-                ) && (
+                {isArchivedView && (
+                  <div className="relative mb-4 sm:max-w-sm">
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      type="search"
+                      value={archiveSearch}
+                      onChange={(event) => setArchiveSearch(event.target.value)}
+                      aria-label={t("taskList.archiveSearch")}
+                      placeholder={t("taskList.archiveSearch")}
+                      className="pl-9 max-md:h-11"
+                    />
+                  </div>
+                )}
+                {!isDoneView && (
                   <QuickAddBar
                     inputRef={quickAddRef}
                     navigation={navigation}
@@ -2439,10 +2513,14 @@ export function WorkspaceShell({
                   onChangeTaskStatus={(id, status) =>
                     void handlePatchTask(id, { status })
                   }
+                  onArchiveTask={handleArchiveTask}
                   onReorderTasks={(req, optimistic) =>
                     void handleReorderTasks(req, optimistic)
                   }
-                  onResetFilters={() => setFilters({ ...EMPTY_TASK_FILTERS })}
+                  onResetFilters={() => {
+                    setFilters({ ...EMPTY_TASK_FILTERS });
+                    if (isArchivedView) setArchiveSearch("");
+                  }}
                 />
               </div>
             ) : (
@@ -2544,6 +2622,7 @@ export function WorkspaceShell({
           members={members}
           onClose={() => setSelectedTaskId(null)}
           onPatchTask={handlePatchTask}
+          onArchiveTask={handleArchiveTask}
           onSnoozeTask={handleSnoozeTask}
           onDeleteTask={handleDeleteTask}
           onCreateSubtask={handleCreateSubtask}
@@ -2558,7 +2637,8 @@ export function WorkspaceShell({
         open={commandPaletteOpen}
         workspaceId={workspaceId}
         projects={projects}
-        displayMode={displayMode}
+        displayMode={effectiveDisplayMode}
+        archiveView={isArchivedView}
         returnFocusTo={() =>
           resolveFocusTarget([
             commandPaletteOpenerRef.current,

@@ -192,12 +192,17 @@ export const en: TranslationDictionary = {
   "taskList.loadingAria": "Loading tasks",
   "taskList.emptyFilteredTitle": "No tasks match your filters",
   "taskList.emptyCompletedTitle": "No completed tasks yet",
+  "taskList.emptyArchivedTitle": "No archived tasks yet",
   "taskList.emptyInboxTitle": "Inbox zero",
   "taskList.emptyDefaultTitle": "Clear horizon",
   "taskList.emptyFilteredDesc":
     "Try broadening or clearing your active filters.",
   "taskList.emptyCompletedDesc":
     "Check off tasks as you finish them to build your completed log.",
+  "taskList.emptyArchivedDesc": "Archive completed tasks manually, or let them archive automatically after 30 days.",
+  "taskList.archiveSearch": "Search archived tasks",
+  "taskList.completedOn": "Completed {date}",
+  "taskList.archiveAria": "Archive \"{title}\"",
   "taskList.emptyDefaultDesc":
     "Press N or use the quick-add bar above to capture your next task.",
   "taskList.resetFilters": "Reset filters",
@@ -290,6 +295,7 @@ export const en: TranslationDictionary = {
   "inspector.updatedAt": "Updated {time}",
   "inspector.confirmDelete": "Confirm delete",
   "inspector.deleteTask": "Delete task",
+  "inspector.archiveTask": "Archive task",
   "inspector.deleteDialogTitle": "Delete task",
   "inspector.deleteDialogDesc":
     "Are you sure you want to delete \"{title}\"? This action cannot be undone.",
@@ -615,6 +621,8 @@ export const en: TranslationDictionary = {
   "workspace.viewNext": "View next",
   "workspace.createTaskError": "Could not create task",
   "workspace.updateTaskError": "Could not update task",
+  "workspace.taskArchived": "Task archived",
+  "workspace.archiveTaskError": "Could not archive task",
   "workspace.reorderTasksError": "Could not reorder tasks",
   "workspace.snoozeTitle": "Reminder snoozed",
   "workspace.snoozeMinutes": "Snoozed for {minutes} minutes.",

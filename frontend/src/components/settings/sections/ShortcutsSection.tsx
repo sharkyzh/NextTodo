@@ -27,6 +27,7 @@ const SMART_VIEW_SHORTCUTS: readonly { view: SmartView; key: string }[] = [
   { view: "upcoming", key: "3" },
   { view: "all", key: "4" },
   { view: "completed", key: "5" },
+  { view: "archived", key: "6" },
 ];
 
 export function ShortcutsSection() {

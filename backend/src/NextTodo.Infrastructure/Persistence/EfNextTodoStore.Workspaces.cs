@@ -109,7 +109,7 @@ internal sealed partial class EfNextTodoStore
 
         var allOpenCount = await openTasks.CountAsync(cancellationToken);
 
-        var completedCount = await workspaceTasks.CountAsync(
+        var completedCount = await FilterByArchiveStatus(workspaceTasks, utcNow, archived: false).CountAsync(
             t => t.Status == TodoTaskStatus.Done,
             cancellationToken);
 

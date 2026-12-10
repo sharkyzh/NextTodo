@@ -1,11 +1,178 @@
 using System.Net;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Application.Contracts;
 using NextTodo.Domain;
+using NextTodo.Infrastructure.Persistence;
 
 namespace NextTodo.Api.Tests;
 
 public sealed class TasksAndViewsTests
 {
+    [Fact]
+    public async Task CompletedTask_CanBeArchivedEarly_AfterUpgradingAnExistingDatabase()
+    {
+        const string email = "manual-archive@team.dev";
+        const string password = "ArchiveTest123!";
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
+        TaskDto completed;
+        TaskDto open;
+        await using (var firstHost = factory.WithWebHostBuilder(_ => { }))
+        {
+            var client = new TestApiClient(firstHost.CreateClient());
+            var auth = await client.RegisterAsync(email, password, "Archive Admin");
+            var path = $"/api/workspaces/{auth.Workspaces[0].Id}/tasks";
+            completed = await TestApiClient.ReadJsonAsync<TaskDto>(await client.PostJsonAsync(path,
+                new { title = "Manual archive checklist", status = "done" }));
+            open = await TestApiClient.ReadJsonAsync<TaskDto>(await client.PostJsonAsync(path,
+                new { title = "Still open" }));
+        }
+
+        await using (var connection = new SqliteConnection($"Data Source={factory.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """ALTER TABLE "Tasks" DROP COLUMN "ManuallyArchivedAt";""";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var admin = factory.CreateApiClient();
+        await admin.LoginAsync(email, password);
+        var outsider = factory.CreateApiClient();
+        await outsider.RegisterAsync("manual-archive-outsider@team.dev", password, "Other User");
+        var workspacePath = $"/api/workspaces/{completed.WorkspaceId}";
+        var taskPath = $"{workspacePath}/tasks/{completed.Id}";
+        var beforeArchive = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.GetAsync(taskPath));
+        Assert.False(beforeArchive.IsArchived);
+        Assert.Equal(completed.CompletedAt, beforeArchive.CompletedAt);
+        Assert.Equal(HttpStatusCode.Forbidden, (await outsider.PostEmptyAsync($"{taskPath}/archive")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await admin.PostEmptyAsync($"{workspacePath}/tasks/{open.Id}/archive")).StatusCode);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var archived = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostEmptyAsync($"{taskPath}/archive"));
+        Assert.True(archived.IsArchived);
+        Assert.Equal(TodoTaskStatus.Done, archived.Status);
+        Assert.Equal(completed.CompletedAt, archived.CompletedAt);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var archivedAgain = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostEmptyAsync($"{taskPath}/archive"));
+        Assert.Equal(archived.UpdatedAt, archivedAgain.UpdatedAt);
+
+        var summary = await TestApiClient.ReadJsonAsync<WorkspaceSummaryCountsDto>(await admin.GetAsync($"{workspacePath}/summary"));
+        Assert.Equal(0, summary.CompletedCount);
+        var completedList = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
+            await admin.GetAsync($"{workspacePath}/tasks?view=completed"));
+        Assert.Empty(completedList.Items);
+        var archiveList = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
+            await admin.GetAsync($"{workspacePath}/tasks?view=archived&q=checklist"));
+        Assert.Equal(completed.Id, Assert.Single(archiveList.Items).Id);
+
+        await TestApiClient.ReadJsonAsync<TaskMutationResponse>(await admin.PatchJsonAsync(taskPath, new { status = "todo" }));
+        var recompleted = await TestApiClient.ReadJsonAsync<TaskMutationResponse>(
+            await admin.PatchJsonAsync(taskPath, new { status = "done" }));
+        Assert.False(recompleted.Task.IsArchived);
+        Assert.Equal(clock.GetUtcNow().UtcDateTime, recompleted.Task.CompletedAt);
+    }
+
+    [Fact]
+    public async Task CompletedTasks_ArchiveAtThirtyDays_AndCanBeSearchedEditedAndReopened()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var clock = new FakeTimeProvider(now);
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
+        var admin = factory.CreateApiClient();
+        var outsider = factory.CreateApiClient();
+        var auth = await admin.RegisterAsync("archive@team.dev", "ArchiveTest123!", "Archive Admin");
+        await outsider.RegisterAsync("outside-archive@team.dev", "ArchiveTest123!", "Other User");
+        var workspacePath = $"/api/workspaces/{auth.Workspaces[0].Id}";
+        var taskPath = $"{workspacePath}/tasks";
+        var project = await TestApiClient.ReadJsonAsync<ProjectDto>(
+            await admin.PostJsonAsync($"{workspacePath}/projects", new { name = "Release", color = "#4F46E5" }));
+        var tag = await TestApiClient.ReadJsonAsync<TagDto>(
+            await admin.PostJsonAsync($"{workspacePath}/tags", new { name = "release", color = "#10B981" }));
+
+        var boundary = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostJsonAsync(taskPath, new
+        {
+            title = "Release checklist",
+            status = "done",
+            projectId = project.Id,
+            priority = "high",
+            assigneeId = auth.User.Id,
+            tagIds = new[] { tag.Id }
+        }));
+        (await admin.PostJsonAsync($"{taskPath}/{boundary.Id}/subtasks", new { title = "复查发布记录" }))
+            .EnsureSuccessStatusCode();
+        var older = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostJsonAsync(taskPath, new
+        {
+            title = "Older release",
+            description = "归档后复查发布记录",
+            status = "done",
+            projectId = project.Id
+        }));
+        var legacy = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostJsonAsync(taskPath, new
+        {
+            title = "Legacy completion",
+            status = "done",
+            projectId = project.Id
+        }));
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+            (await db.Tasks.FindAsync(boundary.Id))!.CompletedAt = now.UtcDateTime.AddDays(-30);
+            (await db.Tasks.FindAsync(older.Id))!.CompletedAt = now.UtcDateTime.AddDays(-40);
+            (await db.Tasks.FindAsync(legacy.Id))!.CompletedAt = null;
+            await db.SaveChangesAsync();
+        }
+
+        async Task<Guid[]> ListIdsAsync(string query)
+        {
+            var response = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
+                await admin.GetAsync($"{taskPath}?{query}"));
+            return response.Items.Select(task => task.Id).ToArray();
+        }
+
+        clock.SetUtcNow(now.AddSeconds(-1));
+        Assert.Equal([older.Id], await ListIdsAsync("view=archived"));
+        Assert.Equal([boundary.Id, legacy.Id], await ListIdsAsync("view=completed"));
+
+        clock.SetUtcNow(now);
+        Assert.Equal([boundary.Id, older.Id], await ListIdsAsync("view=archived"));
+        Assert.Equal([legacy.Id], await ListIdsAsync("view=completed&includeArchived=true"));
+        Assert.Equal([legacy.Id], await ListIdsAsync("view=all&includeCompleted=true"));
+        Assert.Equal([legacy.Id], await ListIdsAsync($"projectId={project.Id}&includeCompleted=true"));
+        Assert.Equal([legacy.Id], await ListIdsAsync($"projectId={project.Id}&status=done"));
+        var summary = await TestApiClient.ReadJsonAsync<WorkspaceSummaryCountsDto>(
+            await admin.GetAsync($"{workspacePath}/summary"));
+        Assert.Equal(1, summary.CompletedCount);
+
+        var keyword = Uri.EscapeDataString("复查发布记录");
+        var archiveSearch = $"view=archived&q={keyword}&assigneeId=me&priority=high&tagId={tag.Id}";
+        Assert.Equal([boundary.Id], await ListIdsAsync(archiveSearch));
+        Assert.Empty(await ListIdsAsync($"q={keyword}&includeCompleted=true"));
+        var searchResults = await ListIdsAsync($"q={keyword}&includeCompleted=true&includeArchived=true");
+        Assert.Equal(new[] { boundary.Id, older.Id }.Order(), searchResults.Order());
+        Assert.Equal(HttpStatusCode.Forbidden, (await outsider.GetAsync($"{taskPath}?{archiveSearch}")).StatusCode);
+
+        var taskDetailPath = $"{taskPath}/{boundary.Id}";
+        var edited = await TestApiClient.ReadJsonAsync<TaskMutationResponse>(
+            await admin.PatchJsonAsync(taskDetailPath, new { title = "Updated checklist" }));
+        Assert.Equal(now.UtcDateTime.AddDays(-30), edited.Task.CompletedAt);
+        Assert.Equal([boundary.Id], await ListIdsAsync(archiveSearch));
+
+        (await admin.PatchJsonAsync(taskDetailPath, new { status = "todo" })).EnsureSuccessStatusCode();
+        Assert.Equal([older.Id], await ListIdsAsync("view=archived"));
+        Assert.Equal([boundary.Id], await ListIdsAsync("view=all"));
+
+        var recompleted = await TestApiClient.ReadJsonAsync<TaskMutationResponse>(
+            await admin.PatchJsonAsync(taskDetailPath, new { status = "done" }));
+        Assert.Equal(now.UtcDateTime, recompleted.Task.CompletedAt);
+        Assert.Equal([boundary.Id, legacy.Id], await ListIdsAsync("view=completed"));
+        Assert.Equal([older.Id], await ListIdsAsync("view=archived"));
+    }
+
     [Fact]
     public async Task TaskPatch_DistinguishesOmittedVsExplicitNull_AndValidatesForeignReferences()
     {

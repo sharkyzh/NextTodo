@@ -202,6 +202,7 @@ public sealed record TaskDto(
     TaskAssigneeDto? Assignee,
     Guid CreatedByUserId,
     DateTime? CompletedAt,
+    bool IsArchived,
     DateTime CreatedAt,
     DateTime UpdatedAt,
     IReadOnlyList<TagDto> Tags,

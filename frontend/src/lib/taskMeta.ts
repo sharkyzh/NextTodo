@@ -207,8 +207,14 @@ const SMART_VIEW_LOCALIZED: Record<
     completed: {
       label: "已完成",
       sidebarLabel: "已完成",
-      description: "已完成的工作记录，随时可回顾查看。",
+      description: "任务完成满 30 天后会自动归档。",
       shortcut: "5",
+    },
+    archived: {
+      label: "已归档",
+      sidebarLabel: "已归档",
+      description: "查找手动归档及完成满 30 天后自动归档的任务。",
+      shortcut: "6",
     },
   },
   en: {
@@ -239,8 +245,14 @@ const SMART_VIEW_LOCALIZED: Record<
     completed: {
       label: "Completed",
       sidebarLabel: "Completed",
-      description: "Finished work preserved for review and history.",
+      description: "Tasks are automatically archived 30 days after completion.",
       shortcut: "5",
+    },
+    archived: {
+      label: "Archived",
+      sidebarLabel: "Archived",
+      description: "Find manually and automatically archived tasks.",
+      shortcut: "6",
     },
   },
 };

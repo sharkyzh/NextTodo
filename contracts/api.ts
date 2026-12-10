@@ -71,7 +71,7 @@ export type WorkspaceRole = "admin" | "member";
 export type TaskStatus = "todo" | "in_progress" | "done";
 export type TaskPriority = "none" | "low" | "medium" | "high" | "urgent";
 export type RecurrenceRule = "none" | "daily" | "weekly" | "monthly";
-export type SmartView = "inbox" | "today" | "upcoming" | "all" | "completed";
+export type SmartView = "inbox" | "today" | "upcoming" | "all" | "completed" | "archived";
 export type NotificationType = "reminder_due" | "task_assigned";
 
 export interface ApiErrorBody {
@@ -307,6 +307,7 @@ export interface TaskDto {
   assignee: TaskAssigneeDto | null;
   createdByUserId: string;
   completedAt: string | null;
+  isArchived?: boolean;
   createdAt: string;
   updatedAt: string;
   tags: TagDto[];
@@ -326,6 +327,7 @@ export interface TaskQueryParams {
   tzOffsetMinutes?: number;
   /** When true, includes done tasks alongside open tasks (used by Kanban Board view). */
   includeCompleted?: boolean;
+  includeArchived?: boolean;
 }
 
 export interface CreateTaskRequest {

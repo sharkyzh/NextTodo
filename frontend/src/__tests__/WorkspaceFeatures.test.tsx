@@ -418,6 +418,161 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     ).toBeVisible();
   });
 
+  it("manually archives completed tasks from the list and details", async () => {
+    const user = userEvent.setup();
+    const first: TaskDto = {
+      ...RECURRING_TASK,
+      title: "列表归档用例",
+      status: "done",
+      completedAt: "2026-12-01T10:00:00Z",
+      isArchived: false,
+    };
+    const second: TaskDto = { ...first, id: "t-detail", title: "详情归档用例" };
+    const taskById = new Map([first, second].map((task) => [task.id, task]));
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname, searchParams } = new URL(String(input), window.location.origin);
+      const pending = [...taskById.values()].filter((task) => !task.isArchived);
+      if (pathname.endsWith("/summary")) return okJson({ ...SUMMARY, completedCount: pending.length });
+      if (pathname.endsWith("/archive") && init?.method === "POST") {
+        const taskId = pathname.split("/").at(-2)!;
+        const updated = { ...taskById.get(taskId)!, isArchived: true };
+        taskById.set(taskId, updated);
+        return okJson(updated);
+      }
+      if (pathname.endsWith("/tasks")) {
+        const view = searchParams.get("view");
+        const items = view === "archived"
+          ? [...taskById.values()].filter((task) => task.isArchived)
+          : view === "completed" ? pending : [];
+        return okJson({ items });
+      }
+      return okJson({ items: [], unreadCount: 0 });
+    });
+
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceShell
+            user={ADMIN_USER}
+            workspaces={[ADMIN_WORKSPACE]}
+            activeWorkspace={ADMIN_WORKSPACE}
+            onSelectWorkspace={vi.fn()}
+            onWorkspaceUpdated={vi.fn()}
+            onWorkspaceCreatedOrJoined={vi.fn()}
+            onLeftWorkspace={vi.fn()}
+            onLogout={vi.fn()}
+          />
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: /^已完成/ }));
+    await user.click(await screen.findByRole("button", { name: "归档「列表归档用例」" }));
+    await waitFor(() => expect(screen.queryByTestId(`task-row-${first.id}`)).not.toBeInTheDocument());
+
+    await user.click(await screen.findByRole("button", { name: /^详情归档用例/ }));
+    const details = within(await screen.findByRole("dialog", { name: "任务详情面板" }));
+    await user.click(details.getByRole("button", { name: "归档任务" }));
+    await waitFor(() => expect(details.queryByRole("button", { name: "归档任务" })).not.toBeInTheDocument());
+    expect(details.getByRole("textbox", { name: "任务标题" })).toHaveValue(second.title);
+    await user.click(details.getByRole("button", { name: "关闭详情面板" }));
+    await waitFor(() => expect(screen.queryByTestId(`task-row-${second.id}`)).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "已归档" }));
+    expect(await screen.findByTestId(`task-row-${first.id}`)).toBeVisible();
+    expect(screen.getByTestId(`task-row-${second.id}`)).toBeVisible();
+    for (const task of [first, second]) {
+      expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${task.id}/archive`),
+        expect.objectContaining({ method: "POST" }));
+    }
+  });
+
+  it("searches archived work, opens it from global search, and returns reopened work to the board", async () => {
+    const user = userEvent.setup();
+    const archived: TaskDto = {
+      ...RECURRING_TASK,
+      title: "季度发布记录",
+      status: "done",
+      completedAt: "2025-12-01T10:00:00Z",
+      isArchived: true,
+    };
+    const reopened: TaskDto = { ...archived, status: "todo", completedAt: null, isArchived: false };
+    let task = archived;
+    const taskQueries: URLSearchParams[] = [];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname, searchParams } = new URL(String(input), window.location.origin);
+      if (pathname.endsWith("/summary")) return okJson(SUMMARY);
+      if (pathname.endsWith(`/tasks/${archived.id}`) && init?.method === "PATCH") {
+        task = reopened;
+        return okJson({ task, spawnedRecurringTask: null });
+      }
+      if (pathname.endsWith("/tasks")) {
+        taskQueries.push(searchParams);
+        const search = searchParams.get("q");
+        const matches = !search || task.title.includes(search);
+        const view = searchParams.get("view");
+        const visible = view === "archived"
+          ? task.status === "done"
+          : task.status === "todo" || searchParams.get("includeArchived") === "true";
+        return okJson({ items: matches && visible ? [task] : [] });
+      }
+      return okJson({ items: [], unreadCount: 0 });
+    });
+
+    window.localStorage.setItem(`nexttodo_display_mode_${ADMIN_WORKSPACE.id}`, "board");
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceShell
+            user={ADMIN_USER}
+            workspaces={[ADMIN_WORKSPACE]}
+            activeWorkspace={ADMIN_WORKSPACE}
+            onSelectWorkspace={vi.fn()}
+            onWorkspaceUpdated={vi.fn()}
+            onWorkspaceCreatedOrJoined={vi.fn()}
+            onLeftWorkspace={vi.fn()}
+            onLogout={vi.fn()}
+          />
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "已归档" }));
+    expect(screen.getByRole("heading", { name: "已归档" })).toBeVisible();
+    const row = await screen.findByTestId(`task-row-${archived.id}`);
+    expect(within(row).getByText(/完成于/)).toHaveAttribute("datetime", archived.completedAt);
+    expect(screen.queryByRole("button", { name: "看板" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "新建任务" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "按状态筛选" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "按优先级筛选" }));
+    await user.click(screen.getByRole("option", { name: "高" }));
+    await user.type(screen.getByRole("searchbox", { name: "搜索归档任务" }), "发布");
+    await waitFor(() => expect(taskQueries.at(-1)?.get("q")).toBe("发布"));
+    expect(taskQueries.at(-1)?.get("view")).toBe("archived");
+    expect(taskQueries.at(-1)?.get("priority")).toBe("high");
+
+    await user.click(screen.getByRole("button", { name: /搜索任务/ }));
+    await user.type(screen.getByPlaceholderText(/搜索任务、/), "季度");
+    await user.click(await screen.findByRole("option", { name: /季度发布记录/ }));
+    expect(taskQueries.at(-1)?.get("includeArchived")).toBe("true");
+    expect(taskQueries.at(-1)?.get("includeCompleted")).toBe("true");
+
+    const details = within(await screen.findByRole("dialog", { name: "任务详情面板" }));
+    expect(details.getByRole("textbox", { name: "任务标题" })).toHaveValue(archived.title);
+    await user.click(details.getByRole("button", { name: "已完成" }));
+    await waitFor(() => expect(screen.queryByTestId(`task-row-${archived.id}`)).not.toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${archived.id}`), expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ status: "todo" }),
+    }));
+
+    await user.click(details.getByRole("button", { name: "关闭详情面板" }));
+    await user.click(screen.getByRole("button", { name: /^今天/ }));
+    expect(screen.getByRole("button", { name: "看板", pressed: true })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /^季度发布记录/ })).toBeVisible();
+  });
+
   it.each(["列表", "看板"])(
     "opens task details in a modal from %s and restores focus on close",
     async (view) => {

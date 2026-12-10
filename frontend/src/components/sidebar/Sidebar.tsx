@@ -108,6 +108,7 @@ const SMART_VIEWS: {
   { id: "upcoming", shortcut: "3", icon: CalendarClock },
   { id: "all", shortcut: "4", icon: Layers },
   { id: "completed", shortcut: "5", icon: CheckCircle2 },
+  { id: "archived", shortcut: "6", icon: Archive },
 ];
 
 export function Sidebar({
@@ -190,6 +191,8 @@ export function Sidebar({
         return summary.allOpenCount;
       case "completed":
         return summary.completedCount;
+      case "archived":
+        return null;
     }
   };
 

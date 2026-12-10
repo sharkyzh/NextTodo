@@ -237,6 +237,7 @@ export const api = {
           q: params.q,
           tzOffsetMinutes: params.tzOffsetMinutes ?? getTzOffsetMinutes(),
           includeCompleted: params.includeCompleted ? "true" : undefined,
+          includeArchived: params.includeArchived ? "true" : undefined,
         },
         signal,
       }),
@@ -263,6 +264,10 @@ export const api = {
           body,
         },
       ),
+    archive: (workspaceId: string, taskId: string) =>
+      apiRequest<TaskDto>(`/workspaces/${workspaceId}/tasks/${taskId}/archive`, {
+        method: "POST",
+      }),
     snooze: (workspaceId: string, taskId: string, body: SnoozeTaskRequest) =>
       apiRequest<TaskDto>(`/workspaces/${workspaceId}/tasks/${taskId}/snooze`, {
         method: "POST",

@@ -23,10 +23,11 @@ public sealed class TasksController(TaskUseCases useCases) : ControllerBase
         [FromQuery] string? q,
         [FromQuery] int? tzOffsetMinutes,
         [FromQuery] bool includeCompleted = false,
+        [FromQuery] bool includeArchived = false,
         CancellationToken cancellationToken = default)
         => Ok(await useCases.ListAsync(
             CurrentUser.RequireId(User), wid, view, projectId, tagId, assigneeId,
-            status, priority, q, tzOffsetMinutes, includeCompleted, cancellationToken));
+            status, priority, q, tzOffsetMinutes, includeCompleted, includeArchived, cancellationToken));
 
     [HttpGet("{tid:guid}")]
     public async Task<ActionResult<TaskDto>> GetById(
@@ -56,6 +57,13 @@ public sealed class TasksController(TaskUseCases useCases) : ControllerBase
         [FromBody] ReorderTasksRequest request,
         CancellationToken cancellationToken)
         => Ok(await useCases.ReorderAsync(CurrentUser.RequireId(User), wid, request, cancellationToken));
+
+    [HttpPost("{tid:guid}/archive")]
+    public async Task<ActionResult<TaskDto>> Archive(
+        Guid wid,
+        Guid tid,
+        CancellationToken cancellationToken)
+        => Ok(await useCases.ArchiveAsync(CurrentUser.RequireId(User), wid, tid, cancellationToken));
 
     [HttpPost("{tid:guid}/snooze")]
     public async Task<ActionResult<TaskDto>> Snooze(

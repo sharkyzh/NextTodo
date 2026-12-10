@@ -29,6 +29,7 @@ import type {
   TaskStatus,
 } from "@contracts/api";
 import {
+  Archive,
   Bell,
   Calendar,
   Check,
@@ -76,6 +77,7 @@ interface TaskListViewProps {
   density?: ListDensity;
   onSelectTask: (taskId: string) => void;
   onChangeTaskStatus: (taskId: string, status: TaskStatus) => void;
+  onArchiveTask?: (taskId: string) => void;
   onReorderTasks: (req: ReorderTasksRequest, optimisticTasks: TaskDto[]) => void;
   onResetFilters: () => void;
 }
@@ -145,6 +147,7 @@ interface TaskRowViewProps {
   showProjectBadge: boolean;
   selected: boolean;
   density: ListDensity;
+  showCompletionDate?: boolean;
   isDragging?: boolean;
   rowRef?: Ref<HTMLDivElement>;
   style?: CSSProperties;
@@ -154,6 +157,7 @@ interface TaskRowViewProps {
   };
   onSelect: () => void;
   onChangeStatus: (status: TaskStatus) => void;
+  onArchive?: () => void;
 }
 
 function TaskRowView({
@@ -162,12 +166,14 @@ function TaskRowView({
   showProjectBadge,
   selected,
   density,
+  showCompletionDate = false,
   isDragging = false,
   rowRef,
   style,
   dragHandle,
   onSelect,
   onChangeStatus,
+  onArchive,
 }: TaskRowViewProps) {
   const { locale, t } = useI18n();
   const isCompact = density === "compact";
@@ -297,7 +303,17 @@ function TaskRowView({
             isCompact ? "mt-0.5 gap-y-0.5" : "mt-1 gap-y-1",
           )}
         >
-          {dueLabel && (
+          {showCompletionDate && task.completedAt ? (
+            <time
+              dateTime={task.completedAt}
+              className="inline-flex items-center gap-1 text-xs font-medium text-text-secondary"
+            >
+              <CheckCircle2 className="size-3 shrink-0" aria-hidden="true" />
+              {t("taskList.completedOn", {
+                date: new Date(task.completedAt).toLocaleDateString(locale, { dateStyle: "medium" }),
+              })}
+            </time>
+          ) : dueLabel && (
             <span
               className={cn(
                 "tabular-nums inline-flex items-center gap-1 text-xs font-medium",
@@ -387,6 +403,20 @@ function TaskRowView({
           )}
         </div>
       </div>
+
+      {onArchive && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 md:self-center max-md:size-11"
+          title={t("inspector.archiveTask")}
+          aria-label={t("taskList.archiveAria", { title: task.title })}
+          onClick={onArchive}
+        >
+          <Archive className="size-4" aria-hidden="true" />
+        </Button>
+      )}
 
       <Select
         value={task.status}
@@ -489,6 +519,7 @@ export function TaskListView({
   density = "comfortable",
   onSelectTask,
   onChangeTaskStatus,
+  onArchiveTask,
   onReorderTasks,
   onResetFilters,
 }: TaskListViewProps) {
@@ -502,8 +533,11 @@ export function TaskListView({
 
   const isCompletedView =
     navigation.kind === "view" && navigation.view === "completed";
+  const isArchivedView =
+    navigation.kind === "view" && navigation.view === "archived";
   const isChronologicalView =
     isCompletedView ||
+    isArchivedView ||
     (navigation.kind === "view" && navigation.view === "upcoming");
 
   const statusGroups = useMemo(() => {
@@ -587,11 +621,13 @@ export function TaskListView({
   if (tasks.length === 0) {
     const isInboxView =
       navigation.kind === "view" && navigation.view === "inbox";
-    const EmptyIcon = isCompletedView
-      ? CheckCircle2
-      : isInboxView
-        ? Inbox
-        : Sparkles;
+    const EmptyIcon = isArchivedView
+      ? Archive
+      : isCompletedView
+        ? CheckCircle2
+        : isInboxView
+          ? Inbox
+          : Sparkles;
 
     return (
       <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-input bg-card/50 px-6 py-14 text-center">
@@ -601,18 +637,22 @@ export function TaskListView({
         <h3 className="text-sm font-semibold text-foreground">
           {hasActiveFilters
             ? t("taskList.emptyFilteredTitle")
-            : isCompletedView
-              ? t("taskList.emptyCompletedTitle")
-              : isInboxView
-                ? t("taskList.emptyInboxTitle")
-                : t("taskList.emptyDefaultTitle")}
+            : isArchivedView
+              ? t("taskList.emptyArchivedTitle")
+              : isCompletedView
+                ? t("taskList.emptyCompletedTitle")
+                : isInboxView
+                  ? t("taskList.emptyInboxTitle")
+                  : t("taskList.emptyDefaultTitle")}
         </h3>
         <p className="mt-1 max-w-xs text-xs text-muted-foreground">
           {hasActiveFilters
             ? t("taskList.emptyFilteredDesc")
-            : isCompletedView
-              ? t("taskList.emptyCompletedDesc")
-              : t("taskList.emptyDefaultDesc")}
+            : isArchivedView
+              ? t("taskList.emptyArchivedDesc")
+              : isCompletedView
+                ? t("taskList.emptyCompletedDesc")
+                : t("taskList.emptyDefaultDesc")}
         </p>
         {hasActiveFilters && (
           <Button
@@ -630,8 +670,7 @@ export function TaskListView({
 
   const isCompact = density === "compact";
 
-  // Chronological views (Completed sorted by completedAt DESC, Upcoming sorted by dueAt ASC):
-  // render flat chronological order with drag-and-drop disabled.
+  // Chronological views keep the server order and disable drag-and-drop.
   if (isChronologicalView) {
     return (
       <div
@@ -646,10 +685,16 @@ export function TaskListView({
               task.projectId ? projectsById.get(task.projectId) : undefined
             }
             showProjectBadge
+            showCompletionDate={isArchivedView}
             selected={task.id === selectedTaskId}
             density={density}
             onSelect={() => onSelectTask(task.id)}
             onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
+            onArchive={
+              isCompletedView && task.status === "done" && task.isArchived === false && onArchiveTask
+                ? () => onArchiveTask(task.id)
+                : undefined
+            }
           />
         ))}
       </div>

@@ -44,6 +44,7 @@ import type {
 } from "@contracts/api";
 import {
   AlarmClock,
+  Archive,
   ArrowDown,
   ArrowUp,
   Bell,
@@ -124,6 +125,7 @@ interface TaskInspectorProps {
   members: WorkspaceMemberDto[];
   onClose: () => void;
   onPatchTask: (taskId: string, patch: UpdateTaskRequest) => Promise<void>;
+  onArchiveTask?: (taskId: string) => Promise<void>;
   onSnoozeTask: (taskId: string, minutes: number) => Promise<void>;
   onDeleteTask: (taskId: string) => Promise<void>;
   onCreateSubtask: (taskId: string, title: string) => Promise<void>;
@@ -203,6 +205,7 @@ export function TaskInspector({
   members,
   onClose,
   onPatchTask,
+  onArchiveTask,
   onSnoozeTask,
   onDeleteTask,
   onCreateSubtask,
@@ -513,6 +516,31 @@ export function TaskInspector({
           <Check className="h-3.5 w-3.5" />
           {isDone ? t("inspector.completed") : t("inspector.markComplete")}
         </Button>
+
+        {isDone && task.isArchived === false && onArchiveTask && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mr-auto ml-2"
+            disabled={busyAction !== null}
+            onClick={async () => {
+              setBusyAction("archive");
+              try {
+                await onArchiveTask(task.id);
+              } finally {
+                setBusyAction(null);
+              }
+            }}
+          >
+            {busyAction === "archive" ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Archive className="size-3.5" aria-hidden="true" />
+            )}
+            {t("inspector.archiveTask")}
+          </Button>
+        )}
 
         <Button
           ref={closeButtonRef}

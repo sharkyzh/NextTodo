@@ -12,8 +12,10 @@ public sealed record TaskListFilter(
     TodoTaskStatus? Status,
     TaskPriority? Priority,
     string? SearchTerm,
+    DateTime UtcNow,
     DateTime LocalTomorrowStartUtc,
-    bool IncludeCompleted);
+    bool IncludeCompleted,
+    bool IncludeArchived);
 
 public interface ITaskStore
 {

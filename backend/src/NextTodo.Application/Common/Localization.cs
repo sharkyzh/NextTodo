@@ -90,6 +90,7 @@ public static class BackendMessages
     public static readonly BackendMessage InvalidTagReferences = new("此工作区中不存在一个或多个指定的标签。", "One or more tags do not exist in this workspace.");
 
     public static readonly BackendMessage TaskNotFound = new("未找到任务。", "Task not found.");
+    public static readonly BackendMessage TaskMustBeCompletedToArchive = new("只有已完成的任务可以归档。", "Only completed tasks can be archived.");
     public static readonly BackendMessage TaskTitleRequired = new("请输入任务标题，最多 200 个字符。", "Task title is required and must be at most 200 characters.");
     public static readonly BackendMessage InvalidTaskTitleLength = new("任务标题长度必须为 1 至 200 个字符。", "Task title must be between 1 and 200 characters.");
     public static readonly BackendMessage NullTaskDescription = new("任务描述不能为 null。", "Task description cannot be null.");

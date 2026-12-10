@@ -36,7 +36,8 @@ public enum SmartView
     Today,
     Upcoming,
     All,
-    Completed
+    Completed,
+    Archived
 }
 
 public enum NotificationType

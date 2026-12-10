@@ -32,6 +32,7 @@ public sealed class TaskUseCases(
         string? q,
         int? tzOffsetMinutes,
         bool includeCompleted,
+        bool includeArchived,
         CancellationToken cancellationToken)
     {
         await access.RequireMembershipAsync(wid, userId, cancellationToken);
@@ -64,9 +65,9 @@ public sealed class TaskUseCases(
 
         var filter = new TaskListFilter(
             wid, parsedView, parsedProjectId, parsedTagId, parsedAssignee, unassignedOnly,
-            parsedStatus, parsedPriority, q?.Trim(), localTomorrowStartUtc, includeCompleted);
+            parsedStatus, parsedPriority, q?.Trim(), utcNow, localTomorrowStartUtc, includeCompleted, includeArchived);
         var items = await tasks.ListTasksAsync(filter, cancellationToken);
-        return new ListResponse<TaskDto>(items.Select(task => task.ToDto()).ToList());
+        return new ListResponse<TaskDto>(items.Select(task => task.ToDto(utcNow)).ToList());
     }
 
     public async Task<TaskDto> GetByIdAsync(
@@ -80,7 +81,7 @@ public sealed class TaskUseCases(
         var task = await tasks.FindTaskAsync(wid, tid, cancellationToken)
             ?? throw UseCaseException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
-        return task.ToDto();
+        return task.ToDto(timeProvider.GetUtcNow().UtcDateTime);
     }
 
     public async Task<TaskDto> CreateAsync(
@@ -167,7 +168,7 @@ public sealed class TaskUseCases(
 
         var created = await tasks.GetSavedTaskAsync(wid, task.Id, cancellationToken);
 
-        return created.ToDto();
+        return created.ToDto(now);
     }
 
     public async Task<TaskMutationResponse> UpdateAsync(
@@ -355,10 +356,10 @@ public sealed class TaskUseCases(
         if (spawnedTaskId is not null)
         {
             var spawnedEntity = await tasks.GetSavedTaskAsync(wid, spawnedTaskId.Value, cancellationToken);
-            spawnedDto = spawnedEntity.ToDto();
+            spawnedDto = spawnedEntity.ToDto(now);
         }
 
-        return new TaskMutationResponse(updatedTask.ToDto(), spawnedDto);
+        return new TaskMutationResponse(updatedTask.ToDto(now), spawnedDto);
     }
 
     public async Task<ReorderTasksResponse> ReorderAsync(
@@ -495,17 +496,46 @@ public sealed class TaskUseCases(
         var reloadedById = reloadedTasks.ToDictionary(t => t.Id);
         var orderedDtos = returnedIds
             .Where(reloadedById.ContainsKey)
-            .Select(id => reloadedById[id].ToDto())
+            .Select(id => reloadedById[id].ToDto(now))
             .ToList();
 
         TaskDto? spawnedDto = null;
         if (spawnedTaskId is not null)
         {
             var spawnedEntity = await tasks.GetSavedTaskAsync(wid, spawnedTaskId.Value, cancellationToken);
-            spawnedDto = spawnedEntity.ToDto();
+            spawnedDto = spawnedEntity.ToDto(now);
         }
 
         return new ReorderTasksResponse(orderedDtos, spawnedDto);
+    }
+
+    public async Task<TaskDto> ArchiveAsync(
+        Guid userId,
+        Guid wid,
+        Guid tid,
+        CancellationToken cancellationToken)
+    {
+        await access.RequireMembershipAsync(wid, userId, cancellationToken);
+
+        await using var tx = await unitOfWork.BeginWriteAsync(cancellationToken);
+        var task = await tasks.FindTaskGraphForUpdateAsync(wid, tid, cancellationToken)
+            ?? throw UseCaseException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
+
+        if (task.Status != TodoTaskStatus.Done)
+        {
+            throw UseCaseException.Conflict("TASK_NOT_COMPLETED", BackendMessages.TaskMustBeCompletedToArchive);
+        }
+
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        if (!task.IsArchived(now))
+        {
+            task.ManuallyArchivedAt = now;
+            task.UpdatedAt = now;
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        await tx.CommitAsync(cancellationToken);
+        return task.ToDto(now);
     }
 
     public async Task<TaskDto> SnoozeAsync(
@@ -546,7 +576,7 @@ public sealed class TaskUseCases(
 
         var updated = await tasks.GetSavedTaskAsync(wid, tid, cancellationToken);
 
-        return updated.ToDto();
+        return updated.ToDto(now);
     }
 
     public async Task DeleteAsync(
@@ -628,6 +658,7 @@ public sealed class TaskUseCases(
             "upcoming" => SmartView.Upcoming,
             "all" => SmartView.All,
             "completed" => SmartView.Completed,
+            "archived" => SmartView.Archived,
             _ => throw UseCaseException.ValidationField("view", BackendMessages.InvalidView(value))
         };
     }

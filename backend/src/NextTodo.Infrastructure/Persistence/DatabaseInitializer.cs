@@ -119,6 +119,12 @@ public static class DatabaseInitializer
             await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "DefaultView" TEXT NOT NULL DEFAULT 'today';""", ct);
         }
 
+        var taskColumns = await ReadColumnNamesAsync(db, "PRAGMA table_info('Tasks');", ct);
+        if (taskColumns.Count > 0 && !taskColumns.Contains("ManuallyArchivedAt"))
+        {
+            await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Tasks" ADD COLUMN "ManuallyArchivedAt" TEXT NULL;""", ct);
+        }
+
         var notificationColumns = await ReadColumnNamesAsync(db, "PRAGMA table_info('Notifications');", ct);
         if (!notificationColumns.Contains("ActorDisplayName"))
         {

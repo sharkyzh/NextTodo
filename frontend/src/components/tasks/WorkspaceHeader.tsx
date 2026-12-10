@@ -112,13 +112,15 @@ export function WorkspaceHeader({
       ? (activeProject?.description ?? t("header.projectDefaultDesc"))
       : (smartViewMeta?.description ?? "");
 
-  const isCompletedView =
-    navigation.kind === "view" && navigation.view === "completed";
+  const isArchivedView =
+    navigation.kind === "view" && navigation.view === "archived";
+  const showStatusFilter =
+    !isArchivedView && !(navigation.kind === "view" && navigation.view === "completed");
 
   const activeFilterCount = [
     filters.assigneeId,
     filters.priority,
-    isCompletedView ? "" : filters.status,
+    showStatusFilter ? filters.status : "",
     filters.tagId,
   ].filter(Boolean).length;
   const hasActiveFilters = activeFilterCount > 0;
@@ -189,54 +191,55 @@ export function WorkspaceHeader({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* List / Board segmented switcher */}
-          <div
-            role="group"
-            aria-label={t("header.viewModeAria")}
-            className="inline-flex rounded-lg border border-border bg-sidebar p-0.5"
-          >
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => onChangeDisplayMode("list")}
-                  aria-label={t("header.list")}
-                  aria-pressed={displayMode === "list"}
-                  className={cn(
-                    "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
-                    displayMode === "list"
-                      ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                      : "text-text-secondary hover:text-foreground",
-                  )}
-                >
-                  <List className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden md:inline">{t("header.list")}</span>
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{t("header.listViewTitle")}</TooltipContent>
-            </Tooltip>
+          {!isArchivedView && (
+            <div
+              role="group"
+              aria-label={t("header.viewModeAria")}
+              className="inline-flex rounded-lg border border-border bg-sidebar p-0.5"
+            >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => onChangeDisplayMode("list")}
+                    aria-label={t("header.list")}
+                    aria-pressed={displayMode === "list"}
+                    className={cn(
+                      "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
+                      displayMode === "list"
+                        ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
+                        : "text-text-secondary hover:text-foreground",
+                    )}
+                  >
+                    <List className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden md:inline">{t("header.list")}</span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{t("header.listViewTitle")}</TooltipContent>
+              </Tooltip>
 
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => onChangeDisplayMode("board")}
-                  aria-label={t("header.board")}
-                  aria-pressed={displayMode === "board"}
-                  className={cn(
-                    "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
-                    displayMode === "board"
-                      ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                      : "text-text-secondary hover:text-foreground",
-                  )}
-                >
-                  <Kanban className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="hidden md:inline">{t("header.board")}</span>
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{t("header.boardViewTitle")}</TooltipContent>
-            </Tooltip>
-          </div>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => onChangeDisplayMode("board")}
+                    aria-label={t("header.board")}
+                    aria-pressed={displayMode === "board"}
+                    className={cn(
+                      "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
+                      displayMode === "board"
+                        ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
+                        : "text-text-secondary hover:text-foreground",
+                    )}
+                  >
+                    <Kanban className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden md:inline">{t("header.board")}</span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>{t("header.boardViewTitle")}</TooltipContent>
+              </Tooltip>
+            </div>
+          )}
 
           <Button
             type="button"
@@ -255,19 +258,21 @@ export function WorkspaceHeader({
             )}
           </Button>
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                onClick={onNewTaskClick}
-                size="default"
-                className="max-md:h-11 max-md:px-2.5"
-              >
-                <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-                <span>{t("header.newTask")}</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("header.newTaskTitle")}</TooltipContent>
-          </Tooltip>
+          {!isArchivedView && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  onClick={onNewTaskClick}
+                  size="default"
+                  className="max-md:h-11 max-md:px-2.5"
+                >
+                  <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+                  <span>{t("header.newTask")}</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("header.newTaskTitle")}</TooltipContent>
+            </Tooltip>
+          )}
         </div>
       </div>
 
@@ -358,7 +363,7 @@ export function WorkspaceHeader({
           </SelectContent>
         </Select>
 
-        {!isCompletedView && (
+        {showStatusFilter && (
           <Select
             value={filters.status || ALL_SENTINEL}
             onValueChange={(next) =>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProjectDto, SmartView, TaskDto } from "@contracts/api";
 import {
+  Archive,
   Bell,
   Calendar,
   CalendarClock,
@@ -48,6 +49,7 @@ interface CommandPaletteProps {
   workspaceId: string;
   projects: ProjectDto[];
   displayMode: DisplayMode;
+  archiveView?: boolean;
   returnFocusTo?: FocusTargetResolver;
   onClose: () => void;
   onSelectTask: (task: TaskDto) => void;
@@ -104,6 +106,7 @@ const VIEW_ITEMS: { view: SmartView; icon: typeof Inbox }[] = [
   { view: "upcoming", icon: CalendarClock },
   { view: "all", icon: Layers },
   { view: "completed", icon: CheckCircle2 },
+  { view: "archived", icon: Archive },
 ];
 
 export function CommandPalette({
@@ -111,6 +114,7 @@ export function CommandPalette({
   workspaceId,
   projects,
   displayMode,
+  archiveView = false,
   returnFocusTo,
   onClose,
   onSelectTask,
@@ -173,7 +177,7 @@ export function CommandPalette({
       try {
         const res = await api.tasks.list(
           workspaceId,
-          { q: trimmed, includeCompleted: true },
+          { q: trimmed, includeCompleted: true, includeArchived: true },
           controller.signal,
         );
         if (!controller.signal.aborted) {
@@ -366,6 +370,9 @@ export function CommandPalette({
     ];
 
     for (const action of actions) {
+      if (archiveView && (action.id === "action-new-task" || action.id === "action-toggle-view")) {
+        continue;
+      }
       const searchable = `${action.title} ${action.keywords ?? ""}`.toLowerCase();
       if (!q || searchable.includes(q)) {
         list.push(action);
@@ -378,6 +385,7 @@ export function CommandPalette({
     freshTaskResults,
     projects,
     displayMode,
+    archiveView,
     locale,
     t,
     toggleLocale,
