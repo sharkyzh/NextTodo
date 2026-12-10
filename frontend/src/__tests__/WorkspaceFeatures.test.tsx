@@ -754,6 +754,141 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     }
   });
 
+  it("archives only the completed cards in the current board query and allows failed cards to be retried", async () => {
+    const user = userEvent.setup();
+    const retryTask: TaskDto = {
+      ...RECURRING_TASK,
+      id: "t-retry",
+      title: "需要重试的任务",
+      status: "done",
+      completedAt: "2026-12-01T10:00:00Z",
+      isArchived: false,
+    };
+    const successTask = { ...retryTask, id: "t-success", title: "同一批归档的任务" };
+    const lowPriorityTask: TaskDto = {
+      ...retryTask, id: "t-low", title: "低优先级任务", priority: "low",
+    };
+    const otherProjectTask = { ...retryTask, id: "t-other", projectId: null };
+    const archivedTask = { ...retryTask, id: "t-archived", title: "已归档任务", isArchived: true };
+    const tasksById = new Map(
+      [retryTask, successTask, lowPriorityTask, otherProjectTask, archivedTask, RECURRING_TASK]
+        .map((task) => [task.id, task]),
+    );
+    const archiveRequests: string[] = [];
+    let taskListRequests = 0;
+    let summaryRequests = 0;
+    let releaseHighFilter!: () => void;
+    const highFilterResponse = new Promise<void>((resolve) => { releaseHighFilter = resolve; });
+    let releaseFirstArchive!: (response: Response) => void;
+    const firstArchiveResponse = new Promise<Response>((resolve) => { releaseFirstArchive = resolve; });
+    let releaseRetryArchive!: () => void;
+    const retryArchiveResponse = new Promise<void>((resolve) => { releaseRetryArchive = resolve; });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname, searchParams } = new URL(String(input), window.location.origin);
+      if (pathname.endsWith("/summary")) {
+        summaryRequests++;
+        return okJson(SUMMARY);
+      }
+      if (pathname.endsWith("/projects")) return okJson({ items: PROJECTS });
+      if (pathname.endsWith("/archive") && init?.method === "POST") {
+        const taskId = pathname.split("/").at(-2)!;
+        archiveRequests.push(taskId);
+        if (taskId === retryTask.id) {
+          if (archiveRequests.length === 1) return firstArchiveResponse;
+          await retryArchiveResponse;
+        }
+        const updated = { ...tasksById.get(taskId)!, isArchived: true };
+        tasksById.set(taskId, updated);
+        return okJson(updated);
+      }
+      if (pathname.endsWith("/tasks")) {
+        taskListRequests++;
+        const priority = searchParams.get("priority");
+        const projectId = searchParams.get("projectId");
+        const archived = searchParams.get("view") === "archived";
+        if (priority === "high") await highFilterResponse;
+        return okJson({
+          items: [...tasksById.values()].filter((task) =>
+            task.isArchived === archived &&
+            (!priority || task.priority === priority) &&
+            (!projectId || task.projectId === projectId),
+          ),
+        });
+      }
+      return okJson({ items: [], unreadCount: 0 });
+    });
+
+    window.localStorage.setItem(`nexttodo_display_mode_${ADMIN_WORKSPACE.id}`, "board");
+    render(
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceShell
+            user={ADMIN_USER}
+            workspaces={[ADMIN_WORKSPACE]}
+            activeWorkspace={ADMIN_WORKSPACE}
+            onSelectWorkspace={vi.fn()}
+            onWorkspaceUpdated={vi.fn()}
+            onWorkspaceCreatedOrJoined={vi.fn()}
+            onLeftWorkspace={vi.fn()}
+            onLogout={vi.fn()}
+          />
+        </ToastProvider>
+      </ThemeProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /^Product Launch/ }));
+    await user.click(within(await screen.findByRole("group", { name: "看板分列" }))
+      .getByRole("button", { name: /^已完成/ }));
+    expect(await screen.findByRole("button", { name: lowPriorityTask.title })).toBeVisible();
+
+    const choosePriority = async (name: string) => {
+      await user.click(screen.getByRole("combobox", { name: "按优先级筛选" }));
+      await user.click(screen.getByRole("option", { name }));
+    };
+    await choosePriority("高");
+    const staleArchiveButton = screen.queryByRole("button", { name: "全部归档" });
+    if (staleArchiveButton) expect(staleArchiveButton).toBeDisabled();
+    expect(archiveRequests).toEqual([]);
+    await act(async () => { releaseHighFilter(); });
+
+    const archiveAll = () => screen.findByRole("button", { name: "全部归档" });
+    await user.click(await archiveAll());
+    const pending = screen.getByRole("button", { name: "归档中…" });
+    expect(pending).toBeDisabled();
+    await user.click(pending);
+    expect(archiveRequests).toEqual([retryTask.id]);
+
+    await choosePriority("低");
+    expect(await screen.findByRole("button", { name: lowPriorityTask.title })).toBeVisible();
+    const listsBeforeResult = taskListRequests;
+    const summariesBeforeResult = summaryRequests;
+    await act(async () => { releaseFirstArchive(new Response(null, { status: 409 })); });
+    expect(await screen.findByText("已归档 1 项，1 项失败")).toBeVisible();
+    expect(archiveRequests).toEqual([retryTask.id, successTask.id]);
+    expect(taskListRequests).toBe(listsBeforeResult + 1);
+    expect(summaryRequests).toBe(summariesBeforeResult + 1);
+
+    await choosePriority("高");
+    expect(await screen.findByRole("button", { name: retryTask.title })).toBeVisible();
+    expect(screen.queryByRole("button", { name: successTask.title })).not.toBeInTheDocument();
+    await user.click(await archiveAll());
+    await user.click(screen.getByRole("button", { name: retryTask.title }));
+    const details = within(await screen.findByRole("dialog", { name: "任务详情面板" }));
+    expect(details.getByRole("button", { name: "归档任务" })).toBeVisible();
+    await act(async () => { releaseRetryArchive(); });
+    expect(await screen.findByText("已归档 1 项任务")).toBeVisible();
+    expect(details.getByRole("textbox", { name: "任务标题" })).toHaveValue(retryTask.title);
+    expect(details.queryByRole("button", { name: "归档任务" })).not.toBeInTheDocument();
+    await user.click(details.getByRole("button", { name: "关闭详情面板" }));
+    expect(screen.queryByRole("button", { name: "全部归档" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "已归档" }));
+    expect(await screen.findByTestId(`task-row-${successTask.id}`)).toBeVisible();
+    expect(screen.getByTestId(`task-row-${retryTask.id}`)).toBeVisible();
+    expect(archiveRequests).toEqual([retryTask.id, successTask.id, retryTask.id]);
+  });
+
   it("searches archived work, opens it from global search, and returns reopened work to the board", async () => {
     const user = userEvent.setup();
     const archived: TaskDto = {

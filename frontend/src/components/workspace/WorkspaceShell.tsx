@@ -598,6 +598,7 @@ export function WorkspaceShell({
   const notificationsAbortRef = useRef<AbortController | null>(null);
   const notificationsReqIdRef = useRef(0);
   const mutationSeqRef = useRef(0);
+  const archiveCompletedInFlightRef = useRef(false);
   const markingReadIdsRef = useRef<Set<string>>(new Set());
 
   const tasksRef = useRef(tasks);
@@ -1131,6 +1132,8 @@ export function WorkspaceShell({
   const taskQueryRef = useRef(taskQuery);
   taskQueryRef.current = taskQuery;
   const [loadedTaskQuery, setLoadedTaskQuery] = useState<TaskQueryParams | null>(null);
+  const [archivingCompleted, setArchivingCompleted] = useState(false);
+  const archiveAllDisabled = tasksLoading || loadedTaskQuery !== taskQuery;
 
   const refreshTasks = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -1897,6 +1900,55 @@ export function WorkspaceShell({
     },
     [workspaceId, syncUpdatedTaskLocally, refreshCountsAndProjects, pushToast],
   );
+
+  const handleArchiveCompleted = async (taskIds: string[]) => {
+    if (
+      archiveCompletedInFlightRef.current ||
+      archiveAllDisabled ||
+      loadedTaskQuery !== taskQueryRef.current ||
+      prevWorkspaceIdRef.current !== workspaceId
+    ) return;
+
+    archiveCompletedInFlightRef.current = true;
+    setArchivingCompleted(true);
+    mutationSeqRef.current++;
+    try {
+      const archivedTasks = new Map<string, TaskDto>();
+      for (const taskId of taskIds) {
+        try {
+          const updated = await api.tasks.archive(workspaceId, taskId);
+          archivedTasks.set(taskId, updated);
+        } catch {
+          // Keep processing the remaining tasks in this batch.
+        }
+      }
+
+      if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+
+      if (taskQueryRef.current.view !== "archived") {
+        setTasks((previous) => previous.filter((task) => !archivedTasks.has(task.id)));
+      }
+      const selectedId = selectedTaskIdRef.current;
+      const selectedArchived = selectedId ? archivedTasks.get(selectedId) : undefined;
+      if (selectedArchived) {
+        setDetachedSelectedTask(reconcileTaskWithCurrentUser(selectedArchived, userRef.current));
+      }
+
+      void refreshTasksRef.current({ silent: true });
+      void refreshCountsAndProjects();
+      const count = archivedTasks.size;
+      const failed = taskIds.length - count;
+      pushToast({
+        title: failed
+          ? tRef.current("workspace.archiveCompletedWithFailures", { count, failed })
+          : tRef.current("workspace.archiveCompletedSuccess", { count }),
+        tone: failed ? "error" : "success",
+      });
+    } finally {
+      archiveCompletedInFlightRef.current = false;
+      if (isMountedRef.current) setArchivingCompleted(false);
+    }
+  };
 
   const handleSnoozeTask = useCallback(
     async (taskId: string, minutes: number) => {
@@ -2743,6 +2795,9 @@ export function WorkspaceShell({
                 onSelectTask={(id) => setSelectedTaskId(id)}
                 onToggleComplete={handleToggleComplete}
                 onArchiveTask={handleArchiveTask}
+                onArchiveAll={handleArchiveCompleted}
+                archiveAllDisabled={archiveAllDisabled}
+                archivingCompleted={archivingCompleted}
                 onCreateTask={handleCreateTask}
                 onReorderTasks={(req, optimistic) =>
                   void handleReorderTasks(req, optimistic)

@@ -92,6 +92,9 @@ interface KanbanBoardViewProps {
   onSelectTask: (taskId: string) => void;
   onToggleComplete: (task: TaskDto) => void;
   onArchiveTask?: (taskId: string) => void;
+  onArchiveAll?: (taskIds: string[]) => void;
+  archiveAllDisabled?: boolean;
+  archivingCompleted?: boolean;
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
   onReorderTasks: (req: ReorderTasksRequest, optimisticTasks: TaskDto[]) => void;
 }
@@ -472,6 +475,9 @@ function KanbanColumn({
   onToggleComplete,
   onMoveTask,
   onArchiveTask,
+  onArchiveAll,
+  archiveAllDisabled,
+  archivingCompleted,
   onCreateTask,
 }: {
   status: TaskStatus;
@@ -493,6 +499,9 @@ function KanbanColumn({
   onToggleComplete: (task: TaskDto) => void;
   onMoveTask: (task: TaskDto, targetStatus: TaskStatus) => void;
   onArchiveTask?: (taskId: string) => void;
+  onArchiveAll?: () => void;
+  archiveAllDisabled: boolean;
+  archivingCompleted: boolean;
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
 }) {
   const { t } = useI18n();
@@ -535,18 +544,33 @@ function KanbanColumn({
             {tasks.length}
           </Badge>
         </div>
-        {canAddTask && (
-          <Button
-            ref={addButtonRef}
-            variant="ghost"
-            size="icon-xs"
-            onClick={onStartAdding}
-            aria-label={t("kanban.addTaskToColumnAria", { label })}
-            className="text-muted-foreground hover:text-foreground max-lg:size-11"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </Button>
-        )}
+        <div className="flex items-center gap-1">
+          {onArchiveAll && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={archiveAllDisabled || archivingCompleted}
+              onClick={onArchiveAll}
+              className="text-muted-foreground hover:text-foreground max-lg:min-h-11"
+            >
+              <Archive className="size-3.5" aria-hidden="true" />
+              {t(archivingCompleted ? "kanban.archivingCompleted" : "kanban.archiveAll")}
+            </Button>
+          )}
+          {canAddTask && (
+            <Button
+              ref={addButtonRef}
+              variant="ghost"
+              size="icon-xs"
+              onClick={onStartAdding}
+              aria-label={t("kanban.addTaskToColumnAria", { label })}
+              className="text-muted-foreground hover:text-foreground max-lg:size-11"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
       </div>
 
       {canAddTask && adding && (
@@ -624,6 +648,9 @@ export function KanbanBoardView({
   onSelectTask,
   onToggleComplete,
   onArchiveTask,
+  onArchiveAll,
+  archiveAllDisabled = false,
+  archivingCompleted = false,
   onCreateTask,
   onReorderTasks,
 }: KanbanBoardViewProps) {
@@ -685,6 +712,7 @@ export function KanbanBoardView({
     }
     return map;
   }, [tasks]);
+  const archivableTaskIds = grouped.done.filter(canArchiveTask).map((task) => task.id);
 
   const activeDragTask = useMemo(
     () => tasks.find((t) => t.id === activeDragId) ?? null,
@@ -921,6 +949,13 @@ export function KanbanBoardView({
             onSelectTask={onSelectTask}
             onToggleComplete={onToggleComplete}
             onArchiveTask={onArchiveTask}
+            onArchiveAll={
+              col.value === "done" && onArchiveAll && archivableTaskIds.length > 0
+                ? () => onArchiveAll(archivableTaskIds)
+                : undefined
+            }
+            archiveAllDisabled={archiveAllDisabled}
+            archivingCompleted={archivingCompleted}
             onMoveTask={(task, targetStatus) =>
               moveToColumn(task, targetStatus, grouped[targetStatus].length)
             }
