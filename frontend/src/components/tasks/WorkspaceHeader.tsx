@@ -382,7 +382,7 @@ export function WorkspaceHeader({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL_SENTINEL}>
-                {t("header.statusAll")}
+                {t("header.statusOpen")}
               </SelectItem>
               <SelectItem value="todo">
                 <span className="inline-flex items-center gap-1.5">
@@ -402,17 +402,15 @@ export function WorkspaceHeader({
                   <span>{inProgressMeta.label}</span>
                 </span>
               </SelectItem>
-              {(displayMode === "board" || navigation.kind === "project") && (
-                <SelectItem value="done">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: doneMeta.dotColor }}
-                    />
-                    <span>{doneMeta.label}</span>
-                  </span>
-                </SelectItem>
-              )}
+              <SelectItem value="done">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: doneMeta.dotColor }}
+                  />
+                  <span>{doneMeta.label}</span>
+                </span>
+              </SelectItem>
             </SelectContent>
           </Select>
         )}

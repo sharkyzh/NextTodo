@@ -4,12 +4,13 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type RefObject,
+  type Ref,
 } from "react";
 import type {
   CreateTaskRequest,
   ProjectDto,
   TaskPriority,
+  TaskStatus,
   WorkspaceMemberDto,
 } from "@contracts/api";
 import { Flag, Folder, Loader2, Plus, User } from "lucide-react";
@@ -30,18 +31,27 @@ import {
   getTomorrowEndOfDayIso,
 } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
-import { getPriorityOptions, getSmartViewMeta } from "@/lib/taskMeta";
+import {
+  getPriorityOptions,
+  getSmartViewMeta,
+  getStatusMeta,
+  getStatusOptions,
+} from "@/lib/taskMeta";
+import { cn } from "@/lib/utils";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
 const UNASSIGNED_SENTINEL = "__unassigned__";
 const INBOX_SENTINEL = "__inbox__";
 
 interface QuickAddBarProps {
-  inputRef: RefObject<HTMLInputElement | null>;
+  inputRef?: Ref<HTMLInputElement>;
   navigation: NavigationSelection;
   projects: ProjectDto[];
   members: WorkspaceMemberDto[];
+  defaultStatus?: TaskStatus;
+  columnStatus?: TaskStatus;
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
+  onCancel?: () => void;
 }
 
 export function QuickAddBar({
@@ -49,15 +59,20 @@ export function QuickAddBar({
   navigation,
   projects,
   members,
+  defaultStatus = "todo",
+  columnStatus,
   onCreateTask,
+  onCancel,
 }: QuickAddBarProps) {
   const { locale, t } = useI18n();
   const priorityOptions = getPriorityOptions(locale);
+  const columnLabel = columnStatus ? getStatusMeta(columnStatus, locale).label : undefined;
   const defaultProjectId =
     navigation.kind === "project" ? navigation.projectId : "";
   const view = navigation.kind === "view" ? navigation.view : undefined;
 
   const [title, setTitle] = useState("");
+  const [draftStatus, setDraftStatus] = useState<TaskStatus>();
   const [priority, setPriority] = useState<TaskPriority>("none");
   const [draftDueAt, setDraftDueAt] = useState<string | null>();
   const [assigneeId, setAssigneeId] = useState<string>("");
@@ -76,6 +91,7 @@ export function QuickAddBar({
   );
 
   const dueAt = draftDueAt === undefined ? getDefaultTaskDueAt(view) : draftDueAt;
+  const status = columnStatus ?? draftStatus ?? defaultStatus;
   const effectiveProjectId =
     projectId && projects.some((p) => p.id === projectId) ? projectId : "";
   const effectiveAssigneeId =
@@ -90,6 +106,7 @@ export function QuickAddBar({
   useEffect(() => {
     setProjectId(navigation.kind === "project" ? navigation.projectId : "");
     setDraftDueAt(undefined);
+    setDraftStatus(undefined);
   }, [navigation]);
 
   useEffect(() => {
@@ -114,12 +131,14 @@ export function QuickAddBar({
     try {
       await onCreateTask({
         title: trimmed,
+        ...(columnStatus || status !== "todo" ? { status } : {}),
         priority,
         projectId: effectiveProjectId || null,
         assigneeId: effectiveAssigneeId || null,
         dueAt,
       });
       setTitle("");
+      setDraftStatus(undefined);
       setPriority("none");
       setAssigneeId("");
       setDraftDueAt(undefined);
@@ -138,14 +157,22 @@ export function QuickAddBar({
   return (
     <form
       onSubmit={handleSubmit}
-      className="mb-4 rounded-xl border border-border bg-card shadow-[var(--shadow-sm)] transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
+      className={cn(
+        "rounded-xl border border-border bg-card shadow-[var(--shadow-sm)] transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+        columnStatus ? "mb-3" : "mb-4",
+      )}
     >
       <div className="flex items-center gap-2.5 px-3.5 py-2.5 max-md:py-1.5">
         <Plus className="h-4 w-4 shrink-0 text-primary" />
         <input
           ref={inputRef}
           type="text"
-          aria-label={t("inspector.taskTitleAria")}
+          aria-label={
+            columnLabel
+              ? t("kanban.addTaskToColumnAria", { label: columnLabel })
+              : t("inspector.taskTitleAria")
+          }
+          autoFocus={Boolean(columnStatus)}
           value={title}
           onFocus={() => setExpanded(true)}
           onChange={(e) => setTitle(e.target.value)}
@@ -166,13 +193,23 @@ export function QuickAddBar({
               }
               return;
             }
+            if (e.key === "Escape" && onCancel) {
+              e.preventDefault();
+              e.stopPropagation();
+              onCancel();
+              return;
+            }
           }}
           placeholder={
-            navigation.kind === "view" && navigation.view === "today"
-              ? t("quickAdd.placeholderToday")
-              : navigation.kind === "view" && navigation.view === "upcoming"
-                ? t("quickAdd.placeholderUpcoming")
-                : t("quickAdd.placeholderDefault")
+            columnLabel
+              ? t("kanban.newColumnTaskPlaceholder", {
+                  label: locale === "en" ? columnLabel.toLowerCase() : columnLabel,
+                })
+              : view === "today"
+                ? t("quickAdd.placeholderToday")
+                : view === "upcoming"
+                  ? t("quickAdd.placeholderUpcoming")
+                  : t("quickAdd.placeholderDefault")
           }
           className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none max-md:min-h-11 max-md:text-base"
         />
@@ -187,8 +224,26 @@ export function QuickAddBar({
         </Button>
       </div>
 
-      {(expanded || title.length > 0) && (
+      {(columnStatus || expanded || title.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border bg-background/60 px-3.5 py-2 text-xs">
+          {!columnStatus && (
+            <Select value={status} onValueChange={(next) => setDraftStatus(next as TaskStatus)}>
+              <SelectTrigger
+                size="sm"
+                aria-label={t("quickAdd.statusAria")}
+                className="h-7 text-text-secondary"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {getStatusOptions(locale).map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Select
             value={priority}
             onValueChange={(next) => setPriority(next as TaskPriority)}
@@ -220,7 +275,7 @@ export function QuickAddBar({
             value={dueAt}
             onCommit={setDraftDueAt}
             placeholder={t("quickAdd.dueNone")}
-            ariaLabel={t("quickAdd.dueAria")}
+            ariaLabel={t(columnStatus ? "inspector.dueDate" : "quickAdd.dueAria")}
             disabled={submitting}
             className="h-7 w-auto max-w-full"
             presets={duePresets}
@@ -301,6 +356,17 @@ export function QuickAddBar({
               })}
             </SelectContent>
           </Select>
+          {onCancel && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onCancel}
+              className="ml-auto text-muted-foreground max-md:h-11"
+            >
+              {t("common.cancel")}
+            </Button>
+          )}
         </div>
       )}
     </form>

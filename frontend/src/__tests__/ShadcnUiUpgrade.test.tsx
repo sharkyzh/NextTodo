@@ -1511,7 +1511,7 @@ describe("shadcn/ui full interactive upgrade", () => {
         expect(quickAdd).toHaveFocus();
       });
 
-      // B5: Completed board view -> CommandPalette "新建任务" switches to Inbox list and focuses QuickAddBar
+      // B5: Completed board view opens the Inbox composer in the same layout.
       await user.click(screen.getByRole("button", { name: "看板" }));
       const desktopSidebar = document.querySelector<HTMLElement>(
         '[data-sidebar-surface="desktop"]',
@@ -1522,9 +1522,11 @@ describe("shadcn/ui full interactive upgrade", () => {
       await user.keyboard("{Control>}k{/Control}");
       await user.click(screen.getByRole("option", { name: /新建任务/ }));
       await waitFor(() => {
-        const quickAdd = screen.getByRole("textbox", { name: "任务标题" });
+        const quickAdd = screen.getByRole("textbox", { name: "向待办列添加任务" });
         expect(quickAdd).toHaveFocus();
       });
+      expect(screen.getByRole("heading", { name: "收件箱" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "看板", pressed: true })).toBeVisible();
 
       // B4: Complete recurring task -> open CommandPalette -> click toast "查看下一项" -> TaskInspector on top
       await user.click(

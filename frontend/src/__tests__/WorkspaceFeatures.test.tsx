@@ -418,7 +418,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     ).toBeVisible();
   });
 
-  it("manually archives completed tasks from the list and details", async () => {
+  it("shares the open default, completed filter, and archive actions between list and board", async () => {
     const user = userEvent.setup();
     const first: TaskDto = {
       ...RECURRING_TASK,
@@ -428,7 +428,10 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       isArchived: false,
     };
     const second: TaskDto = { ...first, id: "t-detail", title: "详情归档用例" };
-    const taskById = new Map([first, second].map((task) => [task.id, task]));
+    const third: TaskDto = { ...first, id: "t-board", title: "看板归档用例" };
+    const completedTasks = [first, second, third];
+    const openTask: TaskDto = { ...RECURRING_TASK, id: "t-open", title: "未完成用例" };
+    const taskById = new Map(completedTasks.map((task) => [task.id, task]));
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const { pathname, searchParams } = new URL(String(input), window.location.origin);
       const pending = [...taskById.values()].filter((task) => !task.isArchived);
@@ -443,7 +446,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
         const view = searchParams.get("view");
         const items = view === "archived"
           ? [...taskById.values()].filter((task) => task.isArchived)
-          : view === "completed" ? pending : [];
+          : view === "completed" || searchParams.get("status") === "done" ? pending : [openTask];
         return okJson({ items });
       }
       return okJson({ items: [], unreadCount: 0 });
@@ -466,8 +469,23 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       </ThemeProvider>,
     );
 
-    await user.click(screen.getByRole("button", { name: /^已完成/ }));
-    await user.click(await screen.findByRole("button", { name: "归档「列表归档用例」" }));
+    expect(await screen.findByTestId(`task-row-${openTask.id}`)).toBeVisible();
+    expect(screen.queryByTestId(`task-row-${first.id}`)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "看板" }));
+    expect(await screen.findByRole("button", { name: openTask.title })).toBeVisible();
+    expect(screen.queryByRole("button", { name: third.title })).not.toBeInTheDocument();
+    const columns = within(screen.getByRole("group", { name: "看板分列" }));
+    await user.click(columns.getByRole("button", { name: /^已完成/ }));
+    expect(await screen.findByRole("button", { name: third.title })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "列表" }));
+    const statusFilter = () => screen.getByRole("combobox", { name: "按状态筛选" });
+    expect(statusFilter()).toHaveTextContent("已完成");
+    expect(await screen.findByRole("button", { name: "归档「列表归档用例」" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "「列表归档用例」的更多操作" }));
+    const menu = within(await screen.findByRole("menu"));
+    expect(menu.getByRole("menuitem", { name: "进行中" })).toBeVisible();
+    await user.click(menu.getByRole("menuitem", { name: "移入归档" }));
     await waitFor(() => expect(screen.queryByTestId(`task-row-${first.id}`)).not.toBeInTheDocument());
 
     await user.click(await screen.findByRole("button", { name: /^详情归档用例/ }));
@@ -478,10 +496,19 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     await user.click(details.getByRole("button", { name: "关闭详情面板" }));
     await waitFor(() => expect(screen.queryByTestId(`task-row-${second.id}`)).not.toBeInTheDocument());
 
+    await user.click(screen.getByRole("button", { name: "看板" }));
+    expect(statusFilter()).toHaveTextContent("已完成");
+    expect(await screen.findByRole("button", { name: "归档「看板归档用例」" })).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "「看板归档用例」的更多操作" }));
+    const boardMenu = within(await screen.findByRole("menu"));
+    expect(boardMenu.getByRole("menuitem", { name: "移至进行中" })).toBeVisible();
+    await user.click(boardMenu.getByRole("menuitem", { name: "移入归档" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "看板归档用例" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("dialog", { name: "任务详情面板" })).not.toBeInTheDocument();
+
     await user.click(screen.getByRole("button", { name: "已归档" }));
-    expect(await screen.findByTestId(`task-row-${first.id}`)).toBeVisible();
-    expect(screen.getByTestId(`task-row-${second.id}`)).toBeVisible();
-    for (const task of [first, second]) {
+    for (const task of completedTasks) {
+      expect(await screen.findByTestId(`task-row-${task.id}`)).toBeVisible();
       expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${task.id}/archive`),
         expect.objectContaining({ method: "POST" }));
     }
@@ -866,6 +893,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       subtasks: [],
     };
     let boardTaskStatus = boardTask.status;
+    let recurringTask = RECURRING_TASK;
 
     const taskListUrls: string[] = [];
     let failCompletion = true;
@@ -892,7 +920,9 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
           failCompletion = false;
           return new Response(null, { status: 500 });
         }
-        return completionResponse;
+        const response = await completionResponse;
+        recurringTask = completedTask;
+        return response;
       }
 
       if (url.endsWith("/tasks/reorder") && method === "POST") {
@@ -907,10 +937,11 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
 
       if (url.includes("/tasks") && method === "GET") {
         taskListUrls.push(url);
+        const filter = new URL(url, window.location.origin).searchParams.get("status");
         return okJson({
-          items: url.includes("includeCompleted=true")
-            ? [completedTask, { ...boardTask, status: boardTaskStatus }]
-            : [RECURRING_TASK],
+          items: [recurringTask, { ...boardTask, status: boardTaskStatus }].filter((task) =>
+            filter ? task.status === filter : task.status !== "done",
+          ),
         });
       }
 
@@ -962,13 +993,9 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     ).toBeInTheDocument();
     expect(startNote).toHaveBeenCalled();
 
-    // Switch to Board view -> requests includeCompleted=true
     await user.click(screen.getByRole("button", { name: /^看板$/i }));
-    await waitFor(() => {
-      expect(
-        taskListUrls.some((u) => u.includes("includeCompleted=true")),
-      ).toBe(true);
-    });
+    expect(await screen.findByRole("button", { name: boardTask.title })).toBeVisible();
+    expect(taskListUrls.every((url) => !url.includes("includeCompleted"))).toBe(true);
 
     async function openSoundSettings() {
       await user.click(screen.getByRole("button", { name: /^打开账户菜单（/ }));
@@ -978,6 +1005,8 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     }
 
     async function moveBoardTask(status: "已完成" | "待办") {
+      await user.click(screen.getByRole("combobox", { name: "按状态筛选" }));
+      await user.click(screen.getByRole("option", { name: status === "待办" ? "已完成" : "未完成" }));
       const columnMenu = await screen.findByRole("button", {
         name: "更改「Review launch notes」所在列",
       });

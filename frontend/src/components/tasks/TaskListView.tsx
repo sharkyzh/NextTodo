@@ -45,6 +45,13 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -59,6 +66,7 @@ import {
 import { formatDueDate, isTaskOverdue } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
 import {
+  canArchiveTask,
   formatRecurrenceSummary,
   getPriorityMeta,
   getStatusMeta,
@@ -157,7 +165,7 @@ interface TaskRowViewProps {
   };
   onSelect: () => void;
   onChangeStatus: (status: TaskStatus) => void;
-  onArchive?: () => void;
+  onArchiveTask?: (taskId: string) => void;
 }
 
 function TaskRowView({
@@ -173,12 +181,21 @@ function TaskRowView({
   dragHandle,
   onSelect,
   onChangeStatus,
-  onArchive,
+  onArchiveTask,
 }: TaskRowViewProps) {
   const { locale, t } = useI18n();
   const isCompact = density === "compact";
   const statusTriggerId = `task-list-status-${task.id}`;
+  const statusOptions = getStatusOptions(locale);
+  const restoreStatusFocus = (event: Event) => {
+    // The row can remount in a different status group after a change.
+    event.preventDefault();
+    document.getElementById(statusTriggerId)?.focus({ preventScroll: true });
+  };
   const isDone = task.status === "done";
+  const onArchive = onArchiveTask && canArchiveTask(task)
+    ? () => onArchiveTask(task.id)
+    : undefined;
   const overdue = isTaskOverdue(task);
   const recurrenceLabel = formatRecurrenceSummary(
     task.recurrenceRule,
@@ -262,44 +279,45 @@ function TaskRowView({
             onSelect();
           }
         }}
-        className="min-w-0 flex-1 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:py-2"
+        className={cn(
+          "grid min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto] self-center rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:py-2",
+          task.assignee && "gap-x-1.5",
+        )}
       >
-        <div className="flex items-start justify-between gap-2">
-          <span
-            className={cn(
-              "min-w-0 font-semibold transition-colors max-md:line-clamp-2 max-md:break-words md:truncate",
-              isCompact ? "text-[13px] leading-snug" : "text-sm leading-snug",
-              isDone ? "text-muted-foreground line-through" : "text-foreground",
-            )}
-          >
-            {task.title}
-          </span>
-
-          {task.assignee && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span>
-                  <Avatar
-                    name={task.assignee.displayName}
-                    color={task.assignee.avatarColor}
-                    size="xs"
-                    title={t("taskList.assignedTo", {
-                      name: task.assignee.displayName,
-                    })}
-                  />
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>
-                {t("taskList.assignedTo", { name: task.assignee.displayName })}
-              </TooltipContent>
-            </Tooltip>
+        <span
+          className={cn(
+            "col-start-1 row-start-1 min-w-0 font-semibold transition-colors max-md:line-clamp-2 max-md:break-words md:truncate",
+            isCompact ? "text-[13px] leading-snug" : "text-sm leading-snug",
+            isDone ? "text-muted-foreground line-through" : "text-foreground",
           )}
-        </div>
+        >
+          {task.title}
+        </span>
+
+        {task.assignee && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="col-start-2 row-start-1 row-end-3 inline-flex size-7 items-center justify-center self-center">
+                <Avatar
+                  name={task.assignee.displayName}
+                  color={task.assignee.avatarColor}
+                  size="xs"
+                  title={t("taskList.assignedTo", {
+                    name: task.assignee.displayName,
+                  })}
+                />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t("taskList.assignedTo", { name: task.assignee.displayName })}
+            </TooltipContent>
+          </Tooltip>
+        )}
 
         {/* Metadata strip */}
         <div
           className={cn(
-            "flex flex-wrap items-center gap-x-2.5 text-[11px] text-muted-foreground",
+            "col-start-1 row-start-2 flex flex-wrap items-center gap-x-2.5 text-[11px] text-muted-foreground",
             isCompact ? "mt-0.5 gap-y-0.5" : "mt-1 gap-y-1",
           )}
         >
@@ -404,57 +422,87 @@ function TaskRowView({
         </div>
       </div>
 
-      {onArchive && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0 md:self-center max-md:size-11"
-          title={t("inspector.archiveTask")}
-          aria-label={t("taskList.archiveAria", { title: task.title })}
-          onClick={onArchive}
+      {onArchive ? (
+        <div className="flex shrink-0 items-center gap-0.5 self-center">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="max-md:size-11"
+            title={t("inspector.archiveTask")}
+            aria-label={t("taskList.archiveAria", { title: task.title })}
+            onClick={onArchive}
+          >
+            <Archive className="size-4" aria-hidden="true" />
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                id={statusTriggerId}
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("taskList.actionsAria", { title: task.title })}
+                className="max-md:size-11 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
+              >
+                <Ellipsis className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" onCloseAutoFocus={restoreStatusFocus}>
+              {statusOptions.map((status) => (
+                <DropdownMenuItem
+                  key={status.value}
+                  disabled={status.value === task.status}
+                  onSelect={() => onChangeStatus(status.value)}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: status.dotColor }}
+                  />
+                  {status.label}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onArchive}>
+                <Archive className="size-3.5" aria-hidden="true" />
+                {t("taskList.moveToArchive")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      ) : (
+        <Select
+          value={task.status}
+          onValueChange={(value) => onChangeStatus(value as TaskStatus)}
         >
-          <Archive className="size-4" aria-hidden="true" />
-        </Button>
+          <SelectTrigger
+            id={statusTriggerId}
+            aria-label={t("taskList.changeStatusAria", { title: task.title })}
+            size="sm"
+            className="shrink-0 self-center max-md:size-11 max-md:justify-center max-md:border-transparent max-md:bg-transparent max-md:p-0 max-md:shadow-none max-md:[&>span]:flex-none max-md:[&>svg]:hidden"
+          >
+            <Ellipsis className="size-4 text-text-secondary md:hidden" aria-hidden="true" />
+            <span className="max-md:sr-only">
+              <SelectValue />
+            </span>
+          </SelectTrigger>
+          <SelectContent align="end" onCloseAutoFocus={restoreStatusFocus}>
+            {statusOptions.map((status) => (
+              <SelectItem key={status.value} value={status.value}>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: status.dotColor }}
+                  />
+                  {status.label}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
-
-      <Select
-        value={task.status}
-        onValueChange={(value) => onChangeStatus(value as TaskStatus)}
-      >
-        <SelectTrigger
-          id={statusTriggerId}
-          aria-label={t("taskList.changeStatusAria", { title: task.title })}
-          size="sm"
-          className="shrink-0 md:self-center max-md:size-11 max-md:justify-center max-md:border-transparent max-md:bg-transparent max-md:p-0 max-md:shadow-none max-md:[&>span]:flex-none max-md:[&>svg]:hidden"
-        >
-          <Ellipsis className="size-4 text-text-secondary md:hidden" aria-hidden="true" />
-          <span className="max-md:sr-only">
-            <SelectValue />
-          </span>
-        </SelectTrigger>
-        <SelectContent
-          align="end"
-          onCloseAutoFocus={(event) => {
-            // The row can remount in a different status group after a change.
-            event.preventDefault();
-            document.getElementById(statusTriggerId)?.focus({ preventScroll: true });
-          }}
-        >
-          {getStatusOptions(locale).map((status) => (
-            <SelectItem key={status.value} value={status.value}>
-              <span className="inline-flex items-center gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: status.dotColor }}
-                />
-                {status.label}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
     </div>
   );
 }
@@ -690,11 +738,7 @@ export function TaskListView({
             density={density}
             onSelect={() => onSelectTask(task.id)}
             onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
-            onArchive={
-              isCompletedView && task.status === "done" && task.isArchived === false && onArchiveTask
-                ? () => onArchiveTask(task.id)
-                : undefined
-            }
+            onArchiveTask={onArchiveTask}
           />
         ))}
       </div>
@@ -756,6 +800,7 @@ export function TaskListView({
                     density={density}
                     onSelect={() => onSelectTask(task.id)}
                     onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
+                    onArchiveTask={onArchiveTask}
                   />
                 ))}
               </div>

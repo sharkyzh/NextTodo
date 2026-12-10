@@ -100,7 +100,7 @@ import {
   TASK_REMINDER_TIME_ZONE,
 } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
-import { getPriorityOptions, getStatusOptions } from "@/lib/taskMeta";
+import { canArchiveTask, getPriorityOptions, getStatusOptions } from "@/lib/taskMeta";
 import { cn } from "@/lib/utils";
 import { TaskAttachments } from "./TaskAttachments";
 
@@ -517,7 +517,7 @@ export function TaskInspector({
           {isDone ? t("inspector.completed") : t("inspector.markComplete")}
         </Button>
 
-        {isDone && task.isArchived === false && onArchiveTask && (
+        {onArchiveTask && canArchiveTask(task) && (
           <Button
             type="button"
             variant="outline"

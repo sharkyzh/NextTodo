@@ -3,7 +3,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type Ref,
 } from "react";
 import {
@@ -36,29 +35,29 @@ import type {
   ReorderTasksRequest,
   TaskDto,
   TaskStatus,
+  WorkspaceMemberDto,
 } from "@contracts/api";
 import {
+  Archive,
   Bell,
   Calendar,
   Check,
   Ellipsis,
   GripVertical,
   ListChecks,
-  Loader2,
   Plus,
   Repeat,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DateTimePicker } from "@/components/ui/date-picker";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import {
   Tooltip,
   TooltipContent,
@@ -66,11 +65,11 @@ import {
 } from "@/components/ui/tooltip";
 import {
   formatDueDate,
-  getDefaultTaskDueAt,
   isTaskOverdue,
 } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
 import {
+  canArchiveTask,
   formatRecurrenceSummary,
   getPriorityMeta,
   getStatusMeta,
@@ -79,18 +78,22 @@ import {
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
+import { QuickAddBar } from "@/components/tasks/QuickAddBar";
 
 interface KanbanBoardViewProps {
   tasks: TaskDto[];
   projectsById: Map<string, ProjectDto>;
+  members?: WorkspaceMemberDto[];
   navigation: NavigationSelection;
   selectedTaskId: string | null;
   loading: boolean;
   statusFilter?: TaskStatus | "";
+  onStatusFilterChange?: (status: TaskStatus) => void;
   addRequested?: boolean;
   onAddRequestHandled?: () => void;
   onSelectTask: (taskId: string) => void;
   onToggleComplete: (task: TaskDto) => void;
+  onArchiveTask?: (taskId: string) => void;
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
   onReorderTasks: (req: ReorderTasksRequest, optimisticTasks: TaskDto[]) => void;
 }
@@ -122,6 +125,7 @@ interface CardVisualProps {
   onSelect?: () => void;
   onToggleComplete?: () => void;
   onMove?: (status: TaskStatus) => void;
+  onArchive?: () => void;
 }
 
 function KanbanCardContent({
@@ -134,6 +138,7 @@ function KanbanCardContent({
   onSelect,
   onToggleComplete,
   onMove,
+  onArchive,
 }: CardVisualProps) {
   const { locale, t } = useI18n();
   const isDone = task.status === "done";
@@ -229,7 +234,7 @@ function KanbanCardContent({
                 variant="ghost"
                 size="icon-xs"
                 id={moveTriggerId}
-                aria-label={t("kanban.moveMenuAria", { title: task.title })}
+                aria-label={t(onArchive ? "taskList.actionsAria" : "kanban.moveMenuAria", { title: task.title })}
                 onClick={(e) => e.stopPropagation()}
                 className="max-lg:size-11"
               >
@@ -260,6 +265,15 @@ function KanbanCardContent({
                     {t("kanban.moveToStatus", { label })}
                   </DropdownMenuItem>
                 ))}
+              {onArchive && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={onArchive}>
+                    <Archive className="size-3.5" aria-hidden="true" />
+                    {t("taskList.moveToArchive")}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -337,12 +351,32 @@ function KanbanCardContent({
           )}
         </div>
 
-        {task.assignee && (
-          <Avatar
-            name={task.assignee.displayName}
-            color={task.assignee.avatarColor}
-            size="xs"
-          />
+        {(task.assignee || onArchive) && (
+          <div className="flex shrink-0 items-center gap-1">
+            {task.assignee && (
+              <Avatar
+                name={task.assignee.displayName}
+                color={task.assignee.avatarColor}
+                size="xs"
+              />
+            )}
+            {onArchive && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="max-lg:size-11"
+                title={t("inspector.archiveTask")}
+                aria-label={t("taskList.archiveAria", { title: task.title })}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onArchive();
+                }}
+              >
+                <Archive className="size-4" aria-hidden="true" />
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
@@ -375,6 +409,7 @@ function SortableKanbanCard({
   onSelect,
   onToggleComplete,
   onMove,
+  onArchive,
 }: {
   task: TaskDto;
   project: ProjectDto | undefined;
@@ -383,6 +418,7 @@ function SortableKanbanCard({
   onSelect: () => void;
   onToggleComplete: () => void;
   onMove: (status: TaskStatus) => void;
+  onArchive?: () => void;
 }) {
   const {
     attributes,
@@ -409,6 +445,7 @@ function SortableKanbanCard({
         onSelect={onSelect}
         onToggleComplete={onToggleComplete}
         onMove={onMove}
+        onArchive={onArchive}
       />
     </div>
   );
@@ -420,6 +457,8 @@ function KanbanColumn({
   dotColor,
   tasks,
   projectsById,
+  projects,
+  members,
   navigation,
   selectedTaskId,
   canAddTask,
@@ -431,13 +470,16 @@ function KanbanColumn({
   onSelectTask,
   onToggleComplete,
   onMoveTask,
-  onCreateInColumn,
+  onArchiveTask,
+  onCreateTask,
 }: {
   status: TaskStatus;
   label: string;
   dotColor: string;
   tasks: TaskDto[];
   projectsById: Map<string, ProjectDto>;
+  projects: ProjectDto[];
+  members: WorkspaceMemberDto[];
   navigation: NavigationSelection;
   selectedTaskId: string | null;
   canAddTask: boolean;
@@ -449,48 +491,20 @@ function KanbanColumn({
   onSelectTask: (taskId: string) => void;
   onToggleComplete: (task: TaskDto) => void;
   onMoveTask: (task: TaskDto, targetStatus: TaskStatus) => void;
-  onCreateInColumn: (
-    status: TaskStatus,
-    title: string,
-    dueAt: string | null,
-  ) => Promise<void>;
+  onArchiveTask?: (taskId: string) => void;
+  onCreateTask: (req: CreateTaskRequest) => Promise<void>;
 }) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const { setNodeRef, isOver } = useDroppable({ id: toColumnId(status) });
-  const [draft, setDraft] = useState("");
-  const [draftDueAt, setDraftDueAt] = useState<string | null>();
-  const [saving, setSaving] = useState(false);
-  const isComposingRef = useRef(false);
   const addButtonRef = useRef<HTMLButtonElement>(null);
-  const formRef = useRef<HTMLFormElement>(null);
-
-  const view = navigation.kind === "view" ? navigation.view : undefined;
-  const dueAt = draftDueAt === undefined ? getDefaultTaskDueAt(view) : draftDueAt;
+  const composerRef = useRef<HTMLDivElement>(null);
   const ids = useMemo(() => tasks.map((t) => t.id), [tasks]);
 
-  const resetDraft = () => {
-    if (formRef.current?.contains(document.activeElement)) {
+  const closeComposer = () => {
+    if (composerRef.current?.contains(document.activeElement)) {
       addButtonRef.current?.focus({ preventScroll: true });
     }
     onStopAdding();
-    setDraft("");
-    setDraftDueAt(undefined);
-  };
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (isComposingRef.current) return;
-    const trimmed = draft.trim();
-    if (!trimmed || saving) return;
-    setSaving(true);
-    try {
-      await onCreateInColumn(status, trimmed, dueAt);
-      resetDraft();
-    } catch {
-      // Error toast is already surfaced by WorkspaceShell; preserve user's draft text
-    } finally {
-      setSaving(false);
-    }
   };
 
   return (
@@ -533,70 +547,20 @@ function KanbanColumn({
       </div>
 
       {canAddTask && adding && (
-        <form ref={formRef} onSubmit={handleSubmit} className="mb-3 space-y-1.5">
-          <Input
-            ref={inputRef}
-            type="text"
-            autoFocus
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onCompositionStart={() => {
-              isComposingRef.current = true;
+        <div ref={composerRef}>
+          <QuickAddBar
+            inputRef={inputRef}
+            navigation={navigation}
+            projects={projects}
+            members={members}
+            columnStatus={status}
+            onCancel={closeComposer}
+            onCreateTask={async (request) => {
+              await onCreateTask(request);
+              closeComposer();
             }}
-            onCompositionEnd={() => {
-              isComposingRef.current = false;
-            }}
-            onKeyDown={(e) => {
-              if (
-                e.nativeEvent.isComposing ||
-                e.keyCode === 229 ||
-                isComposingRef.current
-              ) {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                }
-                return;
-              }
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                resetDraft();
-              }
-            }}
-            placeholder={t("kanban.newColumnTaskPlaceholder", {
-              label: locale === "en" ? label.toLowerCase() : label,
-            })}
-            aria-label={t("kanban.addTaskToColumnAria", { label })}
-            className="h-8 border-primary bg-card px-2.5 text-xs max-lg:h-11 max-lg:text-base"
           />
-          <DateTimePicker
-            value={dueAt}
-            onCommit={setDraftDueAt}
-            placeholder={t("inspector.dueDate")}
-            ariaLabel={t("inspector.dueDate")}
-            disabled={saving}
-          />
-          <div className="flex items-center justify-end gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={resetDraft}
-              className="text-muted-foreground max-lg:h-11"
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              size="xs"
-              disabled={!draft.trim() || saving}
-              className="max-lg:h-11"
-            >
-              {saving && <Loader2 className="h-3 w-3 animate-spin" />}
-              {t("common.add")}
-            </Button>
-          </div>
-        </form>
+        </div>
       )}
 
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>
@@ -613,6 +577,11 @@ function KanbanColumn({
               onSelect={() => onSelectTask(task.id)}
               onToggleComplete={() => onToggleComplete(task)}
               onMove={(targetStatus) => onMoveTask(task, targetStatus)}
+              onArchive={
+                onArchiveTask && canArchiveTask(task)
+                  ? () => onArchiveTask(task.id)
+                  : undefined
+              }
             />
           ))}
           {tasks.length === 0 && !adding && (
@@ -643,19 +612,23 @@ function KanbanColumn({
 export function KanbanBoardView({
   tasks,
   projectsById,
+  members = [],
   navigation,
   selectedTaskId,
   loading,
   statusFilter = "",
+  onStatusFilterChange,
   addRequested = false,
   onAddRequestHandled,
   onSelectTask,
   onToggleComplete,
+  onArchiveTask,
   onCreateTask,
   onReorderTasks,
 }: KanbanBoardViewProps) {
   const { locale, t } = useI18n();
   const statusOptions = getStatusOptions(locale);
+  const projects = useMemo(() => [...projectsById.values()], [projectsById]);
   const isDesktop = useIsDesktop();
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [mobileStatus, setMobileStatus] = useState<TaskStatus>(
@@ -673,6 +646,9 @@ export function KanbanBoardView({
 
   const isCompletedView =
     navigation.kind === "view" && navigation.view === "completed";
+  const isChronologicalView =
+    isCompletedView ||
+    (navigation.kind === "view" && navigation.view === "upcoming");
   const visibleStatus = isCompletedView ? "done" : mobileStatus;
 
   useEffect(() => {
@@ -680,9 +656,7 @@ export function KanbanBoardView({
   }, [statusFilter, isCompletedView]);
 
   useEffect(() => {
-    if (isCompletedView) {
-      setComposingStatus((current) => (current === "done" ? current : null));
-    }
+    if (isCompletedView) setComposingStatus(null);
   }, [isCompletedView]);
 
   useEffect(() => {
@@ -798,6 +772,7 @@ export function KanbanBoardView({
     }
 
     if (sourceStatus === targetStatus) {
+      if (isChronologicalView || sourceStatus === "done") return;
       const colTasks = grouped[sourceStatus];
       const oldIndex = colTasks.findIndex((t) => t.id === activeId);
       if (oldIndex === -1 || targetIndex === -1) {
@@ -869,19 +844,6 @@ export function KanbanBoardView({
     );
   };
 
-  const handleCreateInColumn = async (
-    status: TaskStatus,
-    title: string,
-    dueAt: string | null,
-  ) => {
-    await onCreateTask({
-      title,
-      status,
-      projectId: navigation.kind === "project" ? navigation.projectId : null,
-      dueAt,
-    });
-  };
-
   if (loading) {
     return (
       <div
@@ -921,7 +883,10 @@ export function KanbanBoardView({
               key={value}
               type="button"
               aria-pressed={value === visibleStatus}
-              onClick={() => setMobileStatus(value)}
+              onClick={() => {
+                setMobileStatus(value);
+                if (value === "done" || statusFilter) onStatusFilterChange?.(value);
+              }}
               className={cn(
                 "flex min-h-11 flex-wrap items-center justify-center gap-x-1 rounded-lg px-1.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 value === visibleStatus
@@ -946,9 +911,11 @@ export function KanbanBoardView({
             dotColor={col.dotColor}
             tasks={grouped[col.value]}
             projectsById={projectsById}
+            projects={projects}
+            members={members}
             navigation={navigation}
             selectedTaskId={selectedTaskId}
-            canAddTask={!isCompletedView || col.value === "done"}
+            canAddTask={!isCompletedView}
             visibleOnMobile={col.value === visibleStatus}
             adding={composingStatus === col.value}
             inputRef={composingStatus === col.value ? composerInputRef : undefined}
@@ -961,10 +928,11 @@ export function KanbanBoardView({
             }
             onSelectTask={onSelectTask}
             onToggleComplete={onToggleComplete}
+            onArchiveTask={onArchiveTask}
             onMoveTask={(task, targetStatus) =>
               moveToColumn(task, targetStatus, grouped[targetStatus].length)
             }
-            onCreateInColumn={handleCreateInColumn}
+            onCreateTask={onCreateTask}
           />
         ))}
       </div>

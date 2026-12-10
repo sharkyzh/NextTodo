@@ -3,10 +3,15 @@ import {
   type AppLocale,
   type RecurrenceRule,
   type SmartView,
+  type TaskDto,
   type TaskPriority,
   type TaskStatus,
   type WorkspaceRole,
 } from "@contracts/api";
+
+export function canArchiveTask(task: Pick<TaskDto, "status" | "isArchived">): boolean {
+  return task.status === "done" && task.isArchived === false;
+}
 
 export interface PriorityOption {
   value: TaskPriority;

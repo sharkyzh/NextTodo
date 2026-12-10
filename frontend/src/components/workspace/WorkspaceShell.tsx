@@ -593,23 +593,16 @@ export function WorkspaceShell({
     activeArchiveSearch,
   );
 
-  const handleSelectNavigation = useCallback(
-    (nextNav: NavigationSelection) => {
-      setBoardAddRequested(false);
-      setNavigation(nextNav);
-      if (nextNav.kind === "view") {
-        setFilters((prev) =>
-          prev.status &&
-          (nextNav.view === "completed" ||
-            nextNav.view === "archived" ||
-            (displayMode === "list" && prev.status === "done"))
-            ? { ...prev, status: "" }
-            : prev,
-        );
-      }
-    },
-    [displayMode],
-  );
+  const handleSelectNavigation = useCallback((nextNav: NavigationSelection) => {
+    setBoardAddRequested(false);
+    setNavigation(nextNav);
+    if (
+      nextNav.kind === "view" &&
+      (nextNav.view === "completed" || nextNav.view === "archived")
+    ) {
+      setFilters((prev) => (prev.status ? { ...prev, status: "" } : prev));
+    }
+  }, []);
 
   useEffect(() => {
     const syncPage = () => {
@@ -712,14 +705,9 @@ export function WorkspaceShell({
       } catch {
         // ignore storage errors
       }
-      if (mode === "list" && navigation.kind === "view") {
-        setFilters((prev) =>
-          prev.status === "done" ? { ...prev, status: "" } : prev,
-        );
-      }
       if (mode === "list") setBoardAddRequested(false);
     },
-    [displayModeStorageKey, isArchivedView, navigation.kind],
+    [displayModeStorageKey, isArchivedView],
   );
 
   const handleTaskDetailsPlacementChange = useCallback(
@@ -978,7 +966,6 @@ export function WorkspaceShell({
 
   const buildTaskQuery = useCallback((): TaskQueryParams => {
     const query: TaskQueryParams = {
-      includeCompleted: effectiveDisplayMode === "board" ? true : undefined,
       assigneeId: filters.assigneeId || undefined,
       priority: filters.priority || undefined,
       status: isDoneView ? undefined : filters.status || undefined,
@@ -991,7 +978,7 @@ export function WorkspaceShell({
       query.view = navigation.view;
     }
     return query;
-  }, [activeArchiveSearch, effectiveDisplayMode, filters, isDoneView, navigation]);
+  }, [activeArchiveSearch, filters, isDoneView, navigation]);
 
   const refreshTasks = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -1220,8 +1207,8 @@ export function WorkspaceShell({
     }
     if (isDoneView) {
       handleSelectNavigation({ kind: "view", view: "inbox" });
-      if (displayMode === "board") handleChangeDisplayMode("list");
-    } else if (displayMode === "board") {
+    }
+    if (displayMode === "board") {
       setBoardAddRequested(true);
       return;
     }
@@ -1234,7 +1221,6 @@ export function WorkspaceShell({
     isDoneView,
     handleSelectNavigation,
     displayMode,
-    handleChangeDisplayMode,
   ]);
 
   const handleBoardAddRequestHandled = useCallback(() => {
@@ -2497,6 +2483,7 @@ export function WorkspaceShell({
                     navigation={navigation}
                     projects={projects}
                     members={members}
+                    defaultStatus={filters.status || "todo"}
                     onCreateTask={handleCreateTask}
                   />
                 )}
@@ -2527,14 +2514,19 @@ export function WorkspaceShell({
               <KanbanBoardView
                 tasks={tasks}
                 projectsById={projectsById}
+                members={members}
                 navigation={navigation}
                 selectedTaskId={selectedTaskId}
                 loading={tasksLoading}
                 statusFilter={filters.status}
+                onStatusFilterChange={(status) =>
+                  setFilters((prev) => (prev.status === status ? prev : { ...prev, status }))
+                }
                 addRequested={boardAddRequested && !commandPaletteOpen && !settingsPageOpen}
                 onAddRequestHandled={handleBoardAddRequestHandled}
                 onSelectTask={(id) => setSelectedTaskId(id)}
                 onToggleComplete={handleToggleComplete}
+                onArchiveTask={handleArchiveTask}
                 onCreateTask={handleCreateTask}
                 onReorderTasks={(req, optimistic) =>
                   void handleReorderTasks(req, optimistic)

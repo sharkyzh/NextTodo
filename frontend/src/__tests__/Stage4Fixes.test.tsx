@@ -171,7 +171,7 @@ describe("Stage 4 frontend fixes", () => {
     vi.restoreAllMocks();
   });
 
-  it("offers Done in the Today board, hides the status filter in Completed, and counts active filters", async () => {
+  it("offers the same status filters in the Today list and board and hides them in Completed", async () => {
     const user = userEvent.setup();
     const onChangeFilters = vi.fn();
 
@@ -197,17 +197,17 @@ describe("Stage 4 frontend fixes", () => {
     expect(statusSelect).toHaveTextContent("进行中");
     await user.click(statusSelect);
     const listBox = screen.getByRole("listbox");
-    expect(within(listBox).getByRole("option", { name: "全部状态" })).toBeInTheDocument();
+    expect(within(listBox).getByRole("option", { name: "未完成" })).toBeInTheDocument();
     expect(within(listBox).getByRole("option", { name: "待办" })).toBeInTheDocument();
     expect(within(listBox).getByRole("option", { name: "进行中" })).toBeInTheDocument();
-    expect(within(listBox).queryByRole("option", { name: "已完成" })).not.toBeInTheDocument();
+    expect(within(listBox).getByRole("option", { name: "已完成" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
     const clearButton = screen.getByRole("button", { name: /清除 \(2\)/i });
     await user.click(clearButton);
     expect(onChangeFilters).toHaveBeenCalledWith(EMPTY_TASK_FILTERS);
 
-    // Board view adds Done option
+    // Board view offers the same Done option.
     rerender(
       <WorkspaceHeader
         navigation={{ kind: "view", view: "today" }}
@@ -590,6 +590,9 @@ describe("Stage 4 frontend fixes", () => {
     );
 
     await user.type(screen.getByRole("textbox"), "Prepare handover");
+    const statusSelect = screen.getByRole("combobox", { name: "快速添加状态" });
+    await user.click(statusSelect);
+    await user.click(screen.getByRole("option", { name: "进行中" }));
     const trigger = screen.getByRole("button", { name: "快速添加截止日期" });
     await user.click(trigger);
     await user.click(screen.getByRole("button", { name: "下周" }));
@@ -606,19 +609,22 @@ describe("Stage 4 frontend fixes", () => {
     await user.click(screen.getByRole("button", { name: "添加" }));
     expect(onCreateTask).toHaveBeenCalledWith(expect.objectContaining({
       title: "Prepare handover",
+      status: "in_progress",
       dueAt: new Date(2026, 11, 16, 14, 35).toISOString(),
     }));
     expect(trigger).toHaveTextContent("无截止日期");
+    expect(statusSelect).toHaveTextContent("待办");
   });
 
-  it("saves a specific deadline in a Kanban column and allows clearing the next task's default deadline", async () => {
+  it("sets project, assignee, priority, and deadline when adding a task in a Kanban column", async () => {
     const user = userEvent.setup();
     vi.setSystemTime(new Date(2026, 11, 8, 10));
     const onCreateTask = vi.fn().mockResolvedValue(undefined);
     render(
       <KanbanBoardView
         tasks={[]}
-        projectsById={new Map()}
+        projectsById={new Map([[ACTIVE_PROJECT.id, ACTIVE_PROJECT]])}
+        members={MEMBERS}
         navigation={{ kind: "view", view: "today" }}
         selectedTaskId={null}
         loading={false}
@@ -632,6 +638,12 @@ describe("Stage 4 frontend fixes", () => {
     const column = within(screen.getByRole("region", { name: "进行中列" }));
     await user.click(column.getByRole("button", { name: "向进行中列添加任务" }));
     await user.type(column.getByRole("textbox"), "Review release");
+    await user.click(column.getByRole("combobox", { name: "快速添加优先级" }));
+    await user.click(screen.getByRole("option", { name: "高" }));
+    await user.click(column.getByRole("combobox", { name: "快速添加负责人" }));
+    await user.click(screen.getByRole("option", { name: MEMBERS[0].displayName }));
+    await user.click(column.getByRole("combobox", { name: "快速添加项目" }));
+    await user.click(screen.getByRole("option", { name: ACTIVE_PROJECT.name }));
     await user.click(column.getByRole("button", { name: "截止时间" }));
     const picker = within(screen.getByRole("dialog", { name: "截止时间" }));
     await user.click(picker.getByRole("button", { name: /2026年12月9日/ }));
@@ -641,6 +653,9 @@ describe("Stage 4 frontend fixes", () => {
     expect(onCreateTask).toHaveBeenNthCalledWith(1, expect.objectContaining({
       title: "Review release",
       status: "in_progress",
+      priority: "high",
+      assigneeId: MEMBERS[0].userId,
+      projectId: ACTIVE_PROJECT.id,
       dueAt: new Date(2026, 11, 9, 0, 0).toISOString(),
     }));
 
@@ -657,7 +672,7 @@ describe("Stage 4 frontend fixes", () => {
     }));
   });
 
-  it("hides + Add task on Todo/In Progress columns in Completed board view and avoids nested interactive controls on Kanban cards", () => {
+  it("keeps Completed columns for existing work and avoids nested interactive controls on Kanban cards", () => {
     const tDone = makeTask({ id: "t-d", title: "Shipped feature", status: "done" });
     const projectsById = new Map([[ACTIVE_PROJECT.id, ACTIVE_PROJECT]]);
 
@@ -681,7 +696,7 @@ describe("Stage 4 frontend fixes", () => {
 
     expect(within(todoCol).queryByRole("button", { name: /添加任务/i })).not.toBeInTheDocument();
     expect(within(inProgCol).queryByRole("button", { name: /添加任务/i })).not.toBeInTheDocument();
-    expect(within(doneCol).getByRole("button", { name: /向已完成列添加任务/i })).toBeInTheDocument();
+    expect(within(doneCol).queryByRole("button", { name: /添加任务/i })).not.toBeInTheDocument();
 
     // Drag handle has touch-none and is NOT an ancestor of checkbox or title button
     const dragHandle = within(doneCol).getByRole("button", {
@@ -805,9 +820,9 @@ describe("Stage 4 frontend fixes", () => {
     expect(await screen.findByText(doneTask.title)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /^今天/ }));
-    expect(statusSelect).toHaveTextContent("全部状态");
+    expect(statusSelect).toHaveTextContent("已完成");
     await waitFor(() => expect(taskQuery.get("view")).toBe("today"));
-    expect(taskQuery.has("status")).toBe(false);
+    expect(taskQuery.get("status")).toBe("done");
   });
 
   it("moves an existing task from Todo to In Progress using its list row", async () => {
