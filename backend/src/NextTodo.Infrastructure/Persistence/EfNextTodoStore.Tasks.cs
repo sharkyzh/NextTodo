@@ -10,6 +10,16 @@ internal sealed partial class EfNextTodoStore
     {
         var query = WithTaskGraph(_db.Tasks.AsNoTracking()).Where(task => task.WorkspaceId == filter.WorkspaceId);
 
+        if (filter.DueFromUtc is { } dueFrom)
+        {
+            query = query.Where(task => task.DueAt >= dueFrom);
+        }
+
+        if (filter.DueBeforeUtc is { } dueBefore)
+        {
+            query = query.Where(task => task.DueAt < dueBefore);
+        }
+
         query = filter.View switch
         {
             SmartView.Inbox => query.Where(t => t.ProjectId == null),

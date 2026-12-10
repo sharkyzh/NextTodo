@@ -31,6 +31,8 @@ public sealed class TaskUseCases(
         string? priority,
         string? q,
         int? tzOffsetMinutes,
+        DateTimeOffset? dueFrom,
+        DateTimeOffset? dueBefore,
         bool includeCompleted,
         bool includeArchived,
         CancellationToken cancellationToken)
@@ -42,6 +44,10 @@ public sealed class TaskUseCases(
         var parsedPriority = ParseTaskPriority(priority);
         var parsedProjectId = ParseOptionalGuid(projectId, "projectId");
         var parsedTagId = ParseOptionalGuid(tagId, "tagId");
+        if (dueFrom >= dueBefore)
+        {
+            throw UseCaseException.ValidationField("dueBefore", BackendMessages.InvalidDueRange);
+        }
 
         var utcNow = timeProvider.GetUtcNow().UtcDateTime;
         var localTomorrowStartUtc = TimeZoneHelper.GetLocalTomorrowStartUtc(utcNow, tzOffsetMinutes);
@@ -65,7 +71,8 @@ public sealed class TaskUseCases(
 
         var filter = new TaskListFilter(
             wid, parsedView, parsedProjectId, parsedTagId, parsedAssignee, unassignedOnly,
-            parsedStatus, parsedPriority, q?.Trim(), utcNow, localTomorrowStartUtc, includeCompleted, includeArchived);
+            parsedStatus, parsedPriority, q?.Trim(), utcNow, localTomorrowStartUtc,
+            dueFrom?.UtcDateTime, dueBefore?.UtcDateTime, includeCompleted, includeArchived);
         var items = await tasks.ListTasksAsync(filter, cancellationToken);
         return new ListResponse<TaskDto>(items.Select(task => task.ToDto(utcNow)).ToList());
     }

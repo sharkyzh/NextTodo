@@ -49,6 +49,7 @@ interface QuickAddBarProps {
   projects: ProjectDto[];
   members: WorkspaceMemberDto[];
   defaultStatus?: TaskStatus;
+  defaultDueAt?: string | null;
   columnStatus?: TaskStatus;
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
   onCancel?: () => void;
@@ -60,6 +61,7 @@ export function QuickAddBar({
   projects,
   members,
   defaultStatus = "todo",
+  defaultDueAt,
   columnStatus,
   onCreateTask,
   onCancel,
@@ -90,7 +92,8 @@ export function QuickAddBar({
     [t],
   );
 
-  const dueAt = draftDueAt === undefined ? getDefaultTaskDueAt(view) : draftDueAt;
+  const initialDueAt = defaultDueAt === undefined ? getDefaultTaskDueAt(view) : defaultDueAt;
+  const dueAt = draftDueAt === undefined ? initialDueAt : draftDueAt;
   const status = columnStatus ?? draftStatus ?? defaultStatus;
   const effectiveProjectId =
     projectId && projects.some((p) => p.id === projectId) ? projectId : "";

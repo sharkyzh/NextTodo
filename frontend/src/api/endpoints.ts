@@ -236,6 +236,8 @@ export const api = {
           priority: params.priority,
           q: params.q,
           tzOffsetMinutes: params.tzOffsetMinutes ?? getTzOffsetMinutes(),
+          dueFrom: params.dueFrom,
+          dueBefore: params.dueBefore,
           includeCompleted: params.includeCompleted ? "true" : undefined,
           includeArchived: params.includeArchived ? "true" : undefined,
         },

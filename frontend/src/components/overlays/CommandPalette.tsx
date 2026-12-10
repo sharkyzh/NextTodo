@@ -9,6 +9,7 @@ import {
   Bell,
   Calendar,
   CalendarClock,
+  CalendarDays,
   CheckCircle2,
   Folder,
   Inbox,
@@ -65,6 +66,7 @@ type CommandPaletteProps = {
   projects: ProjectDto[];
   displayMode: DisplayMode;
   archiveView?: boolean;
+  calendarView?: boolean;
   returnFocusTo?: FocusTargetResolver;
   onClose: () => void;
   onSelectTask: (task: TaskDto) => void;
@@ -130,6 +132,7 @@ export function CommandPalette({
   projects,
   displayMode,
   archiveView = false,
+  calendarView = false,
   returnFocusTo,
   onClose,
   onSelectTask,
@@ -273,6 +276,20 @@ export function CommandPalette({
       }
     }
 
+    const calendarTitle = t("calendar.open");
+    if (!q || calendarTitle.toLowerCase().includes(q)) {
+      list.push({
+        id: "view-calendar",
+        section: "navigate",
+        title: calendarTitle,
+        icon: CalendarDays,
+        onRun: () => {
+          onSelectNavigation({ kind: "calendar" });
+          onClose();
+        },
+      });
+    }
+
     for (const project of projects.filter((p) => !p.isArchived)) {
       if (!q || project.name.toLowerCase().includes(q)) {
         list.push({
@@ -409,6 +426,7 @@ export function CommandPalette({
       if (archiveView && (action.id === "action-new-task" || action.id === "action-toggle-view")) {
         continue;
       }
+      if (calendarView && action.id === "action-toggle-view") continue;
       const searchable = `${action.title} ${action.keywords ?? ""}`.toLowerCase();
       if (!q || searchable.includes(q)) {
         list.push(action);
@@ -422,6 +440,7 @@ export function CommandPalette({
     projects,
     displayMode,
     archiveView,
+    calendarView,
     locale,
     t,
     toggleLocale,

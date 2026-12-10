@@ -96,6 +96,7 @@ export function WorkspaceHeader({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
   const priorityOptions = getPriorityOptions(locale);
+  const isCalendar = navigation.kind === "calendar";
 
   const smartViewMeta =
     navigation.kind === "view"
@@ -105,17 +106,17 @@ export function WorkspaceHeader({
   const title =
     navigation.kind === "project"
       ? (activeProject?.name ?? t("header.projectFallback"))
-      : (smartViewMeta?.label ?? "");
+      : isCalendar ? t("calendar.title") : (smartViewMeta?.label ?? "");
 
   const description =
     navigation.kind === "project"
       ? (activeProject?.description ?? t("header.projectDefaultDesc"))
-      : (smartViewMeta?.description ?? "");
+      : isCalendar ? t("calendar.description") : (smartViewMeta?.description ?? "");
 
   const isArchivedView =
     navigation.kind === "view" && navigation.view === "archived";
   const showStatusFilter =
-    displayMode === "list" &&
+    (isCalendar || displayMode === "list") &&
     !isArchivedView &&
     !(navigation.kind === "view" && navigation.view === "completed");
 
@@ -187,7 +188,7 @@ export function WorkspaceHeader({
             <p
               className={cn(
                 "mt-0.5 truncate text-xs text-muted-foreground",
-                navigation.kind === "view" && "max-md:sr-only",
+                navigation.kind !== "project" && "max-md:sr-only",
               )}
             >
               {description}
@@ -196,7 +197,7 @@ export function WorkspaceHeader({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!isArchivedView && (
+          {!isArchivedView && !isCalendar && (
             <div
               role="group"
               data-glass-surface="segmented"
@@ -388,7 +389,7 @@ export function WorkspaceHeader({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL_SENTINEL}>
-                {t("header.statusOpen")}
+                {t(isCalendar ? "calendar.statusAll" : "header.statusOpen")}
               </SelectItem>
               <SelectItem value="todo">
                 <span className="inline-flex items-center gap-1.5">
@@ -460,7 +461,7 @@ export function WorkspaceHeader({
             onClick={() =>
               onChangeFilters({
                 ...EMPTY_TASK_FILTERS,
-                status: displayMode === "board" ? filters.status : "",
+                status: displayMode === "board" && !isCalendar ? filters.status : "",
               })
             }
             className="text-primary hover:bg-brand-soft hover:text-primary max-md:col-span-2 max-md:h-11"

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   NotificationDto,
@@ -358,6 +358,98 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     vi.unstubAllGlobals();
     const { pathname, search } = window.location;
     window.history.replaceState(null, "", `${pathname}${search}`);
+  });
+
+  it("opens the task calendar, queries visible weeks, and creates a task on a chosen day", async () => {
+    vi.setSystemTime(new Date(2026, 11, 10, 12));
+    const matchMedia = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      ...matchMedia(query),
+      matches: query === "(min-width: 1024px)",
+    }));
+    const tasks: TaskDto[] = [8, 13, 15, 17].map((hour) => ({
+      ...RECURRING_TASK,
+      id: `calendar-${hour}`,
+      title: `日历任务 ${hour}`,
+      dueAt: new Date(2026, 11, 10, hour).toISOString(),
+    }));
+    const queries: URLSearchParams[] = [];
+    const created: Array<{ title: string; dueAt: string }> = [];
+    let resolveNextWeek: (response: Response) => void = () => {};
+    const nextWeekResponse = new Promise<Response>((resolve) => { resolveNextWeek = resolve; });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname, searchParams } = new URL(String(input), window.location.origin);
+      if (pathname.endsWith("/summary")) return okJson(SUMMARY);
+      if (pathname.endsWith("/tasks")) {
+        if (init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          created.push(body);
+          const task = { ...RECURRING_TASK, ...body, id: "calendar-created" };
+          tasks.push(task);
+          return okJson(task);
+        }
+        queries.push(searchParams);
+        if (searchParams.get("dueFrom") === new Date(2026, 11, 14).toISOString()) {
+          return nextWeekResponse;
+        }
+        return okJson({ items: tasks });
+      }
+      return okJson({ items: [], unreadCount: 0 });
+    });
+
+    const user = userEvent.setup();
+    try {
+      render(
+        <ThemeProvider>
+          <ToastProvider>
+            <WorkspaceShell
+              user={ADMIN_USER}
+              workspaces={[ADMIN_WORKSPACE]}
+              activeWorkspace={ADMIN_WORKSPACE}
+              onSelectWorkspace={vi.fn()}
+              onWorkspaceUpdated={vi.fn()}
+              onWorkspaceCreatedOrJoined={vi.fn()}
+              onLeftWorkspace={vi.fn()}
+              onLogout={vi.fn()}
+            />
+          </ToastProvider>
+        </ThemeProvider>,
+      );
+
+      await user.click(screen.getByRole("button", { name: "日历" }));
+      const calendar = within(screen.getByRole("region", { name: "日历" }));
+      const addOn = (day: string) => document.querySelector<HTMLElement>(`[data-calendar-date="${day}"]`)!;
+      await calendar.findByRole("button", { name: /^日历任务 8\b/ });
+      expect(queries.at(-1)?.get("dueFrom")).toBe(new Date(2026, 10, 30).toISOString());
+      expect(queries.at(-1)?.get("includeCompleted")).toBe("true");
+      expect(calendar.queryByRole("button", { name: /^日历任务 17\b/ })).toBeNull();
+      await user.click(calendar.getByRole("button", { name: "再显示 1 项" }));
+      expect(calendar.getByRole("button", { name: /^日历任务 17\b/ })).toBeVisible();
+
+      await user.click(calendar.getByRole("button", { name: "周历" }));
+      await waitFor(() => expect(queries.at(-1)?.get("dueBefore")).toBe(new Date(2026, 11, 14).toISOString()));
+      expect(within(addOn("2026-12-10")).getByRole("button", { pressed: true })).toBeVisible();
+      await user.click(calendar.getByRole("button", { name: "下一周" }));
+      await waitFor(() => expect(queries.at(-1)?.get("dueFrom")).toBe(new Date(2026, 11, 14).toISOString()));
+      await user.click(calendar.getByRole("button", { name: "今天" }));
+      await calendar.findByRole("button", { name: /^日历任务 8\b/ });
+      await act(async () => resolveNextWeek(okJson({ items: [] })));
+      expect(calendar.getByRole("button", { name: /^日历任务 8\b/ })).toBeVisible();
+      expect(within(addOn("2026-12-10")).getByRole("button", { pressed: true })).toBeVisible();
+
+      await user.click(within(addOn("2026-12-11")).getByRole("button", { name: /新建任务/ }));
+      const form = within(screen.getByRole("dialog", { name: "新建任务" }));
+      const input = form.getByRole("textbox");
+      expect(input).toHaveFocus();
+      await user.type(input, "从日历新建{Enter}");
+      expect(created).toEqual([expect.objectContaining({
+        title: "从日历新建",
+        dueAt: new Date(2026, 11, 11, 23, 59).toISOString(),
+      })]);
+      expect(await within(addOn("2026-12-11")).findByRole("button", { name: "从日历新建" })).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("restores the last display mode for each workspace after remounting", async () => {

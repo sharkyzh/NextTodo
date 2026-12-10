@@ -13,6 +13,7 @@ import {
   Bell,
   Calendar,
   CalendarClock,
+  CalendarDays,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -62,6 +63,7 @@ import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 
 export type NavigationSelection =
   | { kind: "view"; view: SmartView }
+  | { kind: "calendar" }
   | { kind: "project"; projectId: string };
 
 interface SidebarProps {
@@ -440,6 +442,18 @@ export function Sidebar({
               </button>
             );
           })}
+          <button
+            type="button"
+            aria-current={!settingsPageOpen && navigation.kind === "calendar" ? "page" : undefined}
+            onClick={() => {
+              onSelectNavigation({ kind: "calendar" });
+              onCloseMobile();
+            }}
+            className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] text-text-secondary outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:bg-active-surface aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+          >
+            <CalendarDays className="size-4 text-muted-foreground group-aria-[current=page]:text-primary" aria-hidden="true" />
+            {t("calendar.title")}
+          </button>
         </nav>
 
         {/* Projects */}

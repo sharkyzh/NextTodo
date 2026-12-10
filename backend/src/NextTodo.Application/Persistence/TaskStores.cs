@@ -14,6 +14,8 @@ public sealed record TaskListFilter(
     string? SearchTerm,
     DateTime UtcNow,
     DateTime LocalTomorrowStartUtc,
+    DateTime? DueFromUtc,
+    DateTime? DueBeforeUtc,
     bool IncludeCompleted,
     bool IncludeArchived);
 

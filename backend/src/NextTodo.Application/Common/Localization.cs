@@ -104,6 +104,7 @@ public static class BackendMessages
     public static readonly BackendMessage InvalidSnoozeDuration = new("稍后提醒的时长必须为 1 至 43200 分钟。", "Snooze duration must be between 1 and 43200 minutes.");
     public static readonly BackendMessage CannotDeleteTask = new("只有工作区管理员或任务创建者可以删除此任务。", "Only workspace admins or the task creator can delete this task.");
     public static readonly BackendMessage InvalidAssigneeFilter = new("assigneeId 必须是有效的 UUID、me 或 unassigned。", "assigneeId must be a valid UUID, 'me', or 'unassigned'.");
+    public static readonly BackendMessage InvalidDueRange = new("截止时间范围的结束时间必须晚于开始时间。", "The end of the due date range must be after its start.");
     public static readonly BackendMessage AssigneeOutsideWorkspace = new("指定的负责人不是此工作区的成员。", "Referenced assignee is not a member of this workspace.");
     public static readonly BackendMessage InvalidAssigneeReference = new("该用户不是此工作区的成员。", "User is not a member of this workspace.");
 

@@ -22,12 +22,14 @@ public sealed class TasksController(TaskUseCases useCases) : ControllerBase
         [FromQuery] string? priority,
         [FromQuery] string? q,
         [FromQuery] int? tzOffsetMinutes,
+        [FromQuery] DateTimeOffset? dueFrom,
+        [FromQuery] DateTimeOffset? dueBefore,
         [FromQuery] bool includeCompleted = false,
         [FromQuery] bool includeArchived = false,
         CancellationToken cancellationToken = default)
         => Ok(await useCases.ListAsync(
             CurrentUser.RequireId(User), wid, view, projectId, tagId, assigneeId,
-            status, priority, q, tzOffsetMinutes, includeCompleted, includeArchived, cancellationToken));
+            status, priority, q, tzOffsetMinutes, dueFrom, dueBefore, includeCompleted, includeArchived, cancellationToken));
 
     [HttpGet("{tid:guid}")]
     public async Task<ActionResult<TaskDto>> GetById(

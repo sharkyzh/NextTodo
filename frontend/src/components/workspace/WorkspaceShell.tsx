@@ -34,6 +34,7 @@ import type {
 import { AlertCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "@/api/endpoints";
 import { getErrorMessage, isAbortError } from "@/api/client";
+import { fromDateInputEndOfDay, toDateInputValue } from "@/lib/dates";
 import { formatNotificationContent, useI18n } from "@/lib/i18n";
 import {
   isFocusableLiveElement,
@@ -60,8 +61,10 @@ import {
   writeStoredTaskDetailsWidth,
 } from "@/lib/preferences";
 import { isTypingTarget } from "@/lib/taskMeta";
+import { getTaskCalendarRange, moveTaskDeadline, type TaskCalendarMode } from "@/lib/taskCalendar";
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/ToastProvider";
 import {
@@ -76,6 +79,7 @@ import {
 } from "@/components/tasks/WorkspaceHeader";
 import { QuickAddBar } from "@/components/tasks/QuickAddBar";
 import { TaskListView } from "@/components/tasks/TaskListView";
+import { TaskCalendarView } from "@/components/tasks/TaskCalendarView";
 import { KanbanBoardView } from "@/components/tasks/KanbanBoardView";
 import { TaskInspector } from "@/components/tasks/TaskInspector";
 import { SettingsPage } from "@/components/settings/SettingsPage";
@@ -402,6 +406,10 @@ export function WorkspaceShell({
       ? normalizeDefaultSmartView(user.defaultView)
       : readStoredDefaultView(),
   }));
+  const [calendarDate, setCalendarDate] = useState(() => new Date());
+  const [calendarMode, setCalendarMode] = useState<TaskCalendarMode>("month");
+  const [calendarComposerDay, setCalendarComposerDay] = useState<Date | null>(null);
+  const calendarComposerTriggerRef = useRef<HTMLElement | null>(null);
   const [settingsPageOpen, setSettingsPageOpen] = useState(
     () => parseSettingsHash(window.location.hash).open,
   );
@@ -604,6 +612,10 @@ export function WorkspaceShell({
 
   const isArchivedView =
     navigation.kind === "view" && navigation.view === "archived";
+  const isCalendarView = navigation.kind === "calendar";
+  const calendarRange = useMemo(() => getTaskCalendarRange(calendarDate, calendarMode), [calendarDate, calendarMode]);
+  const dueFrom = isCalendarView ? calendarRange.start.toISOString() : undefined;
+  const dueBefore = isCalendarView ? calendarRange.end.toISOString() : undefined;
   const isDoneView =
     isArchivedView ||
     (navigation.kind === "view" && navigation.view === "completed");
@@ -620,6 +632,11 @@ export function WorkspaceShell({
 
   const handleSelectNavigation = useCallback((nextNav: NavigationSelection) => {
     setBoardAddRequested(false);
+    setCalendarComposerDay(null);
+    if (nextNav.kind === "calendar") {
+      setCalendarDate(new Date());
+      setCalendarMode("month");
+    }
     setNavigation(nextNav);
     if (
       nextNav.kind === "view" &&
@@ -989,23 +1006,29 @@ export function WorkspaceShell({
     }
   }, [workspaceId]);
 
-  const buildTaskQuery = useCallback((): TaskQueryParams => {
-    const isBoard = effectiveDisplayMode === "board";
+  const taskQuery = useMemo((): TaskQueryParams => {
+    const isBoard = !isCalendarView && effectiveDisplayMode === "board";
     const query: TaskQueryParams = {
       assigneeId: filters.assigneeId || undefined,
       priority: filters.priority || undefined,
       status: isDoneView || isBoard ? undefined : filters.status || undefined,
-      includeCompleted: isBoard && !isDoneView ? true : undefined,
+      includeCompleted: (isBoard || isCalendarView) && !isDoneView ? true : undefined,
       tagId: filters.tagId || undefined,
       ...(activeArchiveSearch ? { q: activeArchiveSearch } : {}),
     };
     if (navigation.kind === "project") {
       query.projectId = navigation.projectId;
-    } else {
+    } else if (navigation.kind === "view") {
       query.view = navigation.view;
+    } else {
+      query.dueFrom = dueFrom;
+      query.dueBefore = dueBefore;
     }
     return query;
-  }, [activeArchiveSearch, effectiveDisplayMode, filters, isDoneView, navigation]);
+  }, [activeArchiveSearch, dueBefore, dueFrom, effectiveDisplayMode, filters, isCalendarView, isDoneView, navigation]);
+  const taskQueryRef = useRef(taskQuery);
+  taskQueryRef.current = taskQuery;
+  const [loadedTaskQuery, setLoadedTaskQuery] = useState<TaskQueryParams | null>(null);
 
   const refreshTasks = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -1013,6 +1036,7 @@ export function WorkspaceShell({
       const controller = new AbortController();
       tasksAbortRef.current = controller;
       const reqId = ++tasksReqIdRef.current;
+      const query = taskQueryRef.current;
 
       if (!opts?.silent) {
         setTasksLoading(true);
@@ -1021,11 +1045,12 @@ export function WorkspaceShell({
       try {
         const res = await api.tasks.list(
           workspaceId,
-          buildTaskQuery(),
+          query,
           controller.signal,
         );
         if (
           !isMountedRef.current ||
+          query !== taskQueryRef.current ||
           reqId !== tasksReqIdRef.current ||
           controller.signal.aborted
         ) {
@@ -1036,9 +1061,11 @@ export function WorkspaceShell({
             reconcileTaskWithCurrentUser(item, userRef.current),
           ),
         );
+        setLoadedTaskQuery(query);
       } catch (err) {
         if (
           !isMountedRef.current ||
+          query !== taskQueryRef.current ||
           reqId !== tasksReqIdRef.current ||
           controller.signal.aborted ||
           isAbortError(err)
@@ -1054,7 +1081,7 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, buildTaskQuery],
+    [workspaceId],
   );
 
   const pollNotifications = useCallback(async () => {
@@ -1126,11 +1153,12 @@ export function WorkspaceShell({
   }, [refreshMetadata]);
 
   useEffect(() => {
+    mutationSeqRef.current++;
     void refreshTasks();
     return () => {
       tasksAbortRef.current?.abort();
     };
-  }, [refreshTasks]);
+  }, [refreshTasks, taskQuery]);
 
   useEffect(() => {
     if (isDoneView) void refreshCountsAndProjects();
@@ -1227,10 +1255,20 @@ export function WorkspaceShell({
     }
   }, []);
 
+  const openCalendarComposer = useCallback((date: Date) => {
+    const active = document.activeElement;
+    calendarComposerTriggerRef.current = isFocusableLiveElement(active) ? active : null;
+    setCalendarComposerDay(date);
+  }, []);
+
   const focusNewTask = useCallback(() => {
     if (isArchivedView) return;
     if (settingsPageOpen) {
       showTaskPage();
+    }
+    if (isCalendarView) {
+      openCalendarComposer(calendarDate);
+      return;
     }
     if (isDoneView) {
       handleSelectNavigation({ kind: "view", view: "inbox" });
@@ -1246,6 +1284,9 @@ export function WorkspaceShell({
     showTaskPage,
     isArchivedView,
     isDoneView,
+    isCalendarView,
+    calendarDate,
+    openCalendarComposer,
     handleSelectNavigation,
     displayMode,
   ]);
@@ -1385,7 +1426,7 @@ export function WorkspaceShell({
         return;
       }
 
-      if (key === "v") {
+      if (key === "v" && !isCalendarView) {
         e.preventDefault();
         handleChangeDisplayMode(displayMode === "list" ? "board" : "list");
         return;
@@ -1416,6 +1457,7 @@ export function WorkspaceShell({
     projectModal.open,
     tagModal.open,
     taskDetailsOpen,
+    isCalendarView,
     displayMode,
     focusNewTask,
     handleChangeDisplayMode,
@@ -1543,7 +1585,7 @@ export function WorkspaceShell({
   );
 
   const handlePatchTask = useCallback(
-    async (taskId: string, patch: UpdateTaskRequest) => {
+    async (taskId: string, patch: UpdateTaskRequest, onSaved?: () => void) => {
       const mutationSeq = ++mutationSeqRef.current;
       const previousTasks = tasksRef.current;
       const previousDetached = detachedSelectedTaskRef.current;
@@ -1625,6 +1667,7 @@ export function WorkspaceShell({
         syncUpdatedTaskLocally(result.task);
         if (result.task.status === "done") playCompletionSound?.();
         notifyRecurringSpawn(result.spawnedRecurringTask);
+        onSaved?.();
         void refreshCountsAndProjects();
         void refreshTasks({ silent: true });
       } catch (err) {
@@ -1658,6 +1701,22 @@ export function WorkspaceShell({
     },
     [handlePatchTask],
   );
+
+  const handleMoveCalendarTask = useCallback(async (task: TaskDto, day: Date) => {
+    if (!task.dueAt) return;
+    const dueAt = moveTaskDeadline(task.dueAt, day);
+    if (!dueAt) {
+      pushToast({ title: tRef.current("calendar.unavailableTime"), tone: "error" });
+      return;
+    }
+    await handlePatchTask(task.id, { dueAt }, () => {
+      if (!isDesktopViewportRef.current) {
+        setCalendarDate((selected) => (
+          toDateInputValue(selected.toISOString()) === toDateInputValue(task.dueAt) ? day : selected
+        ));
+      }
+    });
+  }, [handlePatchTask, pushToast]);
 
   const handleReorderTasks = useCallback(
     async (req: ReorderTasksRequest, optimisticTasks: TaskDto[]) => {
@@ -2456,7 +2515,7 @@ export function WorkspaceShell({
             filters={filters}
             members={members}
             tags={tags}
-            taskCount={tasks.length}
+            taskCount={isCalendarView && loadedTaskQuery !== taskQuery ? 0 : tasks.length}
             sidebarCollapsedDesktop={desktopSidebarCollapsed}
             onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
             onChangeDisplayMode={handleChangeDisplayMode}
@@ -2489,7 +2548,22 @@ export function WorkspaceShell({
               </div>
             )}
 
-            {effectiveDisplayMode === "list" ? (
+            {isCalendarView ? (
+              <TaskCalendarView
+                date={calendarDate}
+                mode={calendarMode}
+                tasks={loadedTaskQuery === taskQuery ? tasks : []}
+                loading={tasksLoading || (loadedTaskQuery !== taskQuery && !tasksError)}
+                onChangeDate={setCalendarDate}
+                onChangeMode={setCalendarMode}
+                onAddTask={openCalendarComposer}
+                onSelectTask={(task) => {
+                  setDetachedSelectedTask(task);
+                  setSelectedTaskId(task.id);
+                }}
+                onMoveTask={handleMoveCalendarTask}
+              />
+            ) : effectiveDisplayMode === "list" ? (
               <div className="mx-auto max-w-4xl">
                 {isArchivedView && (
                   <div className="relative mb-4 sm:max-w-sm">
@@ -2651,6 +2725,40 @@ export function WorkspaceShell({
         />
       )}
 
+      <Dialog open={Boolean(calendarComposerDay && isCalendarView && !settingsPageOpen)} onOpenChange={(open) => {
+        if (!open) setCalendarComposerDay(null);
+      }}>
+        {calendarComposerDay && (
+          <DialogContent
+            aria-describedby={undefined}
+            className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              focusQuickAddInput();
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              restoreFocusIfLost([calendarComposerTriggerRef.current, getLiveMobileMenuTrigger]);
+            }}
+          >
+            <DialogTitle>{t("header.newTask")}</DialogTitle>
+            <QuickAddBar
+              inputRef={quickAddRef}
+              navigation={navigation}
+              projects={projects}
+              members={members}
+              defaultDueAt={fromDateInputEndOfDay(toDateInputValue(calendarComposerDay.toISOString()))}
+              defaultStatus={filters.status || "todo"}
+              onCancel={() => setCalendarComposerDay(null)}
+              onCreateTask={async (request) => {
+                await handleCreateTask(request);
+                setCalendarComposerDay(null);
+              }}
+            />
+          </DialogContent>
+        )}
+      </Dialog>
+
       {/* Modals & Overlays */}
       <CommandPalette
         open={commandPaletteOpen}
@@ -2658,6 +2766,7 @@ export function WorkspaceShell({
         projects={projects}
         displayMode={effectiveDisplayMode}
         archiveView={isArchivedView}
+        calendarView={isCalendarView}
         returnFocusTo={() =>
           resolveFocusTarget([
             commandPaletteOpenerRef.current,

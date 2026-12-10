@@ -327,6 +327,10 @@ export interface TaskQueryParams {
   q?: string;
   /** Signed minutes EAST of UTC (e.g. +480 for UTC+8 = -new Date().getTimezoneOffset()). */
   tzOffsetMinutes?: number;
+  /** Inclusive ISO 8601 deadline bound. */
+  dueFrom?: string;
+  /** Exclusive ISO 8601 deadline bound. */
+  dueBefore?: string;
   /** When true, includes done tasks alongside open tasks (used by Kanban Board view). */
   includeCompleted?: boolean;
   includeArchived?: boolean;

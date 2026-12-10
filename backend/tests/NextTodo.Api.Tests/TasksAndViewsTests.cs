@@ -10,6 +10,47 @@ namespace NextTodo.Api.Tests;
 public sealed class TasksAndViewsTests
 {
     [Fact]
+    public async Task ListTasks_FiltersDeadlineRangeWithInclusiveStartAndExclusiveEnd()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var admin = factory.CreateApiClient();
+        var outsider = factory.CreateApiClient();
+        var auth = await admin.RegisterAsync("calendar@team.dev", "CalendarTest123!", "Calendar admin");
+        await outsider.RegisterAsync("calendar-outsider@team.dev", "CalendarTest123!", "Other user");
+        var path = $"/api/workspaces/{auth.Workspaces[0].Id}/tasks";
+        var start = new DateTimeOffset(2026, 7, 1, 0, 0, 0, TimeSpan.FromHours(8));
+        var end = start.AddDays(1);
+
+        async Task<TaskDto> CreateTask(string title, DateTimeOffset? deadline, string status = "todo") =>
+            await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostJsonAsync(path, new { title, dueAt = deadline, status }));
+
+        await CreateTask("Before range", start.AddSeconds(-1));
+        var atStart = await CreateTask("At range start", start);
+        var done = await CreateTask("Completed in range", start.AddHours(15), "done");
+        var archived = await CreateTask("Archived in range", start.AddHours(15), "done");
+        (await admin.PostEmptyAsync($"{path}/{archived.Id}/archive")).EnsureSuccessStatusCode();
+        var atEnd = await CreateTask("At range end", end);
+        var undated = await CreateTask("Without deadline", null);
+
+        var from = Uri.EscapeDataString(start.ToString("O"));
+        var before = Uri.EscapeDataString(end.ToUniversalTime().ToString("O"));
+        var rangePath = $"{path}?dueFrom={from}&dueBefore={before}&includeCompleted=true";
+        var matched = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(await admin.GetAsync(rangePath));
+        Assert.Equal(2, matched.Items.Count);
+        Assert.Contains(matched.Items, task => task.Id == atStart.Id);
+        Assert.Contains(matched.Items, task => task.Id == done.Id);
+        var sinceStart = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(await admin.GetAsync($"{path}?dueFrom={from}"));
+        Assert.Contains(sinceStart.Items, task => task.Id == atEnd.Id);
+        Assert.DoesNotContain(sinceStart.Items, task => task.Id == undated.Id);
+
+        var unfiltered = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(await admin.GetAsync(path));
+        Assert.Contains(unfiltered.Items, task => task.Id == undated.Id);
+        Assert.Equal(HttpStatusCode.Forbidden, (await outsider.GetAsync(rangePath)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync($"{path}?dueFrom={before}&dueBefore={from}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync($"{path}?dueBefore=not-a-date")).StatusCode);
+    }
+
+    [Fact]
     public async Task CompletedTask_CanBeArchivedEarly_AfterUpgradingAnExistingDatabase()
     {
         const string email = "manual-archive@team.dev";
