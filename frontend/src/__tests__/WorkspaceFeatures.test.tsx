@@ -174,6 +174,143 @@ function okJson(data: unknown): Response {
   });
 }
 
+describe("Personal task views", () => {
+  const otherWorkspace = { ...ADMIN_WORKSPACE, id: "workspace-other" };
+  const ownTask = { ...RECURRING_TASK, title: "自己的待办" };
+  const otherTask = {
+    ...RECURRING_TASK,
+    id: "task-other",
+    title: "同事的待办",
+    assigneeId: MEMBER_USER.id,
+  };
+  let queries: URLSearchParams[];
+  let created: Array<{ assigneeId: string }>;
+
+  function workspace(account = ADMIN_USER, activeWorkspace = ADMIN_WORKSPACE) {
+    return (
+      <ThemeProvider>
+        <ToastProvider>
+          <WorkspaceShell
+            user={account}
+            workspaces={[ADMIN_WORKSPACE, otherWorkspace]}
+            activeWorkspace={activeWorkspace}
+            onSelectWorkspace={vi.fn()}
+            onWorkspaceUpdated={vi.fn()}
+            onWorkspaceCreatedOrJoined={vi.fn()}
+            onLeftWorkspace={vi.fn()}
+            onLogout={vi.fn()}
+          />
+        </ToastProvider>
+      </ThemeProvider>
+    );
+  }
+
+  beforeEach(() => {
+    queries = [];
+    created = [];
+    const originalMatchMedia = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      ...originalMatchMedia(query),
+      matches: query === "(min-width: 1024px)",
+    }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { pathname, searchParams } = new URL(String(input), window.location.origin);
+      if (pathname.endsWith("/summary")) return okJson(SUMMARY);
+      if (pathname.endsWith("/members")) return okJson({ items: MEMBERS });
+      if (pathname.endsWith("/projects")) return okJson({ items: PROJECTS });
+      if (pathname.endsWith("/tags")) return okJson({ items: TAGS });
+      if (pathname.endsWith("/tasks")) {
+        if (init?.method === "POST") {
+          const body = JSON.parse(String(init.body));
+          created.push(body);
+          return okJson({ ...ownTask, ...body, id: "created-mine" });
+        }
+        queries.push(searchParams);
+        return okJson({ items: searchParams.get("assigneeId") === "me" ? [ownTask] : [ownTask, otherTask] });
+      }
+      return okJson({ items: [], unreadCount: 0 });
+    });
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("opens my tasks without changing workspace filters, and assigns additions to me", async () => {
+    const user = userEvent.setup();
+    render(workspace());
+    await screen.findByText(otherTask.title);
+    await user.click(screen.getByRole("button", { name: "我的待办" }));
+    expect(await screen.findByRole("heading", { name: "我的待办" })).toBeVisible();
+    await screen.findByText(ownTask.title);
+    expect(screen.queryByText(otherTask.title)).not.toBeInTheDocument();
+    expect(queries.at(-1)?.get("assigneeId")).toBe("me");
+    expect(queries.at(-1)?.has("includeCompleted")).toBe(false);
+
+    await user.type(screen.getByRole("textbox", { name: "任务标题" }), "给自己的任务{Enter}");
+    await waitFor(() => expect(created).toEqual([expect.objectContaining({ assigneeId: ADMIN_USER.id })]));
+    const main = within(screen.getByRole("main"));
+    await user.click(main.getByRole("button", { name: "日历" }));
+    await waitFor(() => expect(queries.at(-1)?.has("dueFrom")).toBe(true));
+    expect(queries.at(-1)?.get("assigneeId")).toBe("me");
+    expect(queries.at(-1)?.has("includeCompleted")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: /^全部任务/ }));
+    expect(await screen.findByText(otherTask.title)).toBeVisible();
+    expect(queries.at(-1)?.has("assigneeId")).toBe(false);
+  });
+
+  it("pins, restores, renames, and removes a project filter view in its account and workspace", async () => {
+    const user = userEvent.setup();
+    const first = render(workspace());
+    await user.click(await screen.findByRole("button", { name: /^Product Launch/ }));
+    await user.click(screen.getByRole("combobox", { name: "按负责人筛选" }));
+    await user.click(screen.getByRole("option", { name: "指派给我" }));
+    await user.click(screen.getByRole("button", { name: "保存视图" }));
+    const form = within(screen.getByRole("dialog", { name: "保存视图" }));
+    const newName = form.getByRole("textbox", { name: "视图名称" });
+    expect(form.getByRole("button", { name: "保存" })).toBeDisabled();
+    await user.type(newName, "我的待办");
+    await user.click(form.getByRole("button", { name: "保存" }));
+    expect(form.getByRole("alert")).toHaveTextContent("已有同名视图");
+    await user.clear(newName);
+    await user.type(newName, "我的发布任务");
+    await user.click(form.getByRole("button", { name: "保存" }));
+    expect(await screen.findByRole("heading", { name: "我的发布任务" })).toBeVisible();
+
+    const current = within(screen.getByRole("main"));
+    await user.click(current.getByRole("button", { name: "日历" }));
+    await waitFor(() => expect(queries.at(-1)?.has("dueFrom")).toBe(true));
+    expect(queries.at(-1)?.get("projectId")).toBe(PROJECTS[0].id);
+    expect(queries.at(-1)?.get("assigneeId")).toBe("me");
+
+    await user.click(current.getByRole("button", { name: "编辑视图" }));
+    const edit = within(screen.getByRole("dialog", { name: "编辑视图" }));
+    const name = edit.getByRole("textbox", { name: "视图名称" });
+    await user.clear(name);
+    await user.type(name, "发布日历");
+    await user.click(edit.getByRole("button", { name: "保存" }));
+    expect(await screen.findByRole("heading", { name: "发布日历" })).toBeVisible();
+    first.unmount();
+
+    const restored = render(workspace());
+    await user.click(await screen.findByRole("button", { name: "发布日历" }));
+    expect(within(screen.getByRole("main")).getByRole("button", { name: "日历", pressed: true })).toBeVisible();
+    await waitFor(() => expect(queries.at(-1)?.get("projectId")).toBe(PROJECTS[0].id));
+    restored.rerender(workspace(ADMIN_USER, otherWorkspace));
+    expect(screen.queryByRole("button", { name: "发布日历" })).not.toBeInTheDocument();
+    restored.rerender(workspace(MEMBER_USER));
+    expect(screen.queryByRole("button", { name: "发布日历" })).not.toBeInTheDocument();
+    restored.rerender(workspace());
+
+    await user.click(await screen.findByRole("button", { name: "发布日历" }));
+    await user.click(screen.getByRole("button", { name: "编辑视图" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "删除视图" }));
+    expect(screen.getByRole("dialog", { name: "删除视图" })).toBeVisible();
+    await user.click(within(screen.getByRole("dialog", { name: "删除视图" })).getByRole("button", { name: "删除视图" }));
+    expect(screen.queryByRole("button", { name: "发布日历" })).not.toBeInTheDocument();
+    expect(await screen.findByText(ownTask.title)).toBeVisible();
+  });
+});
+
 describe("Workspace notifications", () => {
   beforeEach(() => {
     vi.stubGlobal("isSecureContext", true);

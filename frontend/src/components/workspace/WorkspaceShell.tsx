@@ -62,6 +62,14 @@ import {
 } from "@/lib/preferences";
 import { isTypingTarget } from "@/lib/taskMeta";
 import { getTaskCalendarRange, moveTaskDeadline, type TaskCalendarMode } from "@/lib/taskCalendar";
+import {
+  ALL_TASKS_SCOPE,
+  MY_TASKS_VIEW_ID,
+  readSavedTaskViews,
+  savedTaskViewsKey,
+  type SavedTaskView,
+  type SavedTaskViewPresentation,
+} from "@/lib/savedTaskViews";
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -80,6 +88,7 @@ import {
 import { QuickAddBar } from "@/components/tasks/QuickAddBar";
 import { TaskListView } from "@/components/tasks/TaskListView";
 import { TaskCalendarView } from "@/components/tasks/TaskCalendarView";
+import { SavedTaskViewDialog } from "@/components/tasks/SavedTaskViewDialog";
 import { KanbanBoardView } from "@/components/tasks/KanbanBoardView";
 import { TaskInspector } from "@/components/tasks/TaskInspector";
 import { SettingsPage } from "@/components/settings/SettingsPage";
@@ -400,12 +409,33 @@ export function WorkspaceShell({
   defaultViewRef.current = defaultView;
 
   // Navigation & View state
-  const [navigation, setNavigation] = useState<NavigationSelection>(() => ({
+  const [workspaceNavigation, setNavigation] = useState<NavigationSelection>(() => ({
     kind: "view",
     view: onUpdatePreferences
       ? normalizeDefaultSmartView(user.defaultView)
       : readStoredDefaultView(),
   }));
+  const savedViewsKey = savedTaskViewsKey(user.id, workspaceId);
+  const [savedViewState, setSavedViewState] = useState(() => ({
+    key: savedViewsKey,
+    views: readSavedTaskViews(savedViewsKey),
+  }));
+  const [personalViewId, setPersonalViewId] = useState<string | null>(null);
+  const [personalPresentation, setPersonalPresentation] = useState<SavedTaskViewPresentation>("list");
+  const [savedViewDialogOpen, setSavedViewDialogOpen] = useState(false);
+  const savedViewTriggerRef = useRef<HTMLElement | null>(null);
+  const savedViews = savedViewState.key === savedViewsKey ? savedViewState.views : [];
+  const isMyTasks = savedViewState.key === savedViewsKey && personalViewId === MY_TASKS_VIEW_ID;
+  const selectedSavedView = savedViews.find((view) => view.id === personalViewId);
+  const isPersonalView = isMyTasks || Boolean(selectedSavedView);
+  const navigation = isMyTasks ? ALL_TASKS_SCOPE : selectedSavedView?.scope ?? workspaceNavigation;
+
+  useEffect(() => {
+    if (savedViewState.key === savedViewsKey) return;
+    setSavedViewState({ key: savedViewsKey, views: readSavedTaskViews(savedViewsKey) });
+    setPersonalViewId(null);
+    setSavedViewDialogOpen(false);
+  }, [savedViewsKey, savedViewState.key]);
   const [calendarDate, setCalendarDate] = useState(() => new Date());
   const [calendarMode, setCalendarMode] = useState<TaskCalendarMode>("month");
   const [calendarComposerDay, setCalendarComposerDay] = useState<Date | null>(null);
@@ -459,9 +489,10 @@ export function WorkspaceShell({
     if (!onUpdatePreferences) return;
     setDefaultView(normalizeDefaultSmartView(user.defaultView));
   }, [onUpdatePreferences, user.defaultView]);
-  const [filters, setFilters] = useState<TaskFilters>({
-    ...EMPTY_TASK_FILTERS,
-  });
+  const [workspaceFilters, setWorkspaceFilters] = useState<TaskFilters>(EMPTY_TASK_FILTERS);
+  const [personalFilters, setPersonalFilters] = useState<TaskFilters>(EMPTY_TASK_FILTERS);
+  const filters = isPersonalView ? personalFilters : workspaceFilters;
+  const setFilters = isPersonalView ? setPersonalFilters : setWorkspaceFilters;
   const [archiveSearch, setArchiveSearch] = useState("");
   const [archiveSearchTerm, setArchiveSearchTerm] = useState("");
 
@@ -612,18 +643,21 @@ export function WorkspaceShell({
 
   const isArchivedView =
     navigation.kind === "view" && navigation.view === "archived";
-  const isCalendarView = navigation.kind === "calendar";
+  const isCalendarView = navigation.kind === "calendar" || (isPersonalView && personalPresentation === "calendar");
   const calendarRange = useMemo(() => getTaskCalendarRange(calendarDate, calendarMode), [calendarDate, calendarMode]);
   const dueFrom = isCalendarView ? calendarRange.start.toISOString() : undefined;
   const dueBefore = isCalendarView ? calendarRange.end.toISOString() : undefined;
   const isDoneView =
     isArchivedView ||
     (navigation.kind === "view" && navigation.view === "completed");
-  const effectiveDisplayMode = isArchivedView ? "list" : displayMode;
+  const effectiveDisplayMode = isArchivedView || isPersonalView ? "list" : displayMode;
   const activeArchiveSearch = isArchivedView ? archiveSearchTerm : "";
+  const includeCompleted = isPersonalView
+    ? Boolean(selectedSavedView?.includeCompleted)
+    : effectiveDisplayMode === "board" || isCalendarView;
 
   const hasActiveFilters = Boolean(
-    filters.assigneeId ||
+    (!isMyTasks && filters.assigneeId) ||
       filters.priority ||
     (!isDoneView && filters.status) ||
     filters.tagId ||
@@ -633,6 +667,7 @@ export function WorkspaceShell({
   const handleSelectNavigation = useCallback((nextNav: NavigationSelection) => {
     setBoardAddRequested(false);
     setCalendarComposerDay(null);
+    setPersonalViewId(null);
     if (nextNav.kind === "calendar") {
       setCalendarDate(new Date());
       setCalendarMode("month");
@@ -642,7 +677,7 @@ export function WorkspaceShell({
       nextNav.kind === "view" &&
       (nextNav.view === "completed" || nextNav.view === "archived")
     ) {
-      setFilters((prev) => (prev.status ? { ...prev, status: "" } : prev));
+      setWorkspaceFilters((prev) => (prev.status ? { ...prev, status: "" } : prev));
     }
   }, []);
 
@@ -736,6 +771,71 @@ export function WorkspaceShell({
   const navigateToTasks = (nextNav: NavigationSelection) => {
     showTaskPage();
     handleSelectNavigation(nextNav);
+  };
+
+  const selectPersonalView = (id: string) => {
+    const saved = savedViews.find((view) => view.id === id);
+    if (!saved && id !== MY_TASKS_VIEW_ID) return;
+    showTaskPage();
+    setBoardAddRequested(false);
+    setCalendarComposerDay(null);
+    setPersonalFilters(saved?.filters ?? { ...EMPTY_TASK_FILTERS, assigneeId: "me" });
+    setPersonalPresentation(saved?.presentation ?? "list");
+    setPersonalViewId(id);
+    setCalendarDate(new Date());
+    setCalendarMode("month");
+  };
+
+  const openSavedViewDialog = () => {
+    const active = document.activeElement;
+    savedViewTriggerRef.current = isFocusableLiveElement(active) ? active : null;
+    setSavedViewDialogOpen(true);
+  };
+
+  const persistSavedViews = (views: SavedTaskView[]) => {
+    try {
+      window.localStorage.setItem(savedViewsKey, JSON.stringify(views));
+      setSavedViewState({ key: savedViewsKey, views });
+      return null;
+    } catch {
+      return "savedViews.storageError" as const;
+    }
+  };
+
+  const saveCurrentView = (name: string) => {
+    const normalized = name.toLowerCase();
+    if (normalized === t("savedViews.mine").toLowerCase() || savedViews.some((view) => (
+      view.id !== selectedSavedView?.id && view.name.toLowerCase() === normalized
+    ))) {
+      return "savedViews.duplicate" as const;
+    }
+    const saved: SavedTaskView = {
+      id: selectedSavedView?.id ?? crypto.getRandomValues(new Uint32Array(2)).join("-"),
+      name,
+      scope: navigation.kind === "calendar" ? ALL_TASKS_SCOPE : navigation,
+      filters: effectiveDisplayMode === "board" && !isCalendarView ? { ...filters, status: "" } : filters,
+      presentation: isCalendarView ? "calendar" : "list",
+      includeCompleted,
+    };
+    const error = persistSavedViews(selectedSavedView
+      ? savedViews.map((view) => view.id === saved.id ? saved : view)
+      : [...savedViews, saved]);
+    if (!error) {
+      setPersonalFilters(saved.filters);
+      setPersonalPresentation(saved.presentation);
+      setPersonalViewId(saved.id);
+      setSavedViewDialogOpen(false);
+    }
+    return error;
+  };
+
+  const deleteCurrentSavedView = () => {
+    const error = persistSavedViews(savedViews.filter((view) => view.id !== selectedSavedView?.id));
+    if (!error) {
+      setPersonalViewId(null);
+      setSavedViewDialogOpen(false);
+    }
+    return error;
   };
 
   const handleChangeDisplayMode = useCallback(
@@ -924,7 +1024,8 @@ export function WorkspaceShell({
     setNavigation({ kind: "view", view: defaultViewRef.current });
     setDisplayMode(readStoredDisplayMode(displayModeStorageKey));
     setBoardAddRequested(false);
-    setFilters({ ...EMPTY_TASK_FILTERS });
+    setWorkspaceFilters(EMPTY_TASK_FILTERS);
+    setPersonalViewId(null);
     setArchiveSearch("");
     setArchiveSearchTerm("");
     setSelectedTaskId(null);
@@ -1012,7 +1113,7 @@ export function WorkspaceShell({
       assigneeId: filters.assigneeId || undefined,
       priority: filters.priority || undefined,
       status: isDoneView || isBoard ? undefined : filters.status || undefined,
-      includeCompleted: (isBoard || isCalendarView) && !isDoneView ? true : undefined,
+      includeCompleted: includeCompleted && !isDoneView ? true : undefined,
       tagId: filters.tagId || undefined,
       ...(activeArchiveSearch ? { q: activeArchiveSearch } : {}),
     };
@@ -1020,12 +1121,13 @@ export function WorkspaceShell({
       query.projectId = navigation.projectId;
     } else if (navigation.kind === "view") {
       query.view = navigation.view;
-    } else {
+    }
+    if (isCalendarView) {
       query.dueFrom = dueFrom;
       query.dueBefore = dueBefore;
     }
     return query;
-  }, [activeArchiveSearch, dueBefore, dueFrom, effectiveDisplayMode, filters, isCalendarView, isDoneView, navigation]);
+  }, [activeArchiveSearch, dueBefore, dueFrom, effectiveDisplayMode, filters, includeCompleted, isCalendarView, isDoneView, navigation]);
   const taskQueryRef = useRef(taskQuery);
   taskQueryRef.current = taskQuery;
   const [loadedTaskQuery, setLoadedTaskQuery] = useState<TaskQueryParams | null>(null);
@@ -1273,7 +1375,7 @@ export function WorkspaceShell({
     if (isDoneView) {
       handleSelectNavigation({ kind: "view", view: "inbox" });
     }
-    if (displayMode === "board") {
+    if (effectiveDisplayMode === "board") {
       setBoardAddRequested(true);
       return;
     }
@@ -1288,7 +1390,7 @@ export function WorkspaceShell({
     calendarDate,
     openCalendarComposer,
     handleSelectNavigation,
-    displayMode,
+    effectiveDisplayMode,
   ]);
 
   const handleBoardAddRequestHandled = useCallback(() => {
@@ -1300,7 +1402,7 @@ export function WorkspaceShell({
     if (
       commandPaletteOpen ||
       settingsPageOpen ||
-      displayMode !== "list" ||
+      effectiveDisplayMode !== "list" ||
       isDoneView
     ) {
       return;
@@ -1312,7 +1414,7 @@ export function WorkspaceShell({
     quickAddFocusSeq,
     commandPaletteOpen,
     settingsPageOpen,
-    displayMode,
+    effectiveDisplayMode,
     isDoneView,
     focusQuickAddInput,
   ]);
@@ -1426,7 +1528,7 @@ export function WorkspaceShell({
         return;
       }
 
-      if (key === "v" && !isCalendarView) {
+      if (key === "v" && !isCalendarView && !isPersonalView) {
         e.preventDefault();
         handleChangeDisplayMode(displayMode === "list" ? "board" : "list");
         return;
@@ -1458,6 +1560,7 @@ export function WorkspaceShell({
     tagModal.open,
     taskDetailsOpen,
     isCalendarView,
+    isPersonalView,
     displayMode,
     focusNewTask,
     handleChangeDisplayMode,
@@ -2026,7 +2129,7 @@ export function WorkspaceShell({
         void refreshTasks({ silent: true });
       }
     },
-    [refreshMetadata, refreshTasks],
+    [refreshMetadata, refreshTasks, setFilters],
   );
 
   // Project & Tag sidebar mutations (Admin only)
@@ -2136,7 +2239,7 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, filters.tagId, refreshTasks, pushToast],
+    [workspaceId, filters.tagId, refreshTasks, pushToast, setFilters],
   );
 
   // Notification center handlers
@@ -2423,6 +2526,9 @@ export function WorkspaceShell({
         projects={projects}
         tags={tags}
         navigation={navigation}
+        savedViews={savedViews}
+        activePersonalViewId={isPersonalView ? personalViewId : null}
+        onSelectPersonalView={selectPersonalView}
         selectedTagFilterId={filters.tagId || null}
         unreadNotifications={unreadCount}
         isCollapsedDesktop={desktopSidebarCollapsed}
@@ -2512,10 +2618,19 @@ export function WorkspaceShell({
             navigation={navigation}
             activeProject={activeProject}
             displayMode={effectiveDisplayMode}
+            personalView={isPersonalView ? {
+              title: selectedSavedView?.name ?? t("savedViews.mine"),
+              mine: isMyTasks,
+              presentation: personalPresentation,
+              includeCompleted,
+              onChangePresentation: setPersonalPresentation,
+            } : undefined}
+            onSaveView={isDoneView ? undefined : openSavedViewDialog}
+            editingSavedView={Boolean(selectedSavedView)}
             filters={filters}
             members={members}
             tags={tags}
-            taskCount={isCalendarView && loadedTaskQuery !== taskQuery ? 0 : tasks.length}
+            taskCount={(isCalendarView || isPersonalView) && loadedTaskQuery !== taskQuery ? 0 : tasks.length}
             sidebarCollapsedDesktop={desktopSidebarCollapsed}
             onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
             onChangeDisplayMode={handleChangeDisplayMode}
@@ -2588,17 +2703,18 @@ export function WorkspaceShell({
                     projects={projects}
                     members={members}
                     defaultStatus={filters.status || "todo"}
+                    defaultAssigneeId={isMyTasks ? user.id : undefined}
                     onCreateTask={handleCreateTask}
                   />
                 )}
 
                 <TaskListView
-                  tasks={tasks}
+                  tasks={isPersonalView && loadedTaskQuery !== taskQuery ? [] : tasks}
                   projectsById={projectsById}
                   navigation={navigation}
                   selectedTaskId={selectedTaskId}
                   hasActiveFilters={hasActiveFilters}
-                  loading={tasksLoading}
+                  loading={tasksLoading || (isPersonalView && loadedTaskQuery !== taskQuery && !tasksError)}
                   density={listDensity}
                   onSelectTask={(id) => setSelectedTaskId(id)}
                   onChangeTaskStatus={(id, status) =>
@@ -2609,7 +2725,7 @@ export function WorkspaceShell({
                     void handleReorderTasks(req, optimistic)
                   }
                   onResetFilters={() => {
-                    setFilters({ ...EMPTY_TASK_FILTERS });
+                    setFilters({ ...EMPTY_TASK_FILTERS, assigneeId: isMyTasks ? "me" : "" });
                     if (isArchivedView) setArchiveSearch("");
                   }}
                 />
@@ -2749,6 +2865,7 @@ export function WorkspaceShell({
               members={members}
               defaultDueAt={fromDateInputEndOfDay(toDateInputValue(calendarComposerDay.toISOString()))}
               defaultStatus={filters.status || "todo"}
+              defaultAssigneeId={isMyTasks ? user.id : undefined}
               onCancel={() => setCalendarComposerDay(null)}
               onCreateTask={async (request) => {
                 await handleCreateTask(request);
@@ -2759,6 +2876,16 @@ export function WorkspaceShell({
         )}
       </Dialog>
 
+      {savedViewDialogOpen && !settingsPageOpen && (
+        <SavedTaskViewDialog
+          initialName={selectedSavedView?.name ?? ""}
+          onSave={saveCurrentView}
+          onDelete={selectedSavedView ? deleteCurrentSavedView : undefined}
+          onClose={() => setSavedViewDialogOpen(false)}
+          onRestoreFocus={() => restoreFocusIfLost([savedViewTriggerRef.current, getLiveMobileMenuTrigger])}
+        />
+      )}
+
       {/* Modals & Overlays */}
       <CommandPalette
         open={commandPaletteOpen}
@@ -2766,7 +2893,9 @@ export function WorkspaceShell({
         projects={projects}
         displayMode={effectiveDisplayMode}
         archiveView={isArchivedView}
-        calendarView={isCalendarView}
+        calendarView={isCalendarView || isPersonalView}
+        savedViews={savedViews}
+        onSelectPersonalView={selectPersonalView}
         returnFocusTo={() =>
           resolveFocusTarget([
             commandPaletteOpenerRef.current,

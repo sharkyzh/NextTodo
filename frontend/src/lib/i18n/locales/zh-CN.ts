@@ -41,6 +41,18 @@ export const zhCN = {
   "calendar.unavailableTime": "当天没有对应的当地时间，请在任务详情中选择时间。",
   "calendar.loading": "正在加载日历任务…",
 
+  "savedViews.mine": "我的待办",
+  "savedViews.mineDescription": "指派给你的未完成任务",
+  "savedViews.section": "已保存视图",
+  "savedViews.save": "保存视图",
+  "savedViews.edit": "编辑视图",
+  "savedViews.name": "视图名称",
+  "savedViews.dialogDescription": "保存当前筛选条件，并将视图固定到此浏览器的侧栏。",
+  "savedViews.duplicate": "已有同名视图，请换一个名称。",
+  "savedViews.storageError": "无法保存视图，请检查浏览器的本地存储设置。",
+  "savedViews.remove": "删除视图",
+  "savedViews.removeConfirmation": "从侧栏移除此视图？",
+
   // Common
   "common.cancel": "取消",
   "common.save": "保存",

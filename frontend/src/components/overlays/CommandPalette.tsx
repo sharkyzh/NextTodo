@@ -7,6 +7,7 @@ import type {
 import {
   Archive,
   Bell,
+  Bookmark,
   Calendar,
   CalendarClock,
   CalendarDays,
@@ -30,6 +31,7 @@ import { api } from "@/api/endpoints";
 import { isAbortError } from "@/api/client";
 import { formatDueDate } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
+import { MY_TASKS_VIEW_ID, type SavedTaskView } from "@/lib/savedTaskViews";
 import { getSmartViewMeta, getStatusMeta } from "@/lib/taskMeta";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -67,6 +69,8 @@ type CommandPaletteProps = {
   displayMode: DisplayMode;
   archiveView?: boolean;
   calendarView?: boolean;
+  savedViews?: Pick<SavedTaskView, "id" | "name">[];
+  onSelectPersonalView?: (id: string) => void;
   returnFocusTo?: FocusTargetResolver;
   onClose: () => void;
   onSelectTask: (task: TaskDto) => void;
@@ -133,6 +137,8 @@ export function CommandPalette({
   displayMode,
   archiveView = false,
   calendarView = false,
+  savedViews,
+  onSelectPersonalView,
   returnFocusTo,
   onClose,
   onSelectTask,
@@ -290,6 +296,23 @@ export function CommandPalette({
       });
     }
 
+    if (onSelectPersonalView) {
+      const personalViews = [{ id: MY_TASKS_VIEW_ID, name: t("savedViews.mine") }, ...(savedViews ?? [])];
+      for (const view of personalViews) {
+        if (q && !view.name.toLowerCase().includes(q)) continue;
+        list.push({
+          id: `personal-view-${view.id}`,
+          section: "navigate",
+          title: view.name,
+          icon: Bookmark,
+          onRun: () => {
+            onSelectPersonalView(view.id);
+            onClose();
+          },
+        });
+      }
+    }
+
     for (const project of projects.filter((p) => !p.isArchived)) {
       if (!q || project.name.toLowerCase().includes(q)) {
         list.push({
@@ -441,6 +464,8 @@ export function CommandPalette({
     displayMode,
     archiveView,
     calendarView,
+    savedViews,
+    onSelectPersonalView,
     locale,
     t,
     toggleLocale,

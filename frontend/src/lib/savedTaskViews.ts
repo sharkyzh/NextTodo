@@ -1,0 +1,49 @@
+import type { NavigationSelection } from "@/components/sidebar/Sidebar";
+import type { TaskFilters } from "@/components/tasks/WorkspaceHeader";
+
+export const MY_TASKS_VIEW_ID = "my-tasks";
+export const SAVED_VIEW_NAME_LIMIT = 60;
+
+export type SavedTaskViewPresentation = "list" | "calendar";
+export type SavedTaskViewScope = Exclude<NavigationSelection, { kind: "calendar" }>;
+
+export interface SavedTaskView {
+  id: string;
+  name: string;
+  scope: SavedTaskViewScope;
+  filters: TaskFilters;
+  presentation: SavedTaskViewPresentation;
+  includeCompleted: boolean;
+}
+
+export const ALL_TASKS_SCOPE: SavedTaskViewScope = { kind: "view", view: "all" };
+
+export function savedTaskViewsKey(userId: string, workspaceId: string) {
+  return `nexttodo_saved_views_${userId}_${workspaceId}`;
+}
+
+function isSavedTaskView(value: unknown): value is SavedTaskView {
+  if (!value || typeof value !== "object") return false;
+  const view = value as Partial<SavedTaskView>;
+  const { scope, filters } = view;
+  const validScope = scope?.kind === "project"
+    ? typeof scope.projectId === "string" && scope.projectId.length > 0
+    : scope?.kind === "view" && ["inbox", "today", "upcoming", "all"].includes(scope.view);
+  return typeof view.id === "string" && view.id.length > 0 && view.id !== MY_TASKS_VIEW_ID &&
+    typeof view.name === "string" && view.name.trim().length > 0 && view.name.length <= SAVED_VIEW_NAME_LIMIT &&
+    validScope &&
+    (view.presentation === "list" || view.presentation === "calendar") &&
+    typeof view.includeCompleted === "boolean" && Boolean(filters &&
+      typeof filters.assigneeId === "string" && typeof filters.tagId === "string" &&
+      ["", "todo", "in_progress", "done"].includes(filters.status) &&
+      ["", "none", "low", "medium", "high", "urgent"].includes(filters.priority));
+}
+
+export function readSavedTaskViews(key: string): SavedTaskView[] {
+  try {
+    const data: unknown = JSON.parse(window.localStorage.getItem(key) ?? "[]");
+    return Array.isArray(data) ? data.filter(isSavedTaskView) : [];
+  } catch {
+    return [];
+  }
+}

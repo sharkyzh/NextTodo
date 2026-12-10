@@ -11,6 +11,7 @@ import type {
 import {
   Archive,
   Bell,
+  Bookmark,
   Calendar,
   CalendarClock,
   CalendarDays,
@@ -30,6 +31,7 @@ import {
   SlidersHorizontal,
   Trash2,
   UserPlus,
+  UserRoundCheck,
   Users,
   X,
 } from "lucide-react";
@@ -57,6 +59,7 @@ import {
   type FocusTargetResolver,
 } from "@/lib/focusRestore";
 import { getSmartViewMeta, getWorkspaceRoleLabel } from "@/lib/taskMeta";
+import { MY_TASKS_VIEW_ID, type SavedTaskView } from "@/lib/savedTaskViews";
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
@@ -74,6 +77,9 @@ interface SidebarProps {
   projects: ProjectDto[];
   tags: TagDto[];
   navigation: NavigationSelection;
+  savedViews?: Pick<SavedTaskView, "id" | "name">[];
+  activePersonalViewId?: string | null;
+  onSelectPersonalView?: (id: string) => void;
   selectedTagFilterId: string | null;
   unreadNotifications: number;
   isCollapsedDesktop: boolean;
@@ -113,6 +119,8 @@ const SMART_VIEWS: {
   { id: "archived", shortcut: "6", icon: Archive },
 ];
 
+const PINNED_VIEW_CLASS = "group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-text-secondary outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:bg-active-surface aria-[current=page]:font-medium aria-[current=page]:text-foreground";
+
 export function Sidebar({
   user,
   workspaces,
@@ -121,6 +129,9 @@ export function Sidebar({
   projects,
   tags,
   navigation,
+  savedViews = [],
+  activePersonalViewId,
+  onSelectPersonalView,
   selectedTagFilterId,
   unreadNotifications,
   isCollapsedDesktop,
@@ -391,6 +402,7 @@ export function Sidebar({
             const meta = getSmartViewMeta(item.id, locale);
             const isSelected =
               !settingsPageOpen &&
+              !activePersonalViewId &&
               navigation.kind === "view" &&
               navigation.view === item.id;
             const count = getCountForView(item.id);
@@ -444,17 +456,54 @@ export function Sidebar({
           })}
           <button
             type="button"
-            aria-current={!settingsPageOpen && navigation.kind === "calendar" ? "page" : undefined}
+            aria-current={!settingsPageOpen && !activePersonalViewId && navigation.kind === "calendar" ? "page" : undefined}
             onClick={() => {
               onSelectNavigation({ kind: "calendar" });
               onCloseMobile();
             }}
-            className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] text-text-secondary outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:bg-active-surface aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+            className={PINNED_VIEW_CLASS}
           >
             <CalendarDays className="size-4 text-muted-foreground group-aria-[current=page]:text-primary" aria-hidden="true" />
             {t("calendar.title")}
           </button>
+          {onSelectPersonalView && (
+            <button
+              type="button"
+              aria-current={!settingsPageOpen && activePersonalViewId === MY_TASKS_VIEW_ID ? "page" : undefined}
+              onClick={() => {
+                onSelectPersonalView(MY_TASKS_VIEW_ID);
+                onCloseMobile();
+              }}
+              className={PINNED_VIEW_CLASS}
+            >
+              <UserRoundCheck className="size-4 text-muted-foreground group-aria-[current=page]:text-primary" aria-hidden="true" />
+              {t("savedViews.mine")}
+            </button>
+          )}
         </nav>
+
+        {onSelectPersonalView && savedViews.length > 0 && (
+          <nav aria-label={t("savedViews.section")} className="mt-5 space-y-0.5">
+            <div className="mb-1 px-2 text-[11px] font-semibold tracking-wide text-muted-foreground">
+              {t("savedViews.section")}
+            </div>
+            {savedViews.map(({ id, name }) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={!settingsPageOpen && activePersonalViewId === id ? "page" : undefined}
+                onClick={() => {
+                  onSelectPersonalView(id);
+                  onCloseMobile();
+                }}
+                className={PINNED_VIEW_CLASS}
+              >
+                <Bookmark className="size-4 shrink-0 text-muted-foreground group-aria-[current=page]:text-primary" aria-hidden="true" />
+                <span className="min-w-0 truncate" title={name}>{name}</span>
+              </button>
+            ))}
+          </nav>
+        )}
 
         {/* Projects */}
         <div className="mt-5">
@@ -490,7 +539,7 @@ export function Sidebar({
               {activeProjects.map((project) => {
                 const isSelected =
                   !settingsPageOpen &&
-                  navigation.kind === "project" &&
+                  !activePersonalViewId && navigation.kind === "project" &&
                   navigation.projectId === project.id;
 
                 return (

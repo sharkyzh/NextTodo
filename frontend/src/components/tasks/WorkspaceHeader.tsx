@@ -7,6 +7,8 @@ import type {
   WorkspaceMemberDto,
 } from "@contracts/api";
 import {
+  Bookmark,
+  CalendarDays,
   Kanban,
   List,
   Menu,
@@ -31,6 +33,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
+import type { SavedTaskViewPresentation } from "@/lib/savedTaskViews";
 import {
   getPriorityOptions,
   getSmartViewMeta,
@@ -61,6 +64,15 @@ interface WorkspaceHeaderProps {
   navigation: NavigationSelection;
   activeProject: ProjectDto | null;
   displayMode: DisplayMode;
+  personalView?: {
+    title: string;
+    mine: boolean;
+    presentation: SavedTaskViewPresentation;
+    includeCompleted: boolean;
+    onChangePresentation: (presentation: SavedTaskViewPresentation) => void;
+  };
+  onSaveView?: () => void;
+  editingSavedView?: boolean;
   filters: TaskFilters;
   members: WorkspaceMemberDto[];
   tags: TagDto[];
@@ -79,6 +91,9 @@ export function WorkspaceHeader({
   navigation,
   activeProject,
   displayMode,
+  personalView,
+  onSaveView,
+  editingSavedView = false,
   filters,
   members,
   tags,
@@ -96,22 +111,30 @@ export function WorkspaceHeader({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
   const priorityOptions = getPriorityOptions(locale);
-  const isCalendar = navigation.kind === "calendar";
+  const isCalendar = navigation.kind === "calendar" || personalView?.presentation === "calendar";
+  const isMine = personalView?.mine ?? false;
+  const includeCompleted = personalView?.includeCompleted ?? isCalendar;
+  const saveViewLabel = t(editingSavedView ? "savedViews.edit" : "savedViews.save");
 
   const smartViewMeta =
     navigation.kind === "view"
       ? getSmartViewMeta(navigation.view, locale)
       : null;
 
-  const title =
+  const scopeTitle =
     navigation.kind === "project"
       ? (activeProject?.name ?? t("header.projectFallback"))
       : isCalendar ? t("calendar.title") : (smartViewMeta?.label ?? "");
 
-  const description =
+  const scopeDescription =
     navigation.kind === "project"
       ? (activeProject?.description ?? t("header.projectDefaultDesc"))
       : isCalendar ? t("calendar.description") : (smartViewMeta?.description ?? "");
+
+  const title = personalView?.title ?? scopeTitle;
+  const description = personalView
+    ? isMine ? t("savedViews.mineDescription") : scopeTitle
+    : scopeDescription;
 
   const isArchivedView =
     navigation.kind === "view" && navigation.view === "archived";
@@ -121,7 +144,7 @@ export function WorkspaceHeader({
     !(navigation.kind === "view" && navigation.view === "completed");
 
   const activeFilterCount = [
-    filters.assigneeId,
+    isMine ? "" : filters.assigneeId,
     filters.priority,
     showStatusFilter ? filters.status : "",
     filters.tagId,
@@ -197,7 +220,19 @@ export function WorkspaceHeader({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!isArchivedView && !isCalendar && (
+          {personalView && (
+            <div role="group" aria-label={t("header.viewModeAria")} data-glass-surface="segmented" className="inline-flex rounded-lg border border-border bg-sidebar p-0.5">
+              <Button type="button" size="sm" variant={isCalendar ? "ghost" : "secondary"} aria-label={t("header.list")} aria-pressed={!isCalendar} onClick={() => personalView.onChangePresentation("list")} className="max-md:size-9 max-md:p-0">
+                <List className="size-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">{t("header.list")}</span>
+              </Button>
+              <Button type="button" size="sm" variant={isCalendar ? "secondary" : "ghost"} aria-label={t("calendar.title")} aria-pressed={isCalendar} onClick={() => personalView.onChangePresentation("calendar")} className="max-md:size-9 max-md:p-0">
+                <CalendarDays className="size-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">{t("calendar.title")}</span>
+              </Button>
+            </div>
+          )}
+          {!isArchivedView && !isCalendar && !personalView && (
             <div
               role="group"
               data-glass-surface="segmented"
@@ -265,6 +300,13 @@ export function WorkspaceHeader({
             )}
           </Button>
 
+          {onSaveView && (
+            <Button type="button" variant="outline" aria-label={saveViewLabel} title={saveViewLabel} onClick={onSaveView} className="max-md:size-11 max-md:p-0">
+              <Bookmark className="size-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">{saveViewLabel}</span>
+            </Button>
+          )}
+
           {!isArchivedView && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -293,6 +335,7 @@ export function WorkspaceHeader({
       >
         <Select
           value={filters.assigneeId || ALL_SENTINEL}
+          disabled={isMine}
           onValueChange={(next) =>
             onChangeFilters({
               ...filters,
@@ -389,7 +432,7 @@ export function WorkspaceHeader({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={ALL_SENTINEL}>
-                {t(isCalendar ? "calendar.statusAll" : "header.statusOpen")}
+                {t(includeCompleted ? "calendar.statusAll" : "header.statusOpen")}
               </SelectItem>
               <SelectItem value="todo">
                 <span className="inline-flex items-center gap-1.5">
@@ -409,7 +452,7 @@ export function WorkspaceHeader({
                   <span>{inProgressMeta.label}</span>
                 </span>
               </SelectItem>
-              <SelectItem value="done">
+              {!isMine && <SelectItem value="done">
                 <span className="inline-flex items-center gap-1.5">
                   <span
                     className="h-2 w-2 shrink-0 rounded-full"
@@ -417,7 +460,7 @@ export function WorkspaceHeader({
                   />
                   <span>{doneMeta.label}</span>
                 </span>
-              </SelectItem>
+              </SelectItem>}
             </SelectContent>
           </Select>
         )}
@@ -461,6 +504,7 @@ export function WorkspaceHeader({
             onClick={() =>
               onChangeFilters({
                 ...EMPTY_TASK_FILTERS,
+                assigneeId: isMine ? "me" : "",
                 status: displayMode === "board" && !isCalendar ? filters.status : "",
               })
             }

@@ -50,6 +50,7 @@ interface QuickAddBarProps {
   members: WorkspaceMemberDto[];
   defaultStatus?: TaskStatus;
   defaultDueAt?: string | null;
+  defaultAssigneeId?: string;
   columnStatus?: TaskStatus;
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
   onCancel?: () => void;
@@ -62,6 +63,7 @@ export function QuickAddBar({
   members,
   defaultStatus = "todo",
   defaultDueAt,
+  defaultAssigneeId = "",
   columnStatus,
   onCreateTask,
   onCancel,
@@ -77,7 +79,7 @@ export function QuickAddBar({
   const [draftStatus, setDraftStatus] = useState<TaskStatus>();
   const [priority, setPriority] = useState<TaskPriority>("none");
   const [draftDueAt, setDraftDueAt] = useState<string | null>();
-  const [assigneeId, setAssigneeId] = useState<string>("");
+  const [assigneeId, setAssigneeId] = useState(defaultAssigneeId);
   const [projectId, setProjectId] = useState<string>(defaultProjectId);
   const [expanded, setExpanded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -98,7 +100,7 @@ export function QuickAddBar({
   const effectiveProjectId =
     projectId && projects.some((p) => p.id === projectId) ? projectId : "";
   const effectiveAssigneeId =
-    assigneeId && members.some((m) => m.userId === assigneeId)
+    assigneeId && (assigneeId === defaultAssigneeId || members.some((m) => m.userId === assigneeId))
       ? assigneeId
       : "";
 
@@ -119,10 +121,14 @@ export function QuickAddBar({
   }, [projectId, projects]);
 
   useEffect(() => {
-    if (assigneeId && !members.some((m) => m.userId === assigneeId)) {
-      setAssigneeId("");
+    setAssigneeId(defaultAssigneeId);
+  }, [defaultAssigneeId]);
+
+  useEffect(() => {
+    if (assigneeId && assigneeId !== defaultAssigneeId && !members.some((m) => m.userId === assigneeId)) {
+      setAssigneeId(defaultAssigneeId);
     }
-  }, [assigneeId, members]);
+  }, [assigneeId, defaultAssigneeId, members]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -143,7 +149,7 @@ export function QuickAddBar({
       setTitle("");
       setDraftStatus(undefined);
       setPriority("none");
-      setAssigneeId("");
+      setAssigneeId(defaultAssigneeId);
       setDraftDueAt(undefined);
       setProjectId(
         defaultProjectId && projects.some((p) => p.id === defaultProjectId)

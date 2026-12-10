@@ -44,6 +44,18 @@ export const en: TranslationDictionary = {
   "calendar.unavailableTime": "That local time does not occur on this day. Choose a time in the task details.",
   "calendar.loading": "Loading calendar tasks…",
 
+  "savedViews.mine": "My Tasks",
+  "savedViews.mineDescription": "Open tasks assigned to you",
+  "savedViews.section": "Saved views",
+  "savedViews.save": "Save view",
+  "savedViews.edit": "Edit view",
+  "savedViews.name": "View name",
+  "savedViews.dialogDescription": "Save the current filters and pin the view to the sidebar in this browser.",
+  "savedViews.duplicate": "A view with this name already exists. Choose another name.",
+  "savedViews.storageError": "Could not save the view. Check your browser’s local storage settings.",
+  "savedViews.remove": "Delete view",
+  "savedViews.removeConfirmation": "Remove this view from the sidebar?",
+
   // Common
   "common.cancel": "Cancel",
   "common.save": "Save",
