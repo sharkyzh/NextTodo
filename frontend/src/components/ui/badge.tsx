@@ -29,6 +29,7 @@ export function Badge({ className, variant, ...props }: BadgeProps) {
   return (
     <span
       data-slot="badge"
+      data-variant={variant ?? "secondary"}
       className={cn(badgeVariants({ variant }), className)}
       {...props}
     />

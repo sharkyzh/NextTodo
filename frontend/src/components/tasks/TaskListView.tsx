@@ -212,6 +212,8 @@ function TaskRowView({
       ref={rowRef}
       style={style}
       data-testid={`task-row-${task.id}`}
+      data-glass-surface="task-row"
+      data-selected={selected ? "true" : undefined}
       className={cn(
         "group relative flex items-start border transition-all max-md:gap-1 max-md:px-1.5 max-md:py-1.5",
         dragHandle && "max-md:min-h-20",

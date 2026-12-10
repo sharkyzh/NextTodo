@@ -115,7 +115,9 @@ export function WorkspaceHeader({
   const isArchivedView =
     navigation.kind === "view" && navigation.view === "archived";
   const showStatusFilter =
-    !isArchivedView && !(navigation.kind === "view" && navigation.view === "completed");
+    displayMode === "list" &&
+    !isArchivedView &&
+    !(navigation.kind === "view" && navigation.view === "completed");
 
   const activeFilterCount = [
     filters.assigneeId,
@@ -130,7 +132,10 @@ export function WorkspaceHeader({
   const doneMeta = getStatusMeta("done", locale);
 
   return (
-    <header className="shrink-0 border-b border-border bg-background/95 px-4 pt-3.5 pb-3 backdrop-blur-sm sm:px-6">
+    <header
+      data-glass-surface="header"
+      className="shrink-0 border-b border-border bg-background/95 px-4 pt-3.5 pb-3 backdrop-blur-sm sm:px-6"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
           <Button
@@ -194,6 +199,7 @@ export function WorkspaceHeader({
           {!isArchivedView && (
             <div
               role="group"
+              data-glass-surface="segmented"
               aria-label={t("header.viewModeAria")}
               className="inline-flex rounded-lg border border-border bg-sidebar p-0.5"
             >
@@ -451,7 +457,12 @@ export function WorkspaceHeader({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => onChangeFilters({ ...EMPTY_TASK_FILTERS })}
+            onClick={() =>
+              onChangeFilters({
+                ...EMPTY_TASK_FILTERS,
+                status: displayMode === "board" ? filters.status : "",
+              })
+            }
             className="text-primary hover:bg-brand-soft hover:text-primary max-md:col-span-2 max-md:h-11"
           >
             <RotateCcw className="h-3 w-3" />

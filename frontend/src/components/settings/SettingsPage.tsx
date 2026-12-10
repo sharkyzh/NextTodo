@@ -274,6 +274,7 @@ export function SettingsPage({
   return (
     <main
       aria-labelledby="settings-heading"
+      data-glass-canvas="root"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
       <div className="mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-3 px-4 pt-3 sm:px-8 md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)] md:gap-x-10 md:pt-6">
@@ -325,6 +326,7 @@ export function SettingsPage({
 
         <nav
           aria-label={t("settings.navAria")}
+          data-glass-surface="settings-nav"
           className="flex min-h-0 min-w-0 items-center gap-1 overflow-x-auto border-b border-border px-0.5 pt-0.5 pb-3 md:col-start-1 md:row-start-2 md:flex-col md:items-stretch md:gap-0.5 md:overflow-x-hidden md:overflow-y-auto md:border-b-0"
         >
           <span className="hidden px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:block">
@@ -343,6 +345,7 @@ export function SettingsPage({
           aria-label={t(`settings.nav.${resolvedSection}`)}
           tabIndex={0}
           data-settings-section={resolvedSection}
+          data-glass-surface="settings-pane"
           className="min-h-0 min-w-0 max-w-3xl overflow-y-auto px-0.5 pb-12 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50 md:col-start-2 md:row-start-2 lg:row-start-1 lg:row-end-3"
         >
           {resolvedSection === "profile" && user && (

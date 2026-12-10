@@ -17,13 +17,19 @@ export type ThemeMode = "system" | "light" | "dark";
 export const DEFAULT_THEME_MODE: ThemeMode = "system";
 export const THEME_MODES: readonly ThemeMode[] = ["system", "light", "dark"];
 
-export type ThemePalette = "indigo" | "teal" | "amber" | "rose";
+export type ThemePalette =
+  | "indigo"
+  | "teal"
+  | "amber"
+  | "rose"
+  | "liquid-glass";
 export const DEFAULT_THEME_PALETTE: ThemePalette = "indigo";
 export const THEME_PALETTES: readonly ThemePalette[] = [
   "indigo",
   "teal",
   "amber",
   "rose",
+  "liquid-glass",
 ];
 
 export type TaskDetailsPlacement = "center" | "right";

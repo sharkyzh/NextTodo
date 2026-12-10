@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   DEFAULT_LOCALE,
+  DEFAULT_THEME_PALETTE,
   type AppLocale,
   type AuthResponse,
   type ChangePasswordRequest,
   type ThemeMode,
+  type ThemePalette,
   type UpdateProfileRequest,
   type UpdateUserPreferencesRequest,
   type UserDto,
@@ -174,7 +176,7 @@ function formatLogoutErrorDescription(
 
 function AppContent() {
   const { locale, setLocale, t } = useI18n();
-  const { theme, setTheme, setPalette, hydrateTheme } = useTheme();
+  const { theme, palette, setTheme, setPalette, hydrateTheme } = useTheme();
   const { pushToast } = useToast();
   const [bootstrapping, setBootstrapping] = useState(true);
   const [user, setUser] = useState<UserDto | null>(null);
@@ -196,6 +198,11 @@ function AppContent() {
   localeRef.current = locale;
   const themeModeRef = useRef<ThemeMode>(theme);
   themeModeRef.current = theme;
+  const paletteRef = useRef<ThemePalette>(palette);
+  paletteRef.current = palette;
+  const lastConfirmedClassicPaletteRef = useRef<ThemePalette>(
+    DEFAULT_THEME_PALETTE,
+  );
   const loggingOutRef = useRef(false);
   const confirmedPrefsRef = useRef<SyncedUserPreferences | null>(null);
   const desiredPrefsRef = useRef<SyncedUserPreferences | null>(null);
@@ -280,6 +287,7 @@ function AppContent() {
     (expired: boolean) => {
       abortPendingPreferenceSync();
       confirmedPrefsRef.current = null;
+      lastConfirmedClassicPaletteRef.current = DEFAULT_THEME_PALETTE;
       userRef.current = null;
       setUser(null);
       setWorkspaces([]);
@@ -295,6 +303,10 @@ function AppContent() {
       const confirmed = extractUserPreferences(auth.user);
       confirmedPrefsRef.current = confirmed;
       desiredPrefsRef.current = { ...confirmed };
+      lastConfirmedClassicPaletteRef.current =
+        confirmed.themePalette !== "liquid-glass"
+          ? confirmed.themePalette
+          : DEFAULT_THEME_PALETTE;
 
       const normalizedUser: UserDto = { ...auth.user, ...confirmed };
       userRef.current = normalizedUser;
@@ -423,6 +435,9 @@ function AppContent() {
 
           const confirmed = extractUserPreferences(updatedUser);
           confirmedPrefsRef.current = confirmed;
+          if (confirmed.themePalette !== "liquid-glass") {
+            lastConfirmedClassicPaletteRef.current = confirmed.themePalette;
+          }
 
           const serverAdoptPatch: UpdateUserPreferencesRequest = {};
           for (const key of SYNCED_PREF_KEYS) {
@@ -632,6 +647,19 @@ function AppContent() {
   const handleCycleTheme = useCallback(() => {
     const nextMode = getNextThemeMode(themeModeRef.current);
     handleUpdatePreferences({ themeMode: nextMode });
+  }, [handleUpdatePreferences]);
+
+  const handleToggleLiquidGlass = useCallback(() => {
+    const currentPalette =
+      desiredPrefsRef.current?.themePalette ??
+      confirmedPrefsRef.current?.themePalette ??
+      paletteRef.current;
+    handleUpdatePreferences({
+      themePalette:
+        currentPalette === "liquid-glass"
+          ? lastConfirmedClassicPaletteRef.current
+          : "liquid-glass",
+    });
   }, [handleUpdatePreferences]);
 
   const handleUserUpdated = useCallback((updatedUser: UserDto) => {
@@ -948,7 +976,10 @@ function AppContent() {
 
   if (bootstrapping) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-background text-text-secondary">
+      <div
+        data-glass-canvas="root"
+        className="flex min-h-screen flex-col items-center justify-center bg-background text-text-secondary"
+      >
         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[var(--shadow-sm)]">
           <Check className="h-5 w-5 stroke-[2.75]" />
         </div>
@@ -981,7 +1012,10 @@ function AppContent() {
       locale === "zh-CN" ? t("language.switchToEn") : t("language.switchToZh");
 
     return (
-      <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 text-center">
+      <div
+        data-glass-canvas="root"
+        className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 text-center"
+      >
         <div className="absolute right-5 top-5 flex items-center gap-2">
           <Tooltip>
             <TooltipTrigger asChild>
@@ -1022,7 +1056,10 @@ function AppContent() {
           </Tooltip>
         </div>
 
-        <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-md)]">
+        <div
+          data-glass-surface="auth-card"
+          className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-md)]"
+        >
           <h1 className="text-base font-semibold text-foreground">
             {t("app.noWorkspacesTitle")}
           </h1>
@@ -1114,6 +1151,7 @@ function AppContent() {
       onToggleLocale={handleToggleLocale}
       onUpdatePreferences={handleUpdatePreferences}
       onCycleTheme={handleCycleTheme}
+      onToggleLiquidGlass={handleToggleLiquidGlass}
       onUpdateProfile={handleUpdateProfile}
       onChangePassword={handleChangePassword}
       onUserUpdated={handleUserUpdated}

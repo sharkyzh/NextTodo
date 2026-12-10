@@ -216,7 +216,10 @@ export function AuthView({
   );
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12">
+    <div
+      data-glass-canvas="root"
+      className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12"
+    >
       <div className="absolute right-5 top-5 flex items-center gap-2">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -271,7 +274,10 @@ export function AuthView({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-md)]">
+        <div
+          data-glass-surface="auth-card"
+          className="rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-md)]"
+        >
           <Tabs
             value={mode}
             onValueChange={(next) => {

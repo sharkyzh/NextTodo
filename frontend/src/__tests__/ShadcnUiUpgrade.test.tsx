@@ -608,7 +608,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     ).toBeInTheDocument();
   });
 
-  it("preserves all 4 independent theme palette previews and switches palettes cleanly in SettingsPage", async () => {
+  it("preserves all 5 independent theme palette previews and switches palettes cleanly in SettingsPage", async () => {
     const user = userEvent.setup();
     const { container } = render(
       <I18nProvider>
@@ -633,7 +633,7 @@ describe("shadcn/ui full interactive upgrade", () => {
 
     await user.click(screen.getByRole("button", { name: "外观与语言" }));
 
-    for (const palette of ["indigo", "teal", "amber", "rose"]) {
+    for (const palette of ["indigo", "teal", "amber", "rose", "liquid-glass"]) {
       expect(
         container.querySelector(`[data-theme-palette="${palette}"]`),
       ).not.toBeNull();
@@ -649,6 +649,12 @@ describe("shadcn/ui full interactive upgrade", () => {
     expect(document.documentElement).toHaveAttribute(
       "data-theme-palette",
       "rose",
+    );
+    await user.click(screen.getByRole("radio", { name: "液态玻璃" }));
+    expect(document.documentElement).toHaveClass("dark");
+    expect(document.documentElement).toHaveAttribute(
+      "data-theme-palette",
+      "liquid-glass",
     );
   });
 

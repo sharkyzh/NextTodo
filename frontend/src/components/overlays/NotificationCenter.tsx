@@ -433,10 +433,12 @@ export function NotificationCenter({
       <DialogPrimitive.Portal container={workspaceContainer}>
         <div
           aria-hidden="true"
+          data-glass-surface="notification-overlay"
           onClick={onClose}
           className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] lg:bg-black/[0.12] lg:backdrop-blur-none dark:lg:bg-black/35"
         />
         <DialogPrimitive.Content
+          data-glass-surface="notification-panel"
           aria-describedby={undefined}
           onEscapeKeyDown={(event) => {
             if (clearReadDialogOpen) {

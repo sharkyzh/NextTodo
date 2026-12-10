@@ -391,6 +391,7 @@ export const en: TranslationDictionary = {
   "settings.palette.teal": "Teal",
   "settings.palette.amber": "Amber",
   "settings.palette.rose": "Rose",
+  "settings.palette.liquid-glass": "Liquid Glass",
   "settings.paletteScope":
     "Display mode and color theme sync to your account across devices.",
   "settings.languageDesc.zhCN": "Simplified Chinese",
@@ -575,6 +576,8 @@ export const en: TranslationDictionary = {
   "palette.switchToList": "Switch to List View",
   "palette.shortcutV": "Shortcut: V",
   "palette.switchTheme": "Switch display mode (Light / Dark / System)",
+  "palette.enableLiquidGlass": "Switch to Liquid Glass theme",
+  "palette.disableLiquidGlass": "Exit Liquid Glass theme (Restore classic)",
   "palette.switchLanguageToEn": "Switch language (English)",
   "palette.switchLanguageToZh": "Switch language (简体中文)",
   "palette.openNotifications": "Open Notifications",

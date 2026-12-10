@@ -6,7 +6,7 @@ public static class UserPreferenceHelper
         => TryNormalize(raw is "system" or "light" or "dark" ? raw : null, "system", out value);
 
     public static bool TryNormalizeStrictThemePalette(string? raw, out string value)
-        => TryNormalize(raw is "indigo" or "teal" or "amber" or "rose" ? raw : null, "indigo", out value);
+        => TryNormalize(raw is "indigo" or "teal" or "amber" or "rose" or "liquid-glass" ? raw : null, "indigo", out value);
 
     public static bool TryNormalizeStrictTaskDetailsPlacement(string? raw, out string value)
         => TryNormalize(raw is "center" or "right" ? raw : null, "center", out value);

@@ -156,6 +156,7 @@ export function QuickAddBar({
 
   return (
     <form
+      data-glass-surface="composer"
       onSubmit={handleSubmit}
       className={cn(
         "rounded-xl border border-border bg-card shadow-[var(--shadow-sm)] transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",

@@ -87,8 +87,6 @@ interface KanbanBoardViewProps {
   navigation: NavigationSelection;
   selectedTaskId: string | null;
   loading: boolean;
-  statusFilter?: TaskStatus | "";
-  onStatusFilterChange?: (status: TaskStatus) => void;
   addRequested?: boolean;
   onAddRequestHandled?: () => void;
   onSelectTask: (taskId: string) => void;
@@ -157,6 +155,9 @@ function KanbanCardContent({
   return (
     <div
       onClick={onSelect}
+      data-glass-surface="kanban-card"
+      data-selected={selected ? "true" : undefined}
+      data-drag-overlay={isOverlay ? "true" : undefined}
       className={cn(
         "group cursor-pointer rounded-xl border p-3 transition-all",
         isOverlay
@@ -512,6 +513,8 @@ function KanbanColumn({
       ref={setNodeRef}
       id={toColumnId(status)}
       tabIndex={-1}
+      data-glass-surface="kanban-column"
+      data-drop-over={isOver ? "true" : undefined}
       aria-label={t("kanban.columnAria", { label })}
       className={cn(
         "flex min-w-0 flex-col rounded-2xl border p-3 transition-colors lg:min-h-[380px]",
@@ -616,8 +619,6 @@ export function KanbanBoardView({
   navigation,
   selectedTaskId,
   loading,
-  statusFilter = "",
-  onStatusFilterChange,
   addRequested = false,
   onAddRequestHandled,
   onSelectTask,
@@ -631,9 +632,7 @@ export function KanbanBoardView({
   const projects = useMemo(() => [...projectsById.values()], [projectsById]);
   const isDesktop = useIsDesktop();
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
-  const [mobileStatus, setMobileStatus] = useState<TaskStatus>(
-    statusFilter || "todo",
-  );
+  const [mobileStatus, setMobileStatus] = useState<TaskStatus>("todo");
   const [composingStatus, setComposingStatus] = useState<TaskStatus | null>(null);
   const composerInputRef = useRef<HTMLInputElement>(null);
 
@@ -652,16 +651,13 @@ export function KanbanBoardView({
   const visibleStatus = isCompletedView ? "done" : mobileStatus;
 
   useEffect(() => {
-    setMobileStatus(statusFilter || "todo");
-  }, [statusFilter, isCompletedView]);
-
-  useEffect(() => {
+    setMobileStatus("todo");
     if (isCompletedView) setComposingStatus(null);
   }, [isCompletedView]);
 
   useEffect(() => {
     if (!addRequested || loading || isCompletedView) return;
-    const targetStatus = statusFilter || (isDesktop ? "todo" : visibleStatus);
+    const targetStatus = isDesktop ? "todo" : visibleStatus;
     setMobileStatus(targetStatus);
     setComposingStatus(targetStatus);
     if (targetStatus === composingStatus) {
@@ -672,7 +668,6 @@ export function KanbanBoardView({
     addRequested,
     loading,
     isCompletedView,
-    statusFilter,
     isDesktop,
     visibleStatus,
     composingStatus,
@@ -883,10 +878,7 @@ export function KanbanBoardView({
               key={value}
               type="button"
               aria-pressed={value === visibleStatus}
-              onClick={() => {
-                setMobileStatus(value);
-                if (value === "done" || statusFilter) onStatusFilterChange?.(value);
-              }}
+              onClick={() => setMobileStatus(value)}
               className={cn(
                 "flex min-h-11 flex-wrap items-center justify-center gap-x-1 rounded-lg px-1.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 value === visibleStatus

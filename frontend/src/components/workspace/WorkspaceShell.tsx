@@ -41,7 +41,11 @@ import {
   resolveFocusTarget,
   restoreFocusIfLost,
 } from "@/lib/focusRestore";
-import { getNextThemeMode, useTheme } from "@/lib/theme";
+import {
+  DEFAULT_THEME_PALETTE,
+  getNextThemeMode,
+  useTheme,
+} from "@/lib/theme";
 import {
   normalizeDefaultSmartView,
   normalizeListDensity,
@@ -244,6 +248,7 @@ interface WorkspaceShellProps {
     patch: UpdateUserPreferencesRequest,
   ) => boolean | void;
   onCycleTheme?: () => void;
+  onToggleLiquidGlass?: () => void;
   onUpdateProfile?: (patch: UpdateProfileRequest) => Promise<UserDto>;
   onChangePassword?: (body: ChangePasswordRequest) => Promise<void>;
   onUserUpdated?: (updatedUser: UserDto) => void;
@@ -263,13 +268,14 @@ export function WorkspaceShell({
   onToggleLocale,
   onUpdatePreferences,
   onCycleTheme,
+  onToggleLiquidGlass,
   onUpdateProfile,
   onChangePassword,
   onUserUpdated,
   onLogout,
 }: WorkspaceShellProps) {
   const { locale, setLocale, toggleLocale, t } = useI18n();
-  const { theme, setTheme, cycleTheme, setPalette } = useTheme();
+  const { theme, palette, setTheme, cycleTheme, setPalette } = useTheme();
   const { pushToast } = useToast();
   const isDesktopViewport = useIsDesktop();
   const isDesktopViewportRef = useRef(isDesktopViewport);
@@ -338,6 +344,15 @@ export function WorkspaceShell({
     [onUpdatePreferences, setTheme],
   );
 
+  const lastClassicPaletteRef = useRef<ThemePalette>(
+    palette !== "liquid-glass" ? palette : DEFAULT_THEME_PALETTE,
+  );
+  useEffect(() => {
+    if (palette !== "liquid-glass") {
+      lastClassicPaletteRef.current = palette;
+    }
+  }, [palette]);
+
   const handleThemePaletteChange = useCallback(
     (nextPalette: ThemePalette) => {
       if (onUpdatePreferences) {
@@ -348,6 +363,18 @@ export function WorkspaceShell({
     },
     [onUpdatePreferences, setPalette],
   );
+
+  const handleToggleLiquidGlass = useCallback(() => {
+    if (onToggleLiquidGlass) {
+      onToggleLiquidGlass();
+      return;
+    }
+    handleThemePaletteChange(
+      palette === "liquid-glass"
+        ? lastClassicPaletteRef.current
+        : "liquid-glass",
+    );
+  }, [onToggleLiquidGlass, palette, handleThemePaletteChange]);
 
   const handleCycleTheme = useCallback(() => {
     if (onCycleTheme) {
@@ -965,10 +992,12 @@ export function WorkspaceShell({
   }, [workspaceId]);
 
   const buildTaskQuery = useCallback((): TaskQueryParams => {
+    const isBoard = effectiveDisplayMode === "board";
     const query: TaskQueryParams = {
       assigneeId: filters.assigneeId || undefined,
       priority: filters.priority || undefined,
-      status: isDoneView ? undefined : filters.status || undefined,
+      status: isDoneView || isBoard ? undefined : filters.status || undefined,
+      includeCompleted: isBoard && !isDoneView ? true : undefined,
       tagId: filters.tagId || undefined,
       ...(activeArchiveSearch ? { q: activeArchiveSearch } : {}),
     };
@@ -978,7 +1007,7 @@ export function WorkspaceShell({
       query.view = navigation.view;
     }
     return query;
-  }, [activeArchiveSearch, filters, isDoneView, navigation]);
+  }, [activeArchiveSearch, effectiveDisplayMode, filters, isDoneView, navigation]);
 
   const refreshTasks = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -2325,7 +2354,10 @@ export function WorkspaceShell({
   }, [settingsPageOpen, isDesktopViewport, getActiveSidebarTrigger]);
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
+    <div
+      data-glass-canvas="root"
+      className="flex h-screen w-full overflow-hidden bg-background text-foreground"
+    >
       <Sidebar
         user={effectiveUser}
         workspaces={workspaces}
@@ -2518,10 +2550,6 @@ export function WorkspaceShell({
                 navigation={navigation}
                 selectedTaskId={selectedTaskId}
                 loading={tasksLoading}
-                statusFilter={filters.status}
-                onStatusFilterChange={(status) =>
-                  setFilters((prev) => (prev.status === status ? prev : { ...prev, status }))
-                }
                 addRequested={boardAddRequested && !commandPaletteOpen && !settingsPageOpen}
                 onAddRequestHandled={handleBoardAddRequestHandled}
                 onSelectTask={(id) => setSelectedTaskId(id)}
@@ -2655,6 +2683,8 @@ export function WorkspaceShell({
           handleChangeDisplayMode(displayMode === "list" ? "board" : "list");
         }}
         onCycleTheme={handleCycleTheme}
+        themePalette={palette}
+        onToggleLiquidGlass={handleToggleLiquidGlass}
         onToggleLanguage={handleLocaleToggle}
         onOpenSettings={() =>
           openSettingsPage(undefined, commandPaletteOpenerRef.current)

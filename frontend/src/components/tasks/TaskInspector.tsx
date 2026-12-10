@@ -579,7 +579,10 @@ export function TaskInspector({
         </div>
 
         {/* Core properties grid */}
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-background/70 p-3 text-xs">
+        <div
+          data-glass-surface="inspector-well"
+          className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-background/70 p-3 text-xs"
+        >
           <div className="space-y-1">
             <Label
               htmlFor="inspector-status"
@@ -791,7 +794,10 @@ export function TaskInspector({
         </div>
 
         {/* Due Date & Time */}
-        <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
+        <div
+          data-glass-surface="inspector-well"
+          className="space-y-2 rounded-xl border border-border bg-background/70 p-3"
+        >
           <div className="flex items-center justify-between">
             <Label
               htmlFor="inspector-due"
@@ -1146,7 +1152,10 @@ export function TaskInspector({
             {t("inspector.schedule")}
           </h3>
           {/* Reminder & Quick Snooze */}
-          <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
+          <div
+            data-glass-surface="inspector-well"
+            className="space-y-2 rounded-xl border border-border bg-background/70 p-3"
+          >
             <div className="flex items-center justify-between">
               <Label
                 htmlFor="inspector-remind"
@@ -1227,7 +1236,10 @@ export function TaskInspector({
           </div>
 
           {/* Recurrence Editor */}
-          <div className="space-y-2 rounded-xl border border-border bg-background/70 p-3">
+          <div
+            data-glass-surface="inspector-well"
+            className="space-y-2 rounded-xl border border-border bg-background/70 p-3"
+          >
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               <Repeat className="h-3 w-3" />
               {t("inspector.recurrence")}

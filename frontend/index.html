@@ -24,7 +24,13 @@
           }
           storedMode = localStorage.getItem("nexttodo_theme");
           var storedPalette = localStorage.getItem("nexttodo_theme_palette");
-          if (storedPalette) {
+          if (
+            storedPalette === "indigo" ||
+            storedPalette === "teal" ||
+            storedPalette === "amber" ||
+            storedPalette === "rose" ||
+            storedPalette === "liquid-glass"
+          ) {
             root.dataset.themePalette = storedPalette;
           }
         } catch (e) {}

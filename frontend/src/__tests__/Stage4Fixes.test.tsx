@@ -171,7 +171,7 @@ describe("Stage 4 frontend fixes", () => {
     vi.restoreAllMocks();
   });
 
-  it("offers the same status filters in the Today list and board and hides them in Completed", async () => {
+  it("shows status filters only in the list and preserves them when clearing board filters", async () => {
     const user = userEvent.setup();
     const onChangeFilters = vi.fn();
 
@@ -207,13 +207,12 @@ describe("Stage 4 frontend fixes", () => {
     await user.click(clearButton);
     expect(onChangeFilters).toHaveBeenCalledWith(EMPTY_TASK_FILTERS);
 
-    // Board view offers the same Done option.
     rerender(
       <WorkspaceHeader
         navigation={{ kind: "view", view: "today" }}
         activeProject={null}
         displayMode="board"
-        filters={EMPTY_TASK_FILTERS}
+        filters={{ ...EMPTY_TASK_FILTERS, status: "in_progress", priority: "high" }}
         members={MEMBERS}
         tags={TAGS}
         taskCount={2}
@@ -225,13 +224,12 @@ describe("Stage 4 frontend fixes", () => {
         onOpenMobileSidebar={vi.fn()}
       />,
     );
-    await user.click(screen.getByRole("combobox", { name: "按状态筛选" }));
-    expect(
-      within(screen.getByRole("listbox")).getByRole("option", {
-        name: "已完成",
-      }),
-    ).toBeInTheDocument();
-    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("combobox", { name: "按状态筛选" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "清除 (1)" }));
+    expect(onChangeFilters).toHaveBeenLastCalledWith({
+      ...EMPTY_TASK_FILTERS,
+      status: "in_progress",
+    });
 
     // Completed view hides the status filter completely
     rerender(
@@ -747,7 +745,7 @@ describe("Stage 4 frontend fixes", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows completed tasks when filtering a project in list mode", async () => {
+  it("shows open and completed project tasks on the board while preserving the list filter", async () => {
     const user = userEvent.setup();
     const openTask = makeTask();
     const doneTask = makeTask({
@@ -775,8 +773,12 @@ describe("Stage 4 frontend fixes", () => {
         if (taskQuery.get("projectId") !== ACTIVE_PROJECT.id) {
           return okJson({ items: [] });
         }
-        const task = taskQuery.get("status") === "done" ? doneTask : openTask;
-        return okJson({ items: [task] });
+        const status = taskQuery.get("status");
+        const includeCompleted = taskQuery.get("includeCompleted") === "true";
+        const items = [openTask, doneTask].filter((task) =>
+          status ? task.status === status : includeCompleted || task.status !== "done",
+        );
+        return okJson({ items });
       }
       return okJson({});
     });
@@ -815,12 +817,22 @@ describe("Stage 4 frontend fixes", () => {
     expect(taskQuery.get("status")).toBe("done");
 
     await user.click(screen.getByRole("button", { name: "看板" }));
+    const todoColumn = await screen.findByRole("region", { name: "待办列" });
+    const doneColumn = screen.getByRole("region", { name: "已完成列" });
+    expect(within(todoColumn).getByText(openTask.title)).toBeInTheDocument();
+    expect(within(doneColumn).getByText(doneTask.title)).toBeInTheDocument();
+    expect(taskQuery.get("projectId")).toBe(ACTIVE_PROJECT.id);
+    expect(taskQuery.get("includeCompleted")).toBe("true");
+    expect(taskQuery.has("includeArchived")).toBe(false);
+    expect(taskQuery.has("status")).toBe(false);
+
     await user.click(screen.getByRole("button", { name: "列表" }));
-    expect(statusSelect).toHaveTextContent("已完成");
+    expect(screen.getByRole("combobox", { name: "按状态筛选" })).toHaveTextContent("已完成");
     expect(await screen.findByText(doneTask.title)).toBeInTheDocument();
+    expect(screen.queryByText(openTask.title)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /^今天/ }));
-    expect(statusSelect).toHaveTextContent("已完成");
+    expect(screen.getByRole("combobox", { name: "按状态筛选" })).toHaveTextContent("已完成");
     await waitFor(() => expect(taskQuery.get("view")).toBe("today"));
     expect(taskQuery.get("status")).toBe("done");
   });

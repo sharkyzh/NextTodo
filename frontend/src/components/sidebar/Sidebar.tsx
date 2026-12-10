@@ -486,6 +486,7 @@ export function Sidebar({
                   >
                     <button
                       type="button"
+                      data-sidebar-nav-item="project"
                       onClick={() => {
                         onSelectNavigation({
                           kind: "project",
@@ -687,7 +688,7 @@ export function Sidebar({
                         onCloseMobile();
                       }}
                       className={cn(
-                        "inline-flex items-center gap-1 py-0.5 pl-2 outline-none",
+                        "inline-flex items-center gap-1 rounded-full py-0.5 pl-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
                         isAdmin ? "pr-1" : "pr-2",
                       )}
                     >
@@ -829,6 +830,7 @@ export function Sidebar({
       {!isCollapsedDesktop && (
         <div
           data-viewport-only="desktop"
+          data-sidebar-shell="desktop"
           className="hidden h-full shrink-0 lg:block"
         >
           {renderSidebarContent(true)}

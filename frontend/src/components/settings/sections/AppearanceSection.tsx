@@ -20,6 +20,43 @@ interface AppearanceSectionProps {
 }
 
 function ThemePalettePreview({ palette }: { palette: ThemePalette }) {
+  if (palette === "liquid-glass") {
+    return (
+      <span
+        aria-hidden="true"
+        data-theme-palette={palette}
+        data-glass-preview="liquid-glass"
+        className="flex h-14 gap-1.5 overflow-hidden rounded-lg border border-border p-1.5"
+      >
+        <span
+          data-glass-preview-sidebar=""
+          className="flex w-1/3 shrink-0 flex-col gap-1 rounded-md border p-1.5"
+        >
+          <span className="h-1.5 w-3/5 rounded-full bg-primary" />
+          <span className="h-1 w-full rounded-full bg-primary/25" />
+          <span className="h-1 w-4/5 rounded-full bg-foreground/20" />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span
+            data-glass-preview-header=""
+            className="flex items-center justify-between gap-1.5 rounded-full border px-1.5 py-0.5"
+          >
+            <span className="h-1 w-2/5 rounded-full bg-foreground/30" />
+            <span className="h-1.5 w-3.5 rounded-full bg-primary" />
+          </span>
+          <span
+            data-glass-preview-card=""
+            className="h-2.5 rounded-md border"
+          />
+          <span
+            data-glass-preview-card=""
+            className="h-2.5 rounded-md border"
+          />
+        </span>
+      </span>
+    );
+  }
+
   return (
     <span
       aria-hidden="true"
@@ -179,7 +216,7 @@ export function AppearanceSection({
           <legend className="text-sm font-semibold text-foreground">
             {t("settings.palette")}
           </legend>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {THEME_PALETTES.map((option) => {
               const selected = palette === option;
               const label = t(`settings.palette.${option}`);

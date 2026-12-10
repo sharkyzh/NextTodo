@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ProjectDto, SmartView, TaskDto } from "@contracts/api";
+import type {
+  ProjectDto,
+  SmartView,
+  TaskDto,
+  ThemePalette,
+} from "@contracts/api";
 import {
   Archive,
   Bell,
@@ -18,6 +23,7 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from "lucide-react";
 import { api } from "@/api/endpoints";
@@ -44,7 +50,17 @@ import {
   type FocusTargetResolver,
 } from "@/lib/focusRestore";
 
-interface CommandPaletteProps {
+type CommandPaletteLiquidGlassProps =
+  | {
+      themePalette: ThemePalette;
+      onToggleLiquidGlass: () => void;
+    }
+  | {
+      themePalette?: undefined;
+      onToggleLiquidGlass?: undefined;
+    };
+
+type CommandPaletteProps = {
   open: boolean;
   workspaceId: string;
   projects: ProjectDto[];
@@ -63,7 +79,7 @@ interface CommandPaletteProps {
   onSettingsFocus?: () => void;
   onOpenTeamSettings: () => void;
   onOpenNotifications: () => void;
-}
+} & CommandPaletteLiquidGlassProps;
 
 type PaletteSection = "tasks" | "navigate" | "actions";
 
@@ -123,6 +139,8 @@ export function CommandPalette({
   onQuickAddFocus,
   onToggleDisplayMode,
   onCycleTheme,
+  themePalette,
+  onToggleLiquidGlass,
   onToggleLanguage,
   onOpenSettings,
   onSettingsFocus,
@@ -310,6 +328,25 @@ export function CommandPalette({
           onClose();
         },
       },
+      ...(onToggleLiquidGlass
+        ? [
+            {
+              id: "action-liquid-glass",
+              section: "actions" as const,
+              title:
+                themePalette === "liquid-glass"
+                  ? t("palette.disableLiquidGlass")
+                  : t("palette.enableLiquidGlass"),
+              keywords:
+                "liquid glass apple theme palette frosted classic 液态玻璃 苹果 毛玻璃 主题 配色 经典",
+              icon: Sparkles,
+              onRun: () => {
+                onToggleLiquidGlass();
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: "action-language",
         section: "actions",
@@ -395,6 +432,8 @@ export function CommandPalette({
     onQuickAdd,
     onToggleDisplayMode,
     onCycleTheme,
+    themePalette,
+    onToggleLiquidGlass,
     onToggleLanguage,
     onOpenSettings,
     onOpenNotifications,

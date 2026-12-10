@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -64,6 +65,52 @@ public sealed class UserSettingsAndProfileTests
 
         var login = await factory.CreateApiClient().LoginAsync(AccountEmail, OriginalPassword);
         Assert.Equal(expected, login.User);
+    }
+
+    [Theory]
+    [InlineData("indigo")]
+    [InlineData("teal")]
+    [InlineData("amber")]
+    [InlineData("rose")]
+    [InlineData("liquid-glass")]
+    public async Task Preferences_PatchThemePaletteReturnsAndPersistsExactValue(string themePalette)
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        await client.RegisterAsync(AccountEmail, OriginalPassword, OriginalName);
+
+        using var updated = await client.PatchJsonAsync(PreferencesPath, new { themePalette });
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        var updatedUser = await TestApiClient.ReadJsonAsync<JsonElement>(updated);
+        Assert.Equal(themePalette, updatedUser.GetProperty("themePalette").GetString());
+
+        using var me = await client.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+        var session = await TestApiClient.ReadJsonAsync<JsonElement>(me);
+        Assert.Equal(themePalette, session.GetProperty("user").GetProperty("themePalette").GetString());
+    }
+
+    [Theory]
+    [InlineData("zh-CN", "主题配色必须为 indigo、teal、amber、rose 或 liquid-glass。")]
+    [InlineData(English, "Theme palette must be indigo, teal, amber, rose, or liquid-glass.")]
+    public async Task Preferences_RejectsInvalidLiquidGlassThemePaletteVariants(string locale, string expectedMessage)
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var registered = await client.RegisterAsync(AccountEmail, OriginalPassword, OriginalName);
+        client.Http.DefaultRequestHeaders.AcceptLanguage.ParseAdd(locale);
+
+        foreach (var themePalette in new[] { "LIQUID-GLASS", " liquid-glass ", "liquid_glass" })
+        {
+            using var rejected = await client.PatchJsonAsync(PreferencesPath, new { themePalette });
+            var error = await AssertErrorAsync(rejected, HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+            Assert.NotNull(error.Details);
+            var detail = Assert.Single(error.Details);
+            Assert.Equal("themePalette", detail.Key);
+            Assert.Equal(expectedMessage, Assert.Single(detail.Value));
+        }
+
+        Assert.Equal(registered.User, await ReadMeAsync(client));
     }
 
     [Theory]
