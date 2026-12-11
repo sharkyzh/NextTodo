@@ -153,10 +153,10 @@ public sealed class AuthAndSecurityTests
         var client = factory.CreateApiClient(includeCsrfHeader: false);
 
         using var allowedReq = new HttpRequestMessage(HttpMethod.Get, "/api/health");
-        allowedReq.Headers.Add("Origin", "http://localhost:5173");
+        allowedReq.Headers.Add("Origin", "http://localhost:15173");
         var allowedRes = await client.Http.SendAsync(allowedReq);
         Assert.Equal(HttpStatusCode.OK, allowedRes.StatusCode);
-        Assert.Equal("http://localhost:5173", allowedRes.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal("http://localhost:15173", allowedRes.Headers.GetValues("Access-Control-Allow-Origin").Single());
         Assert.Equal("true", allowedRes.Headers.GetValues("Access-Control-Allow-Credentials").Single());
 
         using var blockedReq = new HttpRequestMessage(HttpMethod.Get, "/api/health");
@@ -285,11 +285,11 @@ public sealed class AuthAndSecurityTests
         {
             Content = new StringContent("""{"email":"bad","password":"123","displayName":""}""", System.Text.Encoding.UTF8, "application/json")
         };
-        badRequest.Headers.Add("Origin", "http://localhost:5173");
+        badRequest.Headers.Add("Origin", "http://localhost:15173");
         badRequest.Headers.Add(CsrfHeaderMiddleware.HeaderName, CsrfHeaderMiddleware.ExpectedValue);
         var badResponse = await admin.Http.SendAsync(badRequest);
         Assert.Equal(HttpStatusCode.BadRequest, badResponse.StatusCode);
-        Assert.Equal("http://localhost:5173", badResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal("http://localhost:15173", badResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
         Assert.Equal("true", badResponse.Headers.GetValues("Access-Control-Allow-Credentials").Single());
         Assert.Equal("VALIDATION_ERROR", (await TestApiClient.ReadErrorAsync(badResponse)).Error.Code);
 
@@ -298,20 +298,20 @@ public sealed class AuthAndSecurityTests
         {
             Content = new StringContent("""{"email":"corsadmin@example.com","password":"WrongPassword123!"}""", System.Text.Encoding.UTF8, "application/json")
         };
-        unauthRequest.Headers.Add("Origin", "http://localhost:5173");
+        unauthRequest.Headers.Add("Origin", "http://localhost:15173");
         unauthRequest.Headers.Add(CsrfHeaderMiddleware.HeaderName, CsrfHeaderMiddleware.ExpectedValue);
         var unauthResponse = await admin.Http.SendAsync(unauthRequest);
         Assert.Equal(HttpStatusCode.Unauthorized, unauthResponse.StatusCode);
-        Assert.Equal("http://localhost:5173", unauthResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal("http://localhost:15173", unauthResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
         Assert.Equal("true", unauthResponse.Headers.GetValues("Access-Control-Allow-Credentials").Single());
         Assert.Equal("INVALID_CREDENTIALS", (await TestApiClient.ReadErrorAsync(unauthResponse)).Error.Code);
 
         // 403 Forbidden error with Origin (thrown via ApiException in WorkspaceAccessService)
         using var forbiddenRequest = new HttpRequestMessage(HttpMethod.Get, $"/api/workspaces/{wsId}/tasks");
-        forbiddenRequest.Headers.Add("Origin", "http://localhost:5173");
+        forbiddenRequest.Headers.Add("Origin", "http://localhost:15173");
         var forbiddenResponse = await outsider.Http.SendAsync(forbiddenRequest);
         Assert.Equal(HttpStatusCode.Forbidden, forbiddenResponse.StatusCode);
-        Assert.Equal("http://localhost:5173", forbiddenResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal("http://localhost:15173", forbiddenResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
         Assert.Equal("true", forbiddenResponse.Headers.GetValues("Access-Control-Allow-Credentials").Single());
         Assert.Equal("FORBIDDEN", (await TestApiClient.ReadErrorAsync(forbiddenResponse)).Error.Code);
     }
@@ -332,14 +332,14 @@ public sealed class AuthAndSecurityTests
         var signedToken = jwtService.CreateToken(ghostUser);
 
         using var req = new HttpRequestMessage(HttpMethod.Get, "/api/auth/me");
-        req.Headers.Add("Origin", "http://localhost:5173");
+        req.Headers.Add("Origin", "http://localhost:15173");
         req.Headers.Add("Cookie", $"{AuthCookieService.CookieName}={signedToken}");
 
         var res = await client.Http.SendAsync(req);
         Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
         Assert.Equal("UNAUTHORIZED", (await TestApiClient.ReadErrorAsync(res)).Error.Code);
 
-        Assert.Equal("http://localhost:5173", res.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.Equal("http://localhost:15173", res.Headers.GetValues("Access-Control-Allow-Origin").Single());
         Assert.Equal("true", res.Headers.GetValues("Access-Control-Allow-Credentials").Single());
 
         Assert.True(res.Headers.TryGetValues("Set-Cookie", out var setCookies));

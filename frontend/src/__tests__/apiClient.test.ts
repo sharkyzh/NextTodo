@@ -132,7 +132,7 @@ describe("apiRequest and API endpoints", () => {
     });
 
     const [url] = fetchMock.mock.calls[0];
-    const parsed = new URL(String(url), "http://localhost:5173");
+    const parsed = new URL(String(url), "http://localhost:15173");
     expect(parsed.pathname).toBe("/api/workspaces/w-123/tasks");
     expect(parsed.searchParams.get("view")).toBe("today");
     expect(parsed.searchParams.get("includeCompleted")).toBe("true");

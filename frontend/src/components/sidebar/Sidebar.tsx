@@ -413,6 +413,7 @@ export function Sidebar({
               <button
                 key={item.id}
                 type="button"
+                aria-current={isSelected ? "page" : undefined}
                 onClick={() => {
                   onSelectNavigation({ kind: "view", view: item.id });
                   onCloseMobile();
@@ -550,6 +551,7 @@ export function Sidebar({
                     <button
                       type="button"
                       data-sidebar-nav-item="project"
+                      aria-current={isSelected ? "page" : undefined}
                       onClick={() => {
                         onSelectNavigation({
                           kind: "project",

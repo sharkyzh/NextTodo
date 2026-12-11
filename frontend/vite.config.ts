@@ -13,13 +13,13 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    port: 15173,
     fs: {
       allow: [".."],
     },
     proxy: {
       "/api": {
-        target: "http://localhost:5180",
+        target: "http://localhost:15180",
         changeOrigin: true,
       },
     },

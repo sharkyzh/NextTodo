@@ -15,6 +15,10 @@ import {
   type ThemeMode,
   type ThemePalette,
 } from "@contracts/api";
+import {
+  createGlassworkLensManager,
+  syncWebKitEngineAttribute,
+} from "@/lib/glasswork";
 
 export {
   DEFAULT_THEME_MODE,
@@ -136,6 +140,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.classList.toggle("dark", resolvedTheme === "dark");
   }, [resolvedTheme]);
+
+  useEffect(() => {
+    syncWebKitEngineAttribute();
+  }, []);
+
+  useEffect(() => {
+    if (!liquidGlassEnabled) return;
+    const manager = createGlassworkLensManager();
+    return () => {
+      manager.destroy();
+    };
+  }, [liquidGlassEnabled]);
 
   useEffect(() => {
     const root = document.documentElement;

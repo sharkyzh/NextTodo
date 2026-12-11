@@ -50,7 +50,7 @@ builder.Services.AddOptions<CorsOptions>()
         var allowedOrigins = config.GetSection("Cors:AllowedOrigins").Get<string[]>();
         if (allowedOrigins is null || allowedOrigins.Length == 0)
         {
-            allowedOrigins = ["http://localhost:5173"];
+            allowedOrigins = ["http://localhost:15173"];
         }
 
         options.AddPolicy("NextTodoCors", policy =>

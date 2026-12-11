@@ -52,7 +52,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
                 ["Jwt:SigningKey"] = "test-suite-jwt-signing-key-with-more-than-32-bytes-0123456789",
                 ["Reminders:EnableBackgroundScanner"] = "false",
                 ["Seed:EnableDemoData"] = _enableDemoSeed ? "true" : "false",
-                ["Cors:AllowedOrigins:0"] = "http://localhost:5173"
+                ["Cors:AllowedOrigins:0"] = "http://localhost:15173"
             });
         });
 

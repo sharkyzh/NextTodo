@@ -30,7 +30,7 @@ pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend dev
 ```
 
-Vite 将 `/api` 请求代理到 `http://localhost:5180`。启动后打开 [NextTodo 本地页面](http://localhost:5173)。
+Vite 将 `/api` 请求代理到 `http://localhost:15180`。启动后打开 [NextTodo 本地页面](http://localhost:15173)。
 
 ### 本地演示账号
 

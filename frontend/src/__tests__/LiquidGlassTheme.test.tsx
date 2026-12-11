@@ -22,7 +22,11 @@ import {
   THEME_PALETTE_STORAGE_KEY,
   ThemeProvider,
 } from "@/lib/theme";
-import liquidGlassCss from "@/styles/liquid-glass.css?raw";
+import rawIndexCss from "@/index.css?raw";
+import rawLiquidGlassCss from "@/styles/liquid-glass.css?raw";
+
+const indexCss = rawIndexCss.replace(/\r\n/g, "\n");
+const liquidGlassCss = rawLiquidGlassCss.replace(/\r\n/g, "\n");
 
 const BASE_USER: UserDto = {
   id: "u-glass",
@@ -841,43 +845,200 @@ describe("Liquid Glass appearance setting", () => {
       throw new Error(`Unclosed CSS block for marker: ${marker}`);
     };
 
-    // 1. Verify scoped --radius token in liquid-glass.css & accessibility contracts
-    const scopedTokenBlockMatch = liquidGlassCss.match(
-      /:root\[data-liquid-glass\]\s*\{([\s\S]*?)\n\}/,
+    // 1. Verify Glasswork @property declarations, light/dark materials, and strict surface-only C2 contract
+    for (const prop of [
+      "--m-tint",
+      "--m-k",
+      "--m-thin",
+      "--m-dense",
+      "--m-blur",
+      "--m-sat",
+      "--m-bri",
+      "--m-con",
+      "--m-catch",
+      "--m-bevel",
+      "--m-shadow",
+      "--density",
+      "--keep",
+      "--floor",
+      "--ink",
+      "--ink-2",
+      "--ink-solid",
+      "--ink-a",
+      "--well",
+      "--row-hover",
+      "--row-active",
+    ]) {
+      expect(liquidGlassCss).toContain(`@property ${prop}`);
+    }
+
+    const scopedLightMaterialBlock = extractCssBlock(
+      liquidGlassCss,
+      ":root[data-liquid-glass] {",
     );
-    expect(scopedTokenBlockMatch).not.toBeNull();
-    expect(scopedTokenBlockMatch?.[1]).toContain("--radius: 0.875rem;");
-    expect(scopedTokenBlockMatch?.[1]).toContain(
-      "180deg, var(--brand),",
+    expect(scopedLightMaterialBlock).toContain("--u: 1px;");
+    expect(scopedLightMaterialBlock).toContain("--m-sat: 1.8;");
+    expect(scopedLightMaterialBlock).toContain("--m-bri: 1.06;");
+    expect(scopedLightMaterialBlock).not.toContain("--radius");
+
+    const scopedDarkMaterialBlock = extractCssBlock(
+      liquidGlassCss,
+      ":root.dark[data-liquid-glass] {",
     );
-    expect(scopedTokenBlockMatch?.[1]).toContain(
-      "--glass-bg-active-pill-solid: var(--bg-active);",
+    expect(scopedDarkMaterialBlock).toContain("--m-sat: 1.6;");
+    expect(scopedDarkMaterialBlock).toContain("--m-bri: 0.8;");
+    expect(scopedDarkMaterialBlock).toContain("#1e1e22");
+
+    // Local per-surface material overrides and 4 core optical declarations with lens hook
+    expect(liquidGlassCss).toContain('[data-kind="light"]');
+    expect(liquidGlassCss).toContain('[data-kind="dark"]');
+
+    const coreMaterialBlock = extractCssBlock(
+      liquidGlassCss,
+      ':root[data-liquid-glass] aside[data-sidebar-surface="desktop"],',
     );
-    expect(scopedTokenBlockMatch?.[1]).toContain(
-      "--glass-bg-selected-row-solid: var(--bg-active);",
+    expect(coreMaterialBlock).toContain("--glass-lens: initial;");
+    expect(coreMaterialBlock).toContain(
+      "backdrop-filter: var(--filter) var(--glass-lens,);",
+    );
+    expect(coreMaterialBlock).toContain("-webkit-backdrop-filter: var(--filter);");
+    expect(coreMaterialBlock).toContain("box-shadow: var(--glass-box-shadow);");
+    expect(coreMaterialBlock).toContain("color: var(--ink);");
+    expect(coreMaterialBlock).toContain("isolation: isolate;");
+    expect(coreMaterialBlock).not.toContain('[data-glass-surface="segmented"]');
+
+    // Calibrated Sonner toast glass rules (high floor + high-contrast description/close button)
+    const toastLightBlock = extractCssBlock(
+      liquidGlassCss,
+      ':root[data-liquid-glass]\n  [data-sonner-toaster]\n  [data-sonner-toast][data-styled="true"] {',
+    );
+    expect(toastLightBlock).toContain("--density: 0.82;");
+    expect(toastLightBlock).toContain("--floor: 0.82;");
+    expect(toastLightBlock).toContain("--m-blur: 14;");
+    expect(toastLightBlock).toContain("--muted-foreground: var(--glass-overlay-muted);");
+    expect(toastLightBlock).toContain("--text-secondary: var(--glass-overlay-secondary);");
+
+    const toastDarkBlock = extractCssBlock(
+      liquidGlassCss,
+      ':root.dark[data-liquid-glass]\n  [data-sonner-toaster]\n  [data-sonner-toast][data-styled="true"] {',
+    );
+    expect(toastDarkBlock).toContain("--density: 0.84;");
+    expect(toastDarkBlock).toContain("--floor: 0.84;");
+    expect(toastDarkBlock).toContain("--m-blur: 14;");
+
+    const toastDescriptionBlock = extractCssBlock(
+      liquidGlassCss,
+      ':root[data-liquid-glass]\n  [data-sonner-toaster]\n  [data-sonner-toast][data-styled="true"]\n  [data-description] {',
+    );
+    expect(toastDescriptionBlock).toContain(
+      "color: color-mix(in srgb, var(--text-primary) 78%, var(--text-secondary));",
     );
 
-    // Unlayered keyboard focus-visible rings & pill button/brand badge selectors
-    expect(liquidGlassCss).toContain(
-      '.rounded-xl.border:focus-visible',
+    const toastCloseButtonBlock = extractCssBlock(
+      liquidGlassCss,
+      ':root[data-liquid-glass]\n  [data-sonner-toaster]\n  [data-sonner-toast][data-styled="true"]\n  [data-close-button] {',
     );
-    expect(liquidGlassCss).toContain(
-      'label.rounded-xl.border:has(:focus-visible)',
+    expect(toastCloseButtonBlock).toContain("color: var(--text-primary);");
+
+    // The shared material does not change geometry. Workspace controls own their pill shape.
+    expect(liquidGlassCss).not.toContain("--radius: 0.875rem");
+    expect(coreMaterialBlock).not.toMatch(/\bborder-radius\s*:/);
+    expect(liquidGlassCss).not.toMatch(/\bmargin\s*:/);
+    expect(liquidGlassCss).not.toMatch(/\bpadding\s*:/);
+    expect(liquidGlassCss).not.toContain('[data-sidebar-shell="desktop"]');
+    expect(liquidGlassCss).not.toContain('[data-glass-button]');
+    expect(liquidGlassCss).not.toContain('[data-slot="tabs-list"]');
+    expect(liquidGlassCss).not.toContain('[data-slot="input"]');
+    expect(liquidGlassCss).not.toMatch(
+      /^\s*:root\[data-liquid-glass\]\s+\[data-slot="select-trigger"\]/m,
     );
-    expect(liquidGlassCss).toContain(
-      '[data-glass-button]:focus-visible',
+    expect(liquidGlassCss).not.toContain('[data-glass-surface="inspector-well"]');
+
+    // Safari & iOS WebKit corner-shape: round guard (C4)
+    const webkitGuardBlock = extractCssBlock(
+      liquidGlassCss,
+      ':root[data-engine="webkit"][data-liquid-glass]',
     );
-    expect(liquidGlassCss).toContain(
-      '[data-slot="select-trigger"]:focus-visible',
+    expect(webkitGuardBlock).toContain("corner-shape: round;");
+    expect(webkitGuardBlock).toContain('aside[data-sidebar-surface="desktop"]');
+    expect(webkitGuardBlock).toContain('[data-slot="dialog-content"]');
+    expect(webkitGuardBlock).toContain('[data-glass-surface="task-row"]');
+
+    // Focus-visible protection on glass surfaces & inner interactive controls (C3)
+    const focusVisibleBlock = extractCssBlock(
+      liquidGlassCss,
+      ":root[data-liquid-glass]\n  [data-glass-surface=\"settings-pane\"]\n  .rounded-xl.border:focus-visible,",
     );
-    expect(liquidGlassCss).toContain(
+    expect(focusVisibleBlock).toContain("outline: 2px solid var(--glass-focus-ring);");
+    expect(focusVisibleBlock).toContain("outline-offset: 2px;");
+    expect(focusVisibleBlock).toContain(
+      "label.rounded-xl.border:has(:focus-visible)",
+    );
+    expect(focusVisibleBlock).toContain(
       '[data-sonner-toast][data-styled="true"]:focus-visible',
+    );
+    expect(focusVisibleBlock).toContain("[data-button]:focus-visible");
+    expect(focusVisibleBlock).toContain("[data-close-button]:focus-visible");
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="segmented"] button:focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="composer"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="kanban-column"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="task-row"]:focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="task-row"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="kanban-card"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="header"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      "aside[data-sidebar-surface] :focus-visible",
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="settings-nav"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="settings-pane"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-slot="dialog-content"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-slot="alert-dialog-content"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-slot="sheet-content"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-slot="popover-content"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-slot="dropdown-menu-content"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-slot="select-content"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="notification-panel"] :focus-visible',
+    );
+    expect(focusVisibleBlock).toContain(
+      '[data-glass-surface="auth-card"] :focus-visible',
     );
     expect(liquidGlassCss).toContain(
       '[data-slot="badge"][data-variant="brand"]',
     );
+    expect(liquidGlassCss).toContain(".rdp-outside:not(.rdp-selected)");
 
-    // Block-scoped assertions for @supports not, prefers-reduced-transparency, and prefers-reduced-motion
+    // Block-scoped assertions for @supports not, prefers-reduced-transparency, forced-colors, and prefers-reduced-motion
     const supportsFallbackBlock = extractCssBlock(
       liquidGlassCss,
       "@supports not (",
@@ -888,27 +1049,37 @@ describe("Liquid Glass appearance setting", () => {
       .trim();
     expect(supportsCondition).toContain("(backdrop-filter: blur(1px))");
     expect(supportsCondition).toContain("(-webkit-backdrop-filter: blur(1px))");
+    expect(supportsFallbackBlock).toContain("--floor: 0.96;");
     expect(supportsFallbackBlock).toContain(
-      "--glass-bg-active-pill: var(--glass-bg-active-pill-solid);",
-    );
-    expect(supportsFallbackBlock).toContain(
-      "--glass-bg-selected-row: var(--glass-bg-selected-row-solid);",
+      "background: color-mix(in srgb, var(--m-tint) 96%, var(--bg-surface));",
     );
 
     const reducedTransparencyBlock = extractCssBlock(
       liquidGlassCss,
       "@media (prefers-reduced-transparency: reduce)",
     );
+    expect(reducedTransparencyBlock).toContain("--floor: 0.96;");
     expect(reducedTransparencyBlock).toContain(
-      "--glass-bg-active-pill: var(--glass-bg-active-pill-solid);",
-    );
-    expect(reducedTransparencyBlock).toContain(
-      "--glass-bg-selected-row: var(--glass-bg-selected-row-solid);",
+      "background: color-mix(in srgb, var(--m-tint) 96%, var(--bg-surface));",
     );
     expect(reducedTransparencyBlock).toContain(
       '[data-glass-surface="notification-overlay"]',
     );
     expect(reducedTransparencyBlock).toContain("backdrop-filter: none;");
+    expect(reducedTransparencyBlock).toContain("-webkit-backdrop-filter: none;");
+
+    const forcedColorsBlock = extractCssBlock(
+      liquidGlassCss,
+      "@media (forced-colors: active)",
+    );
+    expect(forcedColorsBlock).toContain("border-color: CanvasText;");
+    expect(forcedColorsBlock).toContain("outline: 1px solid CanvasText;");
+    expect(forcedColorsBlock).toContain("outline-offset: -1px;");
+    expect(forcedColorsBlock).not.toContain("border: 1px solid");
+    expect(forcedColorsBlock).toContain("background: Canvas;");
+    expect(forcedColorsBlock).toContain("color: CanvasText;");
+    expect(forcedColorsBlock).toContain("backdrop-filter: none;");
+    expect(forcedColorsBlock).toContain("box-shadow: none;");
 
     const reducedMotionBlock = extractCssBlock(
       liquidGlassCss,
@@ -916,9 +1087,13 @@ describe("Liquid Glass appearance setting", () => {
     );
     expect(reducedMotionBlock).toContain('[data-slot="dialog-content"]');
     expect(reducedMotionBlock).toContain('[data-slot="sheet-content"]');
+    expect(reducedMotionBlock).toContain('[data-slot="switch"]');
     expect(reducedMotionBlock).toContain('[data-slot="switch-thumb"]');
     expect(reducedMotionBlock).toContain(".animate-check-pop");
-    expect(reducedMotionBlock).toContain("[data-glass-button]");
+    expect(reducedMotionBlock).toContain(".animate-fade-up");
+    expect(reducedMotionBlock).toContain(".animate-scale-in");
+    expect(reducedMotionBlock).toContain(".animate-slide-in-right");
+    expect(reducedMotionBlock).toContain("transition: none;");
     expect(reducedMotionBlock).toContain("animation: none;");
 
     window.history.replaceState(null, "", "#/settings/appearance");
@@ -954,6 +1129,290 @@ describe("Liquid Glass appearance setting", () => {
     expect(
       document.querySelector('[data-glass-surface="notification-overlay"]'),
     ).not.toBeNull();
+  });
+
+  it("maintains >= 4.5:1 WCAG contrast for calibrated glass toast [data-description] over pure black (light) and pure white (dark) across all 4 palettes", () => {
+    type Rgb = [number, number, number];
+
+    const parseHex = (hex: string): Rgb => {
+      const clean = hex.trim().replace(/^#/, "");
+      expect(clean).toMatch(/^[0-9a-fA-F]{6}$/);
+      return [
+        Number.parseInt(clean.slice(0, 2), 16),
+        Number.parseInt(clean.slice(2, 4), 16),
+        Number.parseInt(clean.slice(4, 6), 16),
+      ];
+    };
+
+    const mixSrgb = (a: Rgb, b: Rgb, weightA: number): Rgb => [
+      a[0] * weightA + b[0] * (1 - weightA),
+      a[1] * weightA + b[1] * (1 - weightA),
+      a[2] * weightA + b[2] * (1 - weightA),
+    ];
+
+    const relativeLuminance = ([r, g, b]: Rgb): number => {
+      const toLinear = (channel: number) => {
+        const s = channel / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+    };
+
+    const contrastRatio = (c1: Rgb, c2: Rgb): number => {
+      const l1 = relativeLuminance(c1);
+      const l2 = relativeLuminance(c2);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    const extractBlock = (css: string, marker: string): string => {
+      const start = css.indexOf(marker);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const braceStart = css.indexOf("{", start);
+      let depth = 0;
+      for (let i = braceStart; i < css.length; i += 1) {
+        if (css[i] === "{") depth += 1;
+        else if (css[i] === "}") {
+          depth -= 1;
+          if (depth === 0) return css.slice(start, i + 1);
+        }
+      }
+      throw new Error(`Unclosed CSS block: ${marker}`);
+    };
+
+    const extractHexVar = (block: string, varName: string): Rgb => {
+      const match = new RegExp(`${varName}:\\s*(#[0-9a-fA-F]{6})\\s*;`).exec(block);
+      expect(match, `Missing ${varName} in block`).not.toBeNull();
+      return parseHex(match![1]);
+    };
+
+    const extractNumberVar = (block: string, varName: string): number => {
+      const match = new RegExp(`${varName}:\\s*([0-9.]+)\\s*;`).exec(block);
+      expect(match, `Missing ${varName} in block`).not.toBeNull();
+      return Number.parseFloat(match![1]);
+    };
+
+    const lightRoot = extractBlock(indexCss, ":root {");
+    const darkRoot = extractBlock(indexCss, ".dark {");
+
+    const lightTextPrimary = extractHexVar(lightRoot, "--text-primary");
+    const lightTextSecondary = extractHexVar(lightRoot, "--text-secondary");
+    const lightTextMuted = extractHexVar(lightRoot, "--text-muted");
+    const darkTextPrimary = extractHexVar(darkRoot, "--text-primary");
+    const darkTextSecondary = extractHexVar(darkRoot, "--text-secondary");
+    const darkTextMuted = extractHexVar(darkRoot, "--text-muted");
+
+    const lightGlassBlock = extractBlock(liquidGlassCss, ":root[data-liquid-glass] {");
+    const darkGlassBlock = extractBlock(liquidGlassCss, ":root.dark[data-liquid-glass] {");
+    const popoverLightBlock = extractBlock(
+      liquidGlassCss,
+      '/* Tier 2 — Overlays: Popovers, Menus, Select, Drag Overlay (lens) */\n:root[data-liquid-glass] [data-slot="popover-content"],',
+    );
+    const popoverDarkBlock = extractBlock(
+      liquidGlassCss,
+      ':root.dark[data-liquid-glass] [data-slot="popover-content"],',
+    );
+    expect(popoverLightBlock).toContain("--muted-foreground: var(--glass-overlay-muted);");
+    expect(popoverLightBlock).toContain("--text-secondary: var(--glass-overlay-secondary);");
+
+    const toastLightBlock = extractBlock(
+      liquidGlassCss,
+      ':root[data-liquid-glass]\n  [data-sonner-toaster]\n  [data-sonner-toast][data-styled="true"] {',
+    );
+    const toastDarkBlock = extractBlock(
+      liquidGlassCss,
+      ':root.dark[data-liquid-glass]\n  [data-sonner-toaster]\n  [data-sonner-toast][data-styled="true"] {',
+    );
+    const toastDescBlock = extractBlock(
+      liquidGlassCss,
+      ':root[data-liquid-glass]\n  [data-sonner-toaster]\n  [data-sonner-toast][data-styled="true"]\n  [data-description] {',
+    );
+
+    const lightTintMatch = /--m-tint:\s*color-mix\(in srgb,\s*var\(--bg-surface\)\s*(\d+)%,\s*(#[0-9a-fA-F]{6})\)/.exec(
+      lightGlassBlock,
+    );
+    const darkTintMatch = /--m-tint:\s*color-mix\(in srgb,\s*var\(--bg-surface\)\s*(\d+)%,\s*(#[0-9a-fA-F]{6})\)/.exec(
+      darkGlassBlock,
+    );
+    const descMixMatch = /color:\s*color-mix\(in srgb,\s*var\(--text-primary\)\s*(\d+)%,\s*var\(--text-secondary\)\)/.exec(
+      toastDescBlock,
+    );
+    const lightOverlayMutedMatch = /--glass-overlay-muted:\s*color-mix\(in srgb,\s*var\(--text-primary\)\s*(\d+)%,\s*var\(--text-muted\)\)/.exec(
+      lightGlassBlock,
+    );
+    const darkOverlayMutedMatch = /--glass-overlay-muted:\s*color-mix\(in srgb,\s*var\(--text-primary\)\s*(\d+)%,\s*var\(--text-muted\)\)/.exec(
+      darkGlassBlock,
+    );
+    expect(lightTintMatch).not.toBeNull();
+    expect(darkTintMatch).not.toBeNull();
+    expect(descMixMatch).not.toBeNull();
+    expect(lightOverlayMutedMatch).not.toBeNull();
+    expect(darkOverlayMutedMatch).not.toBeNull();
+
+    const lightTintWeight = Number.parseInt(lightTintMatch![1], 10) / 100;
+    const lightTintAnchor = parseHex(lightTintMatch![2]);
+    const darkTintWeight = Number.parseInt(darkTintMatch![1], 10) / 100;
+    const darkTintAnchor = parseHex(darkTintMatch![2]);
+    const descWeight = Number.parseInt(descMixMatch![1], 10) / 100;
+    const lightOverlayMutedWeight = Number.parseInt(lightOverlayMutedMatch![1], 10) / 100;
+    const darkOverlayMutedWeight = Number.parseInt(darkOverlayMutedMatch![1], 10) / 100;
+
+    const lightFloor = extractNumberVar(toastLightBlock, "--floor");
+    const darkFloor = extractNumberVar(toastDarkBlock, "--floor");
+    const popoverLightFloor = extractNumberVar(popoverLightBlock, "--floor");
+    const popoverDarkFloor = extractNumberVar(popoverDarkBlock, "--floor");
+
+    const lightDescColor = mixSrgb(lightTextPrimary, lightTextSecondary, descWeight);
+    const darkDescColor = mixSrgb(darkTextPrimary, darkTextSecondary, descWeight);
+    const lightOverlayMutedColor = mixSrgb(
+      lightTextPrimary,
+      lightTextMuted,
+      lightOverlayMutedWeight,
+    );
+    const darkOverlayMutedColor = mixSrgb(
+      darkTextPrimary,
+      darkTextMuted,
+      darkOverlayMutedWeight,
+    );
+
+    const pureBlack: Rgb = [0, 0, 0];
+    const pureWhite: Rgb = [255, 255, 255];
+
+    const paletteMarkers: Record<
+      (typeof THEME_PALETTES)[number],
+      { light: string; dark: string }
+    > = {
+      indigo: {
+        light: ':root,\n[data-theme-palette="indigo"]',
+        dark: ':root.dark,\n.dark [data-theme-palette="indigo"]',
+      },
+      teal: {
+        light: '[data-theme-palette="teal"] {',
+        dark: '.dark[data-theme-palette="teal"],',
+      },
+      amber: {
+        light: '[data-theme-palette="amber"] {',
+        dark: '.dark[data-theme-palette="amber"],',
+      },
+      rose: {
+        light: '[data-theme-palette="rose"] {',
+        dark: '.dark[data-theme-palette="rose"],',
+      },
+    };
+
+    const composerLightBlock = extractBlock(
+      liquidGlassCss,
+      ':root[data-liquid-glass] [data-glass-surface="composer"] {',
+    );
+    const composerDarkBlock = extractBlock(
+      liquidGlassCss,
+      ':root.dark[data-liquid-glass] [data-glass-surface="composer"] {',
+    );
+    const dataKindLightBlock = extractBlock(
+      liquidGlassCss,
+      ':root[data-liquid-glass] [data-kind="light"] {',
+    );
+    const dataKindDarkBlock = extractBlock(
+      liquidGlassCss,
+      ':root[data-liquid-glass] [data-kind="dark"] {',
+    );
+
+    const lightFocusRingMatch = /--glass-focus-ring:\s*color-mix\(in srgb,\s*var\(--brand\)\s*(\d+)%,\s*(#[0-9a-fA-F]{6})\)/.exec(
+      lightGlassBlock,
+    );
+    const darkFocusRingMatch = /--glass-focus-ring:\s*color-mix\(in srgb,\s*var\(--brand\)\s*(\d+)%,\s*(#[0-9a-fA-F]{6})\)/.exec(
+      darkGlassBlock,
+    );
+    expect(lightFocusRingMatch).not.toBeNull();
+    expect(darkFocusRingMatch).not.toBeNull();
+
+    const lightFocusRingWeight = Number.parseInt(lightFocusRingMatch![1], 10) / 100;
+    const lightFocusRingAnchor = parseHex(lightFocusRingMatch![2]);
+    const darkFocusRingWeight = Number.parseInt(darkFocusRingMatch![1], 10) / 100;
+    const darkFocusRingAnchor = parseHex(darkFocusRingMatch![2]);
+
+    const composerLightFloor = extractNumberVar(composerLightBlock, "--floor");
+    const composerDarkFloor = extractNumberVar(composerDarkBlock, "--floor");
+    const dataKindLightMuted = extractHexVar(dataKindLightBlock, "--glass-overlay-muted");
+    const dataKindDarkMuted = extractHexVar(dataKindDarkBlock, "--glass-overlay-muted");
+    expect(dataKindLightBlock).toContain("--muted-foreground:");
+    expect(dataKindDarkBlock).toContain("--muted-foreground:");
+
+    // Local data-kind="light" / "dark" overrides must keep >= 4.5:1 even over extreme #000/#fff
+    expect(
+      contrastRatio(
+        dataKindLightMuted,
+        mixSrgb(parseHex("#ffffff"), pureBlack, popoverLightFloor),
+      ),
+      'Local [data-kind="light"] muted text contrast over #000000',
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrastRatio(
+        dataKindDarkMuted,
+        mixSrgb(parseHex("#1e1e22"), pureWhite, popoverDarkFloor),
+      ),
+      'Local [data-kind="dark"] muted text contrast over #FFFFFF',
+    ).toBeGreaterThanOrEqual(4.5);
+
+    for (const palette of THEME_PALETTES) {
+      const lightPaletteBlock = extractBlock(
+        indexCss,
+        paletteMarkers[palette].light,
+      );
+      const darkPaletteBlock = extractBlock(
+        indexCss,
+        paletteMarkers[palette].dark,
+      );
+
+      const lightSurface = extractHexVar(lightPaletteBlock, "--bg-surface");
+      const darkSurface = extractHexVar(darkPaletteBlock, "--bg-surface");
+      const lightBrand = extractHexVar(lightPaletteBlock, "--brand");
+      const darkBrand = extractHexVar(darkPaletteBlock, "--brand");
+
+      const lightTint = mixSrgb(lightSurface, lightTintAnchor, lightTintWeight);
+      const darkTint = mixSrgb(darkSurface, darkTintAnchor, darkTintWeight);
+      const lightFocusRing = mixSrgb(lightBrand, lightFocusRingAnchor, lightFocusRingWeight);
+      const darkFocusRing = mixSrgb(darkBrand, darkFocusRingAnchor, darkFocusRingWeight);
+
+      const lightToastOverBlack = mixSrgb(lightTint, pureBlack, lightFloor);
+      const darkToastOverWhite = mixSrgb(darkTint, pureWhite, darkFloor);
+      const lightPopoverOverBlack = mixSrgb(lightTint, pureBlack, popoverLightFloor);
+      const darkPopoverOverWhite = mixSrgb(darkTint, pureWhite, popoverDarkFloor);
+      const lightComposerOverBlack = mixSrgb(lightTint, pureBlack, composerLightFloor);
+      const darkComposerOverWhite = mixSrgb(darkTint, pureWhite, composerDarkFloor);
+
+      expect(
+        contrastRatio(lightDescColor, lightToastOverBlack),
+        `Light toast description contrast for ${palette} over #000000`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(darkDescColor, darkToastOverWhite),
+        `Dark toast description contrast for ${palette} over #FFFFFF`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(lightOverlayMutedColor, lightPopoverOverBlack),
+        `Light popover & outside-month calendar muted text contrast for ${palette} over #000000`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(darkOverlayMutedColor, darkPopoverOverWhite),
+        `Dark popover & outside-month calendar muted text contrast for ${palette} over #FFFFFF`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(lightFocusRing, lightPopoverOverBlack),
+        `Light popover focus ring contrast for ${palette} over #000000`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(darkFocusRing, darkPopoverOverWhite),
+        `Dark popover focus ring contrast for ${palette} over #FFFFFF`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(lightFocusRing, lightComposerOverBlack),
+        `Light composer focus ring contrast for ${palette} over #000000`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(darkFocusRing, darkComposerOverWhite),
+        `Dark composer focus ring contrast for ${palette} over #FFFFFF`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("migrates the old local palette to indigo with glass enabled before sign-in", () => {
