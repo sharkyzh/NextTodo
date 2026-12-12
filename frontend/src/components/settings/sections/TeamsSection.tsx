@@ -64,8 +64,6 @@ export function TeamsSection({
               <div
                 key={ws.id}
                 data-testid={`settings-workspace-${ws.id}`}
-                data-glass-surface="settings-card"
-                data-selected={isActive || undefined}
                 className={cn(
                   "flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between",
                   isActive
@@ -163,7 +161,6 @@ export function TeamsSection({
             <button
               type="button"
               onClick={() => onOpenTeamModal("create")}
-              data-glass-surface="settings-card"
               className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left transition-colors outline-none hover:border-input hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               <span
@@ -185,7 +182,6 @@ export function TeamsSection({
             <button
               type="button"
               onClick={() => onOpenTeamModal("join")}
-              data-glass-surface="settings-card"
               className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left transition-colors outline-none hover:border-input hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               <span

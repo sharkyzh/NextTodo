@@ -2,7 +2,6 @@ import type * as React from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { X } from "lucide-react";
 import { isSonnerToastEvent } from "@/lib/radix";
-import { useOptionalTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export function Sheet(
@@ -67,7 +66,6 @@ export function SheetContent({
   onFocusOutside,
   ...props
 }: SheetContentProps) {
-  const glass = useOptionalTheme()?.liquidGlassEnabled;
   return (
     <SheetPortal>
       {showOverlay && <SheetOverlay className={overlayClassName} />}
@@ -81,8 +79,6 @@ export function SheetContent({
             "right-0 h-full w-full max-w-lg border-l border-border rounded-l-2xl data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right",
           side === "left" &&
             "left-0 h-full w-64 border-r border-border data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left",
-          glass && "w-3/4 gap-4 p-6 data-[state=closed]:duration-300 data-[state=open]:duration-300 sm:max-w-sm",
-          glass && side === "left" && "rounded-r-2xl",
           className,
         )}
         onPointerDownOutside={(event) => {
@@ -152,7 +148,7 @@ export function SheetTitle({
   return (
     <DialogPrimitive.Title
       data-slot="sheet-title"
-      className={cn("text-sm font-semibold text-foreground glass:text-lg", className)}
+      className={cn("text-sm font-semibold text-foreground", className)}
       {...props}
     />
   );
@@ -165,7 +161,7 @@ export function SheetDescription({
   return (
     <DialogPrimitive.Description
       data-slot="sheet-description"
-      className={cn("text-xs text-muted-foreground glass:text-sm", className)}
+      className={cn("text-xs text-muted-foreground", className)}
       {...props}
     />
   );

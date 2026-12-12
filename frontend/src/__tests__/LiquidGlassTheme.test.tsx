@@ -840,7 +840,7 @@ describe("Liquid Glass appearance setting", () => {
     });
     expect(document.documentElement).not.toHaveAttribute("data-liquid-glass");
 
-    // Brand badge exposes data-variant="brand" for high-contrast Liquid Glass styling
+    // The brand badge keeps its variant when glass is disabled.
     expect(
       container.querySelector('[data-slot="badge"][data-variant="brand"]'),
     ).not.toBeNull();
@@ -867,20 +867,14 @@ describe("Liquid Glass appearance setting", () => {
     ).not.toBeNull();
   });
 
-  it("loads the Ein UI material and keeps reduced-transparency fallbacks", () => {
+  it("loads the glass stylesheet and disables blur for reduced transparency and forced colors", () => {
     expect(indexCss).toContain('@import "./styles/liquid-glass.css"');
-    expect(liquidGlassCss).toContain("--glass-filter: blur(24px);");
-    expect(liquidGlassCss).toContain("--glass-filter-overlay: blur(40px);");
-    expect(liquidGlassCss).toContain("--glass-filter-outline: blur(8px);");
-    expect(liquidGlassCss).toMatch(/--glass-bg: rgb\(255 255 255 \/ 0\.1\);/);
-    expect(liquidGlassCss).toMatch(/--glass-overlay-highlight: rgb\(255 255 255 \/ 0\.15\);/);
-    expect(liquidGlassCss).toContain("(prefers-reduced-transparency: reduce)");
-    expect(liquidGlassCss).toContain("(forced-colors: active)");
-    expect(liquidGlassCss).toContain("--glass-filter-overlay: none;");
-    expect(liquidGlassCss).not.toContain("--glass-lens");
+    expect(liquidGlassCss).toMatch(
+      /@media \(prefers-reduced-transparency: reduce\), \(forced-colors: active\) \{[^}]*--glass-filter: none;/,
+    );
   });
 
-  it("keeps a live field and native button semantics when switching to Ein UI", async () => {
+  it("preserves draft input and native button and link semantics when enabling glass", async () => {
     const user = userEvent.setup();
     const inputRef = createRef<HTMLInputElement>();
 
@@ -888,9 +882,9 @@ describe("Liquid Glass appearance setting", () => {
       const { setLiquidGlass } = useTheme();
       return (
         <>
-          <Input ref={inputRef} aria-label="Draft" glowOnFocus={false} />
+          <Input ref={inputRef} aria-label="Draft" />
           <Button onClick={() => setLiquidGlass(true)}>Use glass</Button>
-          <Button variant="primary" asChild>
+          <Button asChild>
             <a href="#target">Continue</a>
           </Button>
         </>
@@ -902,8 +896,8 @@ describe("Liquid Glass appearance setting", () => {
     const button = screen.getByRole("button", { name: "Use glass" });
     const link = screen.getByRole("link", { name: "Continue" });
     expect(button).toHaveAttribute("type", "button");
-    expect(button).toHaveClass("glass-button-default");
-    expect(link).toHaveClass("glass-button-primary");
+    expect(link).toHaveAttribute("href", "#target");
+    expect(link).not.toHaveAttribute("type");
 
     await user.type(input, "unfinished");
     await user.click(button);
@@ -911,7 +905,6 @@ describe("Liquid Glass appearance setting", () => {
     expect(document.documentElement).toHaveAttribute("data-liquid-glass");
     expect(inputRef.current).toBe(input);
     expect(input).toHaveValue("unfinished");
-    expect(input.parentElement).not.toHaveAttribute("data-glow");
   });
 
   it("migrates the old local palette to indigo with glass enabled before sign-in", () => {

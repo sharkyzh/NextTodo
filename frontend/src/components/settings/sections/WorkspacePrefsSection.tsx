@@ -215,7 +215,6 @@ export function WorkspacePrefsSection({
               return (
                 <label
                   key={option}
-                  data-glass-surface="settings-card"
                   className={cn(
                     "flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3.5 transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
                     selected
@@ -292,7 +291,6 @@ export function WorkspacePrefsSection({
               return (
                 <label
                   key={option}
-                  data-glass-surface="settings-card"
                   className={cn(
                     "flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3.5 transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
                     selected
@@ -380,7 +378,6 @@ export function WorkspacePrefsSection({
             return (
               <label
                 key={option}
-                data-glass-surface="settings-card"
                 className={cn(
                   "flex cursor-pointer flex-col gap-2.5 rounded-xl border p-3 transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
                   selected
@@ -450,7 +447,6 @@ export function WorkspacePrefsSection({
               return (
                 <label
                   key={view}
-                  data-glass-surface="settings-card"
                   className={cn(
                     "relative flex cursor-pointer flex-col gap-2 rounded-xl border p-3 transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
                     selected

@@ -161,7 +161,7 @@ export function NotificationsSection({
       </div>
 
       {onChangeCompletionSound && (
-        <div data-glass-surface="settings-card" className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
           <div className="flex min-w-0 items-start gap-3">
             <span
               aria-hidden="true"
@@ -200,7 +200,7 @@ export function NotificationsSection({
 
       {/* Desktop Notification Toggle Row */}
       <div className="space-y-4">
-        <div data-glass-surface="settings-card" className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
           <div className="flex min-w-0 items-start gap-3">
             <span
               aria-hidden="true"
@@ -258,7 +258,7 @@ export function NotificationsSection({
         </div>
 
         {/* Send Test Notification Row */}
-        <div data-glass-surface="settings-card" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
           <div className="min-w-0">
             <div className="text-sm font-medium text-foreground">
               {t("settings.notifications.testTitle")}
@@ -283,7 +283,7 @@ export function NotificationsSection({
       <Separator />
 
       {/* Notification Center Quick Link */}
-      <div data-glass-surface="settings-card" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
         <div className="flex min-w-0 items-center gap-3">
           <span
             aria-hidden="true"

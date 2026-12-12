@@ -2,7 +2,6 @@ import type * as React from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { X } from "lucide-react";
 import { isSonnerToastEvent } from "@/lib/radix";
-import { useOptionalTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export function Dialog(
@@ -63,7 +62,6 @@ export function DialogContent({
   onFocusOutside,
   ...props
 }: DialogContentProps) {
-  const glass = useOptionalTheme()?.liquidGlassEnabled;
   return (
     <DialogPortal>
       <DialogOverlay className={overlayClassName} />
@@ -73,7 +71,6 @@ export function DialogContent({
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-[var(--shadow-lg)] duration-150 outline-none",
           "motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
-          glass && "w-[calc(100%-2rem)] p-6 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]",
           className,
         )}
         onPointerDownOutside={(event) => {
@@ -117,7 +114,7 @@ export function DialogHeader({
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-1 text-left glass:gap-1.5 glass:text-center glass:sm:text-left", className)}
+      className={cn("flex flex-col gap-1 text-left", className)}
       {...props}
     />
   );
@@ -131,7 +128,7 @@ export function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end glass:mt-6",
+        "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end",
         className,
       )}
       {...props}
@@ -146,7 +143,7 @@ export function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-sm font-semibold leading-none text-foreground glass:text-lg glass:tracking-tight", className)}
+      className={cn("text-sm font-semibold leading-none text-foreground", className)}
       {...props}
     />
   );
@@ -159,7 +156,7 @@ export function DialogDescription({
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
-      className={cn("text-xs text-muted-foreground glass:text-sm", className)}
+      className={cn("text-xs text-muted-foreground", className)}
       {...props}
     />
   );

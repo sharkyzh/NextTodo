@@ -1,15 +1,10 @@
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 
-export function Card({
-  className,
-  glowEffect = true,
-  ...props
-}: React.ComponentProps<"div"> & { glowEffect?: boolean }) {
+export function Card({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card"
-      data-glow={glowEffect || undefined}
       className={cn(
         "rounded-2xl border border-border bg-card text-card-foreground shadow-[var(--shadow-md)]",
         className,
@@ -27,7 +22,7 @@ export function CardHeader({
     <div
       data-slot="card-header"
       className={cn(
-        "grid gap-1.5 px-6 pt-6 has-data-[slot=card-action]:grid-cols-[1fr_auto] glass:pb-6",
+        "grid gap-1.5 px-6 pt-6 has-data-[slot=card-action]:grid-cols-[1fr_auto]",
         className,
       )}
       {...props}
@@ -39,7 +34,7 @@ export function CardTitle({ className, ...props }: React.ComponentProps<"div">) 
   return (
     <div
       data-slot="card-title"
-      className={cn("leading-none font-semibold glass:text-xl glass:tracking-tight", className)}
+      className={cn("leading-none font-semibold", className)}
       {...props}
     />
   );
@@ -76,7 +71,7 @@ export function CardContent({
   ...props
 }: React.ComponentProps<"div">) {
   return (
-    <div data-slot="card-content" className={cn("p-6 glass:pt-0", className)} {...props} />
+    <div data-slot="card-content" className={cn("p-6", className)} {...props} />
   );
 }
 

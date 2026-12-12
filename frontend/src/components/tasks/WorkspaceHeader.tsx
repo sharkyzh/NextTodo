@@ -158,6 +158,7 @@ export function WorkspaceHeader({
   return (
     <header
       data-glass-surface="header"
+      data-calendar-header={isCalendar || undefined}
       className="shrink-0 border-b border-border bg-background/95 px-4 pt-3.5 pb-3 backdrop-blur-sm sm:px-6"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">

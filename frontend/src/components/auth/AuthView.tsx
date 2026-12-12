@@ -206,7 +206,6 @@ export function AuthView({
 
       <Button
         type="submit"
-        variant="primary"
         size="md"
         disabled={submitting}
         className="mt-1 w-full"
@@ -287,7 +286,7 @@ export function AuthView({
           >
             <TabsList
               aria-label={t("auth.modeAria")}
-              className="mb-5 grid w-full grid-cols-2 glass:mb-0"
+              className="mb-5 grid w-full grid-cols-2"
             >
               <TabsTrigger value="login" disabled={submitting}>
                 {t("auth.signIn")}
@@ -300,7 +299,7 @@ export function AuthView({
             {sessionNotice && !errorText && (
               <div
                 role="status"
-                className="mb-4 flex items-start gap-2 rounded-lg border border-border bg-muted px-3 py-2 text-xs text-text-secondary glass:mt-4"
+                className="mb-4 flex items-start gap-2 rounded-lg border border-border bg-muted px-3 py-2 text-xs text-text-secondary"
               >
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
                 <span>{sessionNotice}</span>
@@ -310,7 +309,7 @@ export function AuthView({
             {errorText && (
               <div
                 role="alert"
-                className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-destructive glass:mt-4"
+                className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-destructive"
               >
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>{errorText}</span>

@@ -199,7 +199,7 @@ export function ProjectModal({
             <Button type="button" variant="outline" onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" variant="primary" disabled={submitting}>
+            <Button type="submit" disabled={submitting}>
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {editingProject
                 ? t("common.saveChanges")

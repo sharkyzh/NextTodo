@@ -1053,7 +1053,6 @@ function AppContent() {
           </p>
           <Button
             type="button"
-            variant="primary"
             disabled={creatingStarter}
             onClick={() => void handleCreateStarterWorkspace()}
             className="mt-4 w-full"

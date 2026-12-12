@@ -183,7 +183,7 @@ export function TaskCalendarView({
   ));
 
   return (
-    <section className="mx-auto max-w-screen-2xl pb-5" aria-label={t("calendar.title")} aria-busy={loading}>
+    <section data-calendar-view className="mx-auto max-w-screen-2xl pb-5" aria-label={t("calendar.title")} aria-busy={loading}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2 className="text-base font-semibold tabular-nums text-foreground" aria-live="polite">{period}</h2>
         <div className="flex flex-wrap items-center gap-2">
@@ -235,7 +235,7 @@ export function TaskCalendarView({
         onDragEnd={handleDragEnd}
       >
         <div data-glass-surface="calendar" className="overflow-hidden rounded-xl border border-border bg-border max-lg:sticky max-lg:top-0 max-lg:z-10">
-          <div className="grid grid-cols-7 bg-sidebar text-center text-xs font-medium text-muted-foreground">
+          <div className="grid grid-cols-7 bg-background text-center text-xs font-medium text-muted-foreground glass:bg-transparent">
             {days.slice(0, 7).map((day) => <div key={day.toISOString()} className="py-1.5">{weekday.format(day)}</div>)}
           </div>
           <div className="grid grid-cols-7 gap-px border-t border-border">
