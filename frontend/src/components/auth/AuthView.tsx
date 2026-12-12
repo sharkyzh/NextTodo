@@ -163,7 +163,7 @@ export function AuthView({
   };
 
   const renderAuthForm = (activeMode: "login" | "register") => (
-    <form onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+    <form onSubmit={handleSubmit} className="space-y-4 [&_input]:h-11" noValidate>
       {activeMode === "register" && (
         <div className="space-y-1.5">
           <Label htmlFor="auth-display-name">{t("auth.displayName")}</Label>
@@ -208,7 +208,7 @@ export function AuthView({
         type="submit"
         size="md"
         disabled={submitting}
-        className="mt-1 w-full"
+        className="mt-1 h-11 w-full"
       >
         {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
         {activeMode === "login" ? t("auth.signIn") : t("auth.submitRegister")}
@@ -219,7 +219,7 @@ export function AuthView({
   return (
     <div
       data-glass-canvas="root"
-      className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12"
+      className="relative flex min-h-dvh flex-col items-center justify-center bg-background bg-[radial-gradient(ellipse_at_top,var(--brand-soft),transparent_58%)] px-4 pt-16 pb-10 glass:bg-none"
     >
       <div className="absolute right-5 top-5 flex items-center gap-2">
         <Tooltip>
@@ -264,10 +264,10 @@ export function AuthView({
 
       <div className="w-full max-w-[390px] animate-scale-in">
         <div className="mb-7 flex flex-col items-center text-center">
-          <div className="mb-3.5 flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[var(--shadow-sm)]">
-            <Check className="h-5 w-5 stroke-[2.75]" />
+          <div className="mb-3.5 flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-[var(--shadow-sm)]">
+            <Check className="size-6 stroke-[2.75]" />
           </div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
             NextTodo
           </h1>
           <p className="mt-1 text-sm text-text-secondary">
@@ -275,7 +275,7 @@ export function AuthView({
           </p>
         </div>
 
-        <Card data-glass-surface="auth-card" className="p-6">
+        <Card data-glass-surface="auth-card" className="rounded-2xl p-5 sm:p-6">
           <Tabs
             value={mode}
             onValueChange={(next) => {
@@ -338,7 +338,7 @@ export function AuthView({
               <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 {t("auth.demoSection")}
               </p>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid gap-2 min-[380px]:grid-cols-2">
                 {demoAccounts.map((demo) => {
                   const Icon = demo.role === "admin" ? Shield : UserIcon;
                   const roleLabel = getWorkspaceRoleLabel(demo.role, locale);

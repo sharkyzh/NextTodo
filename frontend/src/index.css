@@ -9,9 +9,10 @@
     "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     sans-serif;
   --radius: 0.5rem;
-  --text-primary: #111318;
-  --text-secondary: #4b5563;
-  --text-muted: #586373;
+  --text-primary: #182033;
+  --text-secondary: #475569;
+  --text-muted: #59677c;
+  --task-check: #7c8799;
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.1);
   --destructive-foreground: #ffffff;
@@ -27,6 +28,7 @@
   --text-primary: #f3f4f6;
   --text-secondary: #a1a9b8;
   --text-muted: #98a2b0;
+  --task-check: #78859b;
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.14);
   --destructive-foreground: #0d0f12;
@@ -41,13 +43,13 @@
 /* Palette definitions apply to the document root and to independent settings previews. */
 :root,
 [data-theme-palette="indigo"] {
-  --bg-canvas: #fafafa;
-  --bg-sidebar: #f4f4f6;
+  --bg-canvas: #f6f7fb;
+  --bg-sidebar: #eef1f7;
   --bg-surface: #ffffff;
   --bg-elevated: #ffffff;
-  --bg-hover: #eceef2;
-  --bg-active: #e8eafe;
-  --border-subtle: #e6e8ec;
+  --bg-hover: #e7ebf3;
+  --bg-active: #e6e9ff;
+  --border-subtle: #e2e7f0;
   --border-strong: #d1d5de;
   --brand: #4f46e5;
   --brand-hover: #4338ca;
@@ -55,13 +57,13 @@
 
 :root.dark,
 .dark [data-theme-palette="indigo"] {
-  --bg-canvas: #0d0f12;
-  --bg-sidebar: #111318;
-  --bg-surface: #151820;
-  --bg-elevated: #1c202a;
-  --bg-hover: #1d212b;
-  --bg-active: #20253a;
-  --border-subtle: #232733;
+  --bg-canvas: #0f1117;
+  --bg-sidebar: #141721;
+  --bg-surface: #1a1e2a;
+  --bg-elevated: #222838;
+  --bg-hover: #232938;
+  --bg-active: #282e48;
+  --border-subtle: #2b3142;
   --border-strong: #323847;
   --brand: #929eff;
   --brand-hover: #aab3ff;
@@ -205,6 +207,7 @@
   --color-destructive-soft: var(--danger-soft);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-task-check: var(--task-check);
   --color-ring: var(--ring);
   --color-sidebar: var(--bg-sidebar);
   --color-surface: var(--bg-surface);
@@ -244,6 +247,45 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.task-list-width {
+  margin-inline: auto;
+  max-width: 920px;
+}
+
+@media (min-width: 1440px) {
+  .task-list-width { max-width: 1040px; }
+}
+
+@media (min-width: 1920px) {
+  .task-list-width { max-width: 1160px; }
+}
+
+[data-glass-surface="header"] [data-slot="select-trigger"]:not(:focus-visible) {
+  box-shadow: none;
+}
+
+[data-glass-surface="header"] [data-filter-active] {
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+  color: var(--primary);
+  background-color: var(--bg-active);
+}
+
+[data-sidebar-surface] nav button[aria-current="page"],
+[data-sidebar-nav-item="project"][aria-current="page"] {
+  position: relative;
+  font-weight: 600;
+}
+
+[data-sidebar-surface] nav button[aria-current="page"]::before,
+[data-sidebar-nav-item="project"][aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset: 25% auto 25% 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--primary);
 }
 
 /* Refined minimalist scrollbars */

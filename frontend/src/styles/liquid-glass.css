@@ -16,7 +16,7 @@
     --glass-shadow: rgb(32 42 80 / 0.1);
     --glass-surface: color-mix(in srgb, var(--card) 65%, transparent);
     --glass-panel: color-mix(in srgb, var(--popover) 78%, transparent);
-    --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 56%, transparent);
+    --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 76%, transparent);
     --glass-filter: blur(18px) saturate(135%);
     --glass-nav-filter: blur(24px) saturate(145%);
     --glass-panel-filter: blur(24px) saturate(150%);
@@ -48,7 +48,7 @@
     --glass-shadow: rgb(0 0 0 / 0.3);
     --glass-surface: color-mix(in srgb, var(--popover) 55%, transparent);
     --glass-panel: color-mix(in srgb, var(--popover) 84%, transparent);
-    --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 62%, transparent);
+    --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 80%, transparent);
   }
 }
 
@@ -152,7 +152,7 @@
 }
 
 :root[data-liquid-glass] :where(
-  [data-glass-surface="header"] [data-slot="select-trigger"],
+  [data-glass-surface="header"] [data-slot="select-trigger"]:not([data-filter-active]),
   .glass-button-default
 ):not(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
   background-color: var(--glass-surface, var(--card));

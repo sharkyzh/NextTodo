@@ -56,7 +56,7 @@ function CalendarTask({ task, onSelect, moving }: {
       className={cn(
         "flex min-w-0 items-stretch rounded-md border border-border bg-card",
         done && "bg-muted/40 text-muted-foreground",
-        overdue && "border-destructive/30 bg-destructive-soft",
+        overdue && "border-destructive/30 border-l-[3px] border-l-destructive bg-destructive-soft",
         isDragging && "opacity-40",
       )}
     >
@@ -68,10 +68,10 @@ function CalendarTask({ task, onSelect, moving }: {
       >
         {done && <Check className="size-3 shrink-0" aria-hidden="true" />}
         <span className={cn("min-w-0 truncate", done && "line-through")}>{task.title}</span>
-        <span className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums text-muted-foreground">
+        <span className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground">
           {time && <span>{time}</span>}
           {done && <span className="sr-only">{t("calendar.completed")}</span>}
-          {overdue && <span className="font-medium text-destructive">{t("calendar.overdue")}</span>}
+          {overdue && <span className="font-medium text-red-700 dark:text-red-300">{t("calendar.overdue")}</span>}
         </span>
       </button>
       {!done && (
@@ -105,9 +105,9 @@ function CalendarDay({ id, desktop, outsideMonth, children }: {
       data-calendar-date={id}
       data-drop-target={isOver || undefined}
       className={cn(
-        "min-w-0 bg-background",
+        "group/day min-w-0 bg-background",
         desktop && "min-h-28 p-1.5",
-        outsideMonth && "bg-muted/35",
+        outsideMonth && "bg-muted text-muted-foreground",
         isOver && "relative z-10 bg-active-surface ring-2 ring-inset ring-ring",
       )}
     >
@@ -238,7 +238,7 @@ export function TaskCalendarView({
           <div className="grid grid-cols-7 bg-background text-center text-xs font-medium text-muted-foreground glass:bg-transparent">
             {days.slice(0, 7).map((day) => <div key={day.toISOString()} className="py-1.5">{weekday.format(day)}</div>)}
           </div>
-          <div className="grid grid-cols-7 gap-px border-t border-border">
+          <div className="grid grid-cols-7 gap-px border-t border-border bg-border">
             {days.map((day) => {
               const id = toDateInputValue(day.toISOString());
               const items = tasksByDay.get(id) ?? [];
@@ -260,16 +260,27 @@ export function TaskCalendarView({
                       className={cn(
                         "relative flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-xs tabular-nums outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-lg:h-9 max-lg:w-full",
                         outsideMonth && "text-muted-foreground",
-                        today && "font-semibold text-primary",
                         selected && "bg-active-surface font-semibold text-primary",
+                        today && "bg-primary font-semibold text-primary-foreground hover:bg-primary-hover",
+                        selected && today && "ring-2 ring-primary/30 ring-offset-1 ring-offset-background",
                       )}
                     >
                       {day.getDate()}
-                      {!desktop && items.length > 0 && <span className="absolute bottom-1 size-1 rounded-full bg-primary" aria-hidden="true" />}
+                      {!desktop && items.length > 0 && <span className={cn("absolute bottom-1 size-1 rounded-full", today ? "bg-primary-foreground" : "bg-primary")} aria-hidden="true" />}
                     </button>
                     {desktop && (
-                      <Button type="button" variant="ghost" size="icon-xs" aria-label={t("calendar.addOnDay", { date: dayLabel })} onClick={() => onAddTask(day)}>
-                        <Plus aria-hidden="true" />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t("calendar.addOnDay", { date: dayLabel })}
+                        onClick={() => onAddTask(day)}
+                        className={cn(
+                          "text-muted-foreground hover:text-primary",
+                          !today && !selected && "pointer-fine:opacity-0 group-hover/day:opacity-100 group-focus-within/day:opacity-100",
+                        )}
+                      >
+                        <Plus className="size-3.5" aria-hidden="true" />
                       </Button>
                     )}
                   </div>

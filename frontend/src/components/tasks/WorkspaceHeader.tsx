@@ -112,6 +112,7 @@ export function WorkspaceHeader({
   const filtersId = useId();
   const priorityOptions = getPriorityOptions(locale);
   const isCalendar = navigation.kind === "calendar" || personalView?.presentation === "calendar";
+  const listWidth = !isCalendar && displayMode === "list" && "task-list-width";
   const isMine = personalView?.mine ?? false;
   const includeCompleted = personalView?.includeCompleted ?? isCalendar;
   const saveViewLabel = t(editingSavedView ? "savedViews.edit" : "savedViews.save");
@@ -159,10 +160,10 @@ export function WorkspaceHeader({
     <header
       data-glass-surface="header"
       data-calendar-header={isCalendar || undefined}
-      className="shrink-0 border-b border-border bg-background/95 px-4 pt-3.5 pb-3 backdrop-blur-sm sm:px-6"
+      className="max-h-[60dvh] shrink-0 overflow-y-auto border-b border-border bg-background/95 px-4 py-1.5 backdrop-blur-sm [scrollbar-gutter:stable] sm:px-6 md:py-3"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-2.5">
+      <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-start", listWidth)}>
+        <div className="flex min-w-0 items-center gap-2.5 md:items-start">
           <Button
             ref={mobileMenuTriggerRef}
             variant="outline"
@@ -170,7 +171,7 @@ export function WorkspaceHeader({
             data-viewport-only="mobile"
             onClick={onOpenMobileSidebar}
             aria-label={t("header.openNavAria")}
-            className="mt-0.5 size-11 lg:hidden"
+            className="size-11 lg:hidden"
           >
             <Menu className="h-4 w-4" />
           </Button>
@@ -202,7 +203,7 @@ export function WorkspaceHeader({
                   style={{ backgroundColor: activeProject.color }}
                 />
               )}
-              <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">
+              <h1 className="truncate text-xl font-semibold tracking-tight text-foreground md:text-[22px]">
                 {title}
               </h1>
               <Badge variant="muted" className="tabular-nums text-[11px]">
@@ -220,7 +221,7 @@ export function WorkspaceHeader({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-md:col-span-2 max-md:row-start-2">
           {personalView && (
             <div role="group" aria-label={t("header.viewModeAria")} data-glass-surface="segmented" className="inline-flex rounded-lg border border-border bg-sidebar p-0.5">
               <Button type="button" size="sm" variant={isCalendar ? "ghost" : "secondary"} aria-label={t("header.list")} aria-pressed={!isCalendar} onClick={() => personalView.onChangePresentation("list")} className="max-md:size-9 max-md:p-0">
@@ -290,7 +291,7 @@ export function WorkspaceHeader({
             aria-expanded={filtersOpen}
             aria-controls={filtersId}
             onClick={() => setFiltersOpen(!filtersOpen)}
-            className="h-11 gap-1.5 px-2.5 md:hidden"
+            className="ml-auto h-11 gap-1.5 px-2.5 shadow-none md:hidden"
           >
             <SlidersHorizontal className="size-3.5" aria-hidden="true" />
             {t("header.filters")}
@@ -302,28 +303,28 @@ export function WorkspaceHeader({
           </Button>
 
           {onSaveView && (
-            <Button type="button" variant="outline" aria-label={saveViewLabel} title={saveViewLabel} onClick={onSaveView} className="max-md:size-11 max-md:p-0">
+            <Button type="button" variant="ghost" aria-label={saveViewLabel} title={saveViewLabel} onClick={onSaveView} className="text-text-secondary max-md:size-11 max-md:p-0">
               <Bookmark className="size-3.5" aria-hidden="true" />
               <span className="hidden md:inline">{saveViewLabel}</span>
             </Button>
           )}
-
-          {!isArchivedView && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  onClick={onNewTaskClick}
-                  size="default"
-                  className="max-md:h-11 max-md:px-2.5"
-                >
-                  <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-                  <span>{t("header.newTask")}</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("header.newTaskTitle")}</TooltipContent>
-            </Tooltip>
-          )}
         </div>
+
+        {!isArchivedView && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                onClick={onNewTaskClick}
+                aria-label={t("header.newTask")}
+                className="col-start-2 row-start-1 text-[13px] max-md:size-11 max-md:p-0 md:col-start-3"
+              >
+                <Plus className="size-4 stroke-[2.5]" aria-hidden="true" />
+                <span className="hidden md:inline">{t("header.newTask")}</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("header.newTaskTitle")}</TooltipContent>
+          </Tooltip>
+        )}
       </div>
 
       {/* Facet filters bar */}
@@ -331,6 +332,7 @@ export function WorkspaceHeader({
         id={filtersId}
         className={cn(
           "mt-3 grid-cols-2 flex-wrap items-center gap-2 max-md:[&_[data-slot=select-trigger]]:h-11 max-md:[&_[data-slot=select-trigger]]:w-full max-md:[&_[data-slot=select-trigger]]:min-w-0 max-md:[&_[data-slot=select-trigger]]:max-w-none md:flex",
+          listWidth,
           filtersOpen ? "grid" : "hidden",
         )}
       >
@@ -347,6 +349,7 @@ export function WorkspaceHeader({
           <SelectTrigger
             size="sm"
             aria-label={t("header.filterAssigneeAria")}
+            data-filter-active={(!isMine && filters.assigneeId) || undefined}
             className="min-w-[116px] max-w-[180px] text-text-secondary"
           >
             <SelectValue />
@@ -392,6 +395,7 @@ export function WorkspaceHeader({
           <SelectTrigger
             size="sm"
             aria-label={t("header.filterPriorityAria")}
+            data-filter-active={filters.priority || undefined}
             className="min-w-[112px] text-text-secondary"
           >
             <SelectValue />
@@ -427,6 +431,7 @@ export function WorkspaceHeader({
             <SelectTrigger
               size="sm"
               aria-label={t("header.filterStatusAria")}
+              data-filter-active={filters.status || undefined}
               className="min-w-[104px] text-text-secondary"
             >
               <SelectValue />
@@ -478,6 +483,7 @@ export function WorkspaceHeader({
           <SelectTrigger
             size="sm"
             aria-label={t("header.filterTagAria")}
+            data-filter-active={filters.tagId || undefined}
             className="min-w-[104px] max-w-[170px] text-text-secondary"
           >
             <SelectValue />

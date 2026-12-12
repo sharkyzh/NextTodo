@@ -25,14 +25,12 @@ import type {
   ProjectDto,
   ReorderTasksRequest,
   TaskDto,
-  TaskPriority,
   TaskStatus,
 } from "@contracts/api";
 import {
   Archive,
   Bell,
   Calendar,
-  Check,
   CheckCircle2,
   Ellipsis,
   GripVertical,
@@ -43,6 +41,7 @@ import {
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
+import { TaskCheckMark, TaskTags } from "@/components/tasks/TaskCardParts";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -131,22 +130,6 @@ export function computeSameStatusListReorder(
     },
     optimisticTasks,
   };
-}
-
-function getCheckboxRingClass(priority: TaskPriority, done: boolean): string {
-  if (done) {
-    return "border-primary bg-primary text-primary-foreground";
-  }
-  switch (priority) {
-    case "urgent":
-      return "border-red-500/75 hover:border-red-500 hover:bg-red-500/10";
-    case "high":
-      return "border-amber-500/75 hover:border-amber-500 hover:bg-amber-500/10";
-    case "medium":
-      return "border-blue-500/70 hover:border-blue-500 hover:bg-blue-500/10";
-    default:
-      return "border-input hover:border-primary hover:bg-brand-soft";
-  }
 }
 
 interface TaskRowViewProps {
@@ -255,19 +238,9 @@ function TaskRowView({
           e.stopPropagation();
           onChangeStatus(isDone ? "todo" : "done");
         }}
-        className="flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-11"
+        className="group/check flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-11"
       >
-        <span
-          aria-hidden="true"
-          className={cn(
-            "flex items-center justify-center rounded-full border-[1.75px] transition-colors",
-            isCompact ? "size-4" : "size-[18px]",
-            getCheckboxRingClass(task.priority, isDone),
-            isDone && "animate-check-pop",
-          )}
-        >
-          {isDone && <Check className="size-2.5 stroke-[3]" />}
-        </span>
+        <TaskCheckMark done={isDone} compact={isCompact} />
       </button>
 
       {/* Main clickable content */}
@@ -319,8 +292,8 @@ function TaskRowView({
         {/* Metadata strip */}
         <div
           className={cn(
-            "col-start-1 row-start-2 flex flex-wrap items-center gap-x-2.5 text-[11px] text-muted-foreground",
-            isCompact ? "mt-0.5 gap-y-0.5" : "mt-1 gap-y-1",
+            "col-start-1 row-start-2 flex flex-wrap items-center gap-x-2 text-muted-foreground md:gap-x-2.5",
+            isCompact ? "mt-0.5 gap-y-0.5 text-[11px]" : "mt-1.5 gap-y-1 text-xs",
           )}
         >
           {showCompletionDate && task.completedAt ? (
@@ -403,24 +376,7 @@ function TaskRowView({
             </span>
           )}
 
-          {task.tags.slice(0, 3).map((tag) => (
-            <Badge
-              key={tag.id}
-              variant="secondary"
-              className="px-1.5 py-0 text-[10px] font-normal"
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: tag.color }}
-              />
-              {tag.name}
-            </Badge>
-          ))}
-          {task.tags.length > 3 && (
-            <span className="text-[10px] text-muted-foreground">
-              +{task.tags.length - 3}
-            </span>
-          )}
+          <TaskTags tags={task.tags} />
         </div>
       </div>
 
@@ -482,7 +438,12 @@ function TaskRowView({
             id={statusTriggerId}
             aria-label={t("taskList.changeStatusAria", { title: task.title })}
             size="sm"
-            className="shrink-0 self-center max-md:size-11 max-md:justify-center max-md:border-transparent max-md:bg-transparent max-md:p-0 max-md:shadow-none max-md:[&>span]:flex-none max-md:[&>svg]:hidden"
+            className={cn(
+              "shrink-0 self-center shadow-none",
+              "group-data-[grouped]/list:border-transparent group-data-[grouped]/list:bg-transparent group-data-[grouped]/list:text-muted-foreground",
+              "hover:bg-accent! focus-visible:bg-accent! data-[state=open]:bg-accent!",
+              "max-md:size-11 max-md:justify-center max-md:border-transparent max-md:bg-transparent max-md:p-0 max-md:[&>span]:flex-none max-md:[&>svg]:hidden",
+            )}
           >
             <Ellipsis className="size-4 text-text-secondary md:hidden" aria-hidden="true" />
             <span className="max-md:sr-only">
@@ -752,7 +713,8 @@ export function TaskListView({
   return (
     <div
       data-density={density}
-      className={cn(isCompact ? "space-y-2.5 pb-6" : "space-y-4 pb-8")}
+      data-grouped={showGroupHeaders || undefined}
+      className={cn("group/list", isCompact ? "space-y-2.5 pb-6" : "space-y-4 pb-8")}
     >
       {statusGroups.map((group) => {
         const isGroupSortable = group.status !== "done";
@@ -769,7 +731,7 @@ export function TaskListView({
               className="h-2 w-2 rounded-full"
               style={{ backgroundColor: group.meta.dotColor }}
             />
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <h2 className="text-[13px] font-semibold text-text-secondary">
               {group.meta.label}
             </h2>
             <Badge variant="muted" className="tabular-nums px-1.5 py-0">

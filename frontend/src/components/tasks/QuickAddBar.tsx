@@ -169,10 +169,10 @@ export function QuickAddBar({
       onSubmit={handleSubmit}
       className={cn(
         "rounded-xl border border-border bg-card shadow-[var(--shadow-sm)] transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
-        columnStatus ? "mb-3" : "mb-4",
+        columnStatus ? "mb-3" : "mb-2 md:mb-4",
       )}
     >
-      <div className="flex items-center gap-2.5 px-3.5 py-2.5 max-md:py-1.5">
+      <div className="flex min-h-12 items-center gap-2.5 px-3.5 py-2.5 max-md:py-0.5">
         <Plus className="h-4 w-4 shrink-0 text-primary" />
         <input
           ref={inputRef}
@@ -227,7 +227,7 @@ export function QuickAddBar({
           type="submit"
           size="sm"
           disabled={!title.trim() || submitting}
-          className="shrink-0 max-md:h-11"
+          className={cn("shrink-0 max-md:h-11", !title.trim() && !submitting && "hidden")}
         >
           {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
           {t("common.add")}

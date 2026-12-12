@@ -119,7 +119,7 @@ const SMART_VIEWS: {
   { id: "archived", shortcut: "6", icon: Archive },
 ];
 
-const PINNED_VIEW_CLASS = "group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-text-secondary outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:bg-active-surface aria-[current=page]:font-medium aria-[current=page]:text-foreground";
+const PINNED_VIEW_CLASS = "group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-text-secondary outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:bg-active-surface aria-[current=page]:font-medium aria-[current=page]:text-foreground";
 
 export function Sidebar({
   user,
@@ -419,7 +419,7 @@ export function Sidebar({
                   onCloseMobile();
                 }}
                 className={cn(
-                  "group flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                  "group flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                   isSelected
                     ? "bg-active-surface font-medium text-foreground"
                     : "text-text-secondary hover:bg-accent hover:text-foreground",
@@ -485,7 +485,7 @@ export function Sidebar({
 
         {onSelectPersonalView && savedViews.length > 0 && (
           <nav aria-label={t("savedViews.section")} className="mt-5 space-y-0.5">
-            <div className="mb-1 px-2 text-[11px] font-semibold tracking-wide text-muted-foreground">
+            <div className="mb-1 px-2 text-xs font-semibold tracking-wide text-muted-foreground">
               {t("savedViews.section")}
             </div>
             {savedViews.map(({ id, name }) => (
@@ -509,7 +509,7 @@ export function Sidebar({
         {/* Projects */}
         <div className="mt-5">
           <div className="mb-1.5 flex items-center justify-between px-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("sidebar.projects")}
             </span>
             {isAdmin && (
@@ -560,7 +560,7 @@ export function Sidebar({
                         onCloseMobile();
                       }}
                       className={cn(
-                        "flex min-w-0 flex-1 items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                        "flex min-w-0 flex-1 items-center justify-between rounded-lg px-2.5 py-2 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                         isSelected
                           ? "bg-active-surface font-medium text-foreground"
                           : "text-text-secondary hover:bg-accent hover:text-foreground",
@@ -705,7 +705,7 @@ export function Sidebar({
         {/* Tags */}
         <div className="mt-5 pb-3">
           <div className="mb-1.5 flex items-center justify-between px-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("sidebar.tags")}
             </span>
             {isAdmin && (

@@ -2693,7 +2693,7 @@ export function WorkspaceShell({
             expandSidebarTriggerRef={headerExpandSidebarRef}
           />
 
-          <div className="flex-1 overflow-y-auto px-4 pt-4 sm:px-6">
+          <div className="flex-1 overflow-y-auto px-4 pt-2 [scrollbar-gutter:stable] sm:px-6 md:pt-4">
             {tasksError && (
               <div
                 role="alert"
@@ -2731,7 +2731,7 @@ export function WorkspaceShell({
                 onMoveTask={handleMoveCalendarTask}
               />
             ) : effectiveDisplayMode === "list" ? (
-              <div className="mx-auto max-w-4xl">
+              <div className="task-list-width">
                 {isArchivedView && (
                   <div className="relative mb-4 sm:max-w-sm">
                     <Search

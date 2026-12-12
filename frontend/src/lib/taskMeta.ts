@@ -127,7 +127,7 @@ export const PRIORITY_MAP: Record<TaskPriority, PriorityOption> =
 
 const STATUS_DOT_COLORS: Record<TaskStatus, string> = {
   todo: "#94A3B8",
-  in_progress: "#4F46E5",
+  in_progress: "var(--primary)",
   done: "#16A34A",
 };
 

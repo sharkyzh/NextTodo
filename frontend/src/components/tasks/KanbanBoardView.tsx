@@ -41,7 +41,6 @@ import {
   Archive,
   Bell,
   Calendar,
-  Check,
   Ellipsis,
   GripVertical,
   ListChecks,
@@ -50,6 +49,7 @@ import {
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
+import { TaskCheckMark, TaskTags } from "@/components/tasks/TaskCardParts";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -162,7 +162,7 @@ function KanbanCardContent({
       data-selected={selected ? "true" : undefined}
       data-drag-overlay={isOverlay ? "true" : undefined}
       className={cn(
-        "group cursor-pointer rounded-xl border p-3 transition-all",
+        "group cursor-pointer rounded-xl border p-3 transition-all max-sm:p-2",
         isOverlay
           ? "rotate-[1deg] border-primary bg-popover shadow-[var(--shadow-lg)]"
           : selected
@@ -170,7 +170,7 @@ function KanbanCardContent({
             : "border-border bg-card shadow-[var(--shadow-sm)] hover:border-input",
       )}
     >
-      <div className="flex items-start gap-1.5">
+      <div className="flex items-start gap-1.5 max-sm:gap-0">
         {dragHandle ? (
           <button
             type="button"
@@ -201,19 +201,9 @@ function KanbanCardContent({
             e.stopPropagation();
             onToggleComplete?.();
           }}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-lg:size-11"
+          className="group/check flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-lg:size-11"
         >
-          <span
-            aria-hidden="true"
-            className={cn(
-              "flex size-4 items-center justify-center rounded-full border-[1.75px] transition-colors",
-              isDone
-                ? "animate-check-pop border-primary bg-primary text-primary-foreground"
-                : "border-input hover:border-primary",
-            )}
-          >
-            {isDone && <Check className="size-2.5 stroke-[3]" />}
-          </span>
+          <TaskCheckMark done={isDone} />
         </button>
 
         <button
@@ -284,7 +274,7 @@ function KanbanCardContent({
       </div>
 
       <div className="mt-2 flex items-start gap-1.5">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[11px]">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
           {dueLabel && (
             <span
               className={cn(
@@ -386,19 +376,7 @@ function KanbanCardContent({
 
       {task.tags.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
-          {task.tags.slice(0, 3).map((tag) => (
-            <Badge
-              key={tag.id}
-              variant="secondary"
-              className="px-1.5 py-0 text-[10px] font-normal"
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: tag.color }}
-              />
-              {tag.name}
-            </Badge>
-          ))}
+          <TaskTags tags={task.tags} />
         </div>
       )}
     </div>
@@ -526,15 +504,15 @@ function KanbanColumn({
       data-drop-over={isOver ? "true" : undefined}
       aria-label={t("kanban.columnAria", { label })}
       className={cn(
-        "flex min-w-0 flex-col rounded-2xl border p-3 transition-colors lg:min-h-[380px]",
+        "flex min-w-0 flex-col rounded-2xl border p-3 transition-colors max-sm:px-1.5 lg:min-h-[380px]",
         !visibleOnMobile && "max-lg:hidden",
         isOver
           ? "border-primary bg-brand-soft/35"
           : "border-border bg-sidebar/70",
       )}
     >
-      <div className="mb-3 flex items-center justify-between px-1">
-        <div className="flex items-center gap-2">
+      <div className={cn("mb-3 flex items-center justify-between px-1", canAddTask && "max-lg:-mt-2 max-lg:mb-1")}>
+        <div className={cn("flex items-center gap-2", canAddTask && "max-lg:sr-only")}>
           <span
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: dotColor }}
@@ -544,7 +522,7 @@ function KanbanColumn({
             {tasks.length}
           </Badge>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 max-lg:flex-wrap">
           {onArchiveAll && (
             <Button
               type="button"
@@ -565,9 +543,10 @@ function KanbanColumn({
               size="icon-xs"
               onClick={onStartAdding}
               aria-label={t("kanban.addTaskToColumnAria", { label })}
-              className="text-muted-foreground hover:text-foreground max-lg:size-11"
+              className="text-muted-foreground hover:text-foreground max-lg:h-11 max-lg:w-auto max-lg:px-2"
             >
               <Plus className="h-3.5 w-3.5" />
+              <span className="lg:hidden">{t("kanban.addTask")}</span>
             </Button>
           )}
         </div>
@@ -626,7 +605,7 @@ function KanbanColumn({
           variant="ghost"
           size="sm"
           onClick={onStartAdding}
-          className="mt-2.5 w-full justify-start text-muted-foreground hover:text-foreground max-lg:h-11"
+          className="mt-2.5 hidden w-full justify-start text-muted-foreground hover:text-foreground lg:flex"
         >
           <Plus className="h-3.5 w-3.5" />
           {t("kanban.addTask")}
