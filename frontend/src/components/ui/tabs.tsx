@@ -23,7 +23,7 @@ export function TabsList({
     <TabsPrimitive.List
       data-slot="tabs-list"
       className={cn(
-        "inline-flex items-center justify-center rounded-lg bg-muted p-1 text-text-secondary",
+        "inline-flex items-center justify-center rounded-lg bg-muted p-1 text-text-secondary glass:rounded-xl",
         className,
       )}
       {...props}
@@ -39,7 +39,10 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-all outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-[var(--shadow-sm)] [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-[background-color,color,box-shadow,scale] outline-none",
+        "hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-[var(--shadow-sm)]",
+        "glass:rounded-lg glass:duration-200 motion-reduce:transition-none forced-colors:data-[state=active]:outline-1 forced-colors:focus-visible:outline-2",
         className,
       )}
       {...props}

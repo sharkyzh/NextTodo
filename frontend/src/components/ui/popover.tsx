@@ -21,8 +21,11 @@ export function PopoverAnchor(
   return <PopoverPrimitive.Anchor data-slot="popover-anchor" {...props} />;
 }
 
-const POPOVER_ANIMATION_CLASSES =
-  "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1";
+const POPOVER_ANIMATION_CLASSES = [
+  "motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
+  "data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1",
+  "glass:data-[side=bottom]:slide-in-from-top-2 glass:data-[side=left]:slide-in-from-right-2 glass:data-[side=right]:slide-in-from-left-2 glass:data-[side=top]:slide-in-from-bottom-2",
+];
 
 export interface PopoverContentProps
   extends React.ComponentProps<typeof PopoverPrimitive.Content> {

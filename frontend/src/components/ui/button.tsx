@@ -4,20 +4,27 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  [
+    "glass-button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition-colors outline-none glass:rounded-xl",
+    "focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+    "disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+    "motion-reduce:transition-none forced-colors:focus-visible:outline-2",
+  ],
   {
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground shadow-[var(--shadow-sm)] hover:bg-primary-hover",
+          "glass-button-primary bg-primary text-primary-foreground shadow-[var(--shadow-sm)] hover:bg-primary-hover",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground",
+          "glass-button-default bg-secondary text-secondary-foreground hover:bg-accent hover:text-accent-foreground",
         outline:
-          "border border-border bg-card text-foreground shadow-[var(--shadow-sm)] hover:bg-accent hover:text-accent-foreground hover:border-input",
+          "glass-button-outline border border-border bg-card text-foreground shadow-[var(--shadow-sm)] hover:bg-accent hover:text-accent-foreground hover:border-input",
+        glass:
+          "glass-button-default border border-input bg-card text-foreground shadow-[var(--shadow-sm)] hover:bg-accent aria-expanded:bg-active-surface",
         ghost:
-          "text-text-secondary hover:bg-accent hover:text-accent-foreground",
+          "glass-button-ghost text-text-secondary hover:bg-accent hover:text-accent-foreground",
         destructive:
-          "bg-destructive text-destructive-foreground shadow-[var(--shadow-sm)] hover:opacity-90",
+          "glass-button-destructive bg-destructive text-destructive-foreground shadow-[var(--shadow-sm)] hover:opacity-90",
         "destructive-outline":
           "border border-destructive/30 bg-transparent text-destructive hover:bg-destructive-soft hover:border-destructive/50",
         "destructive-ghost":

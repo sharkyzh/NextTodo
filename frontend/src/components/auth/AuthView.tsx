@@ -17,6 +17,7 @@ import { useI18n, type TranslationKey } from "@/lib/i18n";
 import { getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { useTheme } from "@/lib/theme";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -274,10 +275,7 @@ export function AuthView({
           </p>
         </div>
 
-        <div
-          data-glass-surface="auth-card"
-          className="rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-md)]"
-        >
+        <Card data-glass-surface="auth-card" className="p-6">
           <Tabs
             value={mode}
             onValueChange={(next) => {
@@ -371,7 +369,7 @@ export function AuthView({
               </div>
             </div>
           )}
-        </div>
+        </Card>
       </div>
     </div>
   );

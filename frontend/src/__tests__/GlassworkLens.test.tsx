@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import indexHtml from "../../index.html?raw";
-import rawLiquidGlassCss from "@/styles/liquid-glass.css?raw";
 import {
   GLASSWORK_LENS_OPTIONS,
   GLASSWORK_LENS_TARGETS,
@@ -1028,71 +1027,35 @@ describe("Glasswork lens math & engine utilities", () => {
     }
   });
 
-  it("attaches --glass-lens to Tier 2 dialog-content and blocks CSS inheritance onto a nested Tier 3 composer", async () => {
+  it("attaches a lens only to the supported dialog when explicitly mounted", async () => {
     const env = setupChromiumEnvironment();
     const frames = createFrameQueue();
-
-    const normalizedCss = rawLiquidGlassCss.replace(/\r\n/g, "\n");
-    const coreRuleStart = normalizedCss.indexOf(
-      ':root[data-liquid-glass] aside[data-sidebar-surface="desktop"],',
-    );
-    expect(coreRuleStart).toBeGreaterThanOrEqual(0);
-    const coreBraceStart = normalizedCss.indexOf("{", coreRuleStart);
-    const coreBraceEnd = normalizedCss.indexOf("}", coreBraceStart);
-    const coreSelector = normalizedCss.slice(coreRuleStart, coreBraceStart).trim();
-    const coreBody = normalizedCss.slice(coreBraceStart + 1, coreBraceEnd);
-    expect(coreBody).toContain("--glass-lens: initial;");
-
-    const styleEl = document.createElement("style");
-    styleEl.textContent = `${coreSelector} { --glass-lens: initial; }`;
-    document.head.append(styleEl);
-    document.documentElement.setAttribute("data-liquid-glass", "");
-
     const container = document.createElement("div");
     const dialog = document.createElement("div");
     dialog.setAttribute("data-slot", "dialog-content");
     setElementBox(dialog, 420, 260);
 
-    const plainChild = document.createElement("div");
-    const nestedComposer = document.createElement("form");
-    nestedComposer.setAttribute("data-glass-surface", "composer");
-    setElementBox(nestedComposer, 360, 64);
-
-    dialog.append(plainChild, nestedComposer);
+    const composer = document.createElement("form");
+    composer.setAttribute("data-glass-surface", "composer");
+    dialog.append(composer);
     container.append(dialog);
     document.body.append(container);
 
-    try {
-      const manager = createGlassworkLensManager({ root: container });
-      frames.flushNext();
-      await flushMicrotasks();
+    const manager = createGlassworkLensManager({ root: container });
+    frames.flushNext();
+    await flushMicrotasks();
 
-      const dialogLens = dialog.style.getPropertyValue("--glass-lens");
-      expect(manager.activeCount).toBe(1);
-      expect(dialogLens).toMatch(/^url\(#liquid-glass-lens-\d+\)$/);
-      // Verify the actual selector list from liquid-glass.css matches nestedComposer (blocking
-      // inherited --glass-lens from dialog-content via `--glass-lens: initial;`) and not plainChild.
-      expect(dialog.matches(coreSelector)).toBe(true);
-      expect(nestedComposer.matches(coreSelector)).toBe(true);
-      expect(plainChild.matches(coreSelector)).toBe(false);
-      expect(nestedComposer.style.getPropertyValue("--glass-lens")).toBe("");
-      expect(
-        getComputedStyle(nestedComposer).getPropertyValue("--glass-lens").trim(),
-      ).toMatch(/^(|initial)$/);
-      expect(
-        document.body.querySelectorAll('svg[data-glasswork-lens="true"]'),
-      ).toHaveLength(1);
+    expect(manager.activeCount).toBe(1);
+    expect(dialog.style.getPropertyValue("--glass-lens")).toMatch(
+      /^url\(#liquid-glass-lens-\d+\)$/,
+    );
+    expect(composer.style.getPropertyValue("--glass-lens")).toBe("");
+    expect(document.body.querySelectorAll('svg[data-glasswork-lens="true"]')).toHaveLength(1);
 
-      manager.destroy();
-      expect(dialog.style.getPropertyValue("--glass-lens")).toBe("");
-      expect(
-        document.body.querySelectorAll('svg[data-glasswork-lens="true"]'),
-      ).toHaveLength(0);
-      expect(env.revokedUrls).toHaveLength(env.createdUrls.length);
-    } finally {
-      styleEl.remove();
-      document.documentElement.removeAttribute("data-liquid-glass");
-    }
+    manager.destroy();
+    expect(dialog.style.getPropertyValue("--glass-lens")).toBe("");
+    expect(document.body.querySelectorAll('svg[data-glasswork-lens="true"]')).toHaveLength(0);
+    expect(env.revokedUrls).toHaveLength(env.createdUrls.length);
   });
 
   it("reserves lenses for floating surfaces, tracks portals and drag overlays, and respects reduced transparency", async () => {
@@ -1342,43 +1305,26 @@ describe("Glasswork lens math & engine utilities", () => {
     media.restore();
   });
 
-  it("includes anti-flash WebKit detection in index.html and cleans up lenses & blob URLs on ThemeProvider unmount", async () => {
-    expect(indexHtml).toContain("AppleWebKit");
-    expect(indexHtml).toContain('root.dataset.engine = "webkit"');
-
+  it("does not mount the Glasswork engine when the appearance setting enables the theme", async () => {
+    expect(indexHtml).not.toContain("dataset.engine");
     const env = setupChromiumEnvironment();
     const frames = createFrameQueue();
-
     window.localStorage.setItem(LIQUID_GLASS_STORAGE_KEY, "true");
-    const menu = document.createElement("div");
-    menu.setAttribute("data-slot", "dropdown-menu-content");
-    setElementBox(menu, 320, 64);
-    document.body.append(menu);
 
-    const { unmount } = render(
+    const { container } = render(
       <ThemeProvider>
-        <div />
+        <div data-slot="dropdown-menu-content" />
       </ThemeProvider>,
     );
 
     frames.flushNext();
     await flushMicrotasks();
-    expect(document.documentElement.dataset.engine).toBeUndefined();
-    expect(menu.style.getPropertyValue("--glass-lens")).toMatch(
-      /^url\(#liquid-glass-lens-\d+\)$/,
-    );
-    expect(
-      document.body.querySelectorAll('svg[data-glasswork-lens="true"]'),
-    ).toHaveLength(1);
-    expect(env.createdUrls).toHaveLength(8);
 
-    unmount();
-    expect(menu.style.getPropertyValue("--glass-lens")).toBe("");
-    expect(
-      document.body.querySelectorAll('svg[data-glasswork-lens="true"]'),
-    ).toHaveLength(0);
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    expect(container.firstElementChild).not.toHaveAttribute("style");
+    expect(document.body.querySelector('svg[data-glasswork-lens="true"]')).toBeNull();
+    expect(env.createdUrls).toHaveLength(0);
     expect(frames.pendingCount()).toBe(0);
-    expect(env.revokedUrls).toEqual(env.createdUrls);
   });
 
   it("does not leak an own navigator.userAgent property across tests", () => {

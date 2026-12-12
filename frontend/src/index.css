@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "./styles/liquid-glass.css";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant glass (&:where(:root[data-liquid-glass] *));
 
 :root {
   --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",

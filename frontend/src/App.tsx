@@ -47,6 +47,7 @@ import {
 } from "@/lib/theme";
 import { ToastProvider, useToast } from "@/components/ui/ToastProvider";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -1043,10 +1044,7 @@ function AppContent() {
           </Tooltip>
         </div>
 
-        <div
-          data-glass-surface="auth-card"
-          className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-[var(--shadow-md)]"
-        >
+        <Card data-glass-surface="auth-card" className="w-full max-w-sm p-6">
           <h1 className="text-base font-semibold text-foreground">
             {t("app.noWorkspacesTitle")}
           </h1>
@@ -1118,7 +1116,7 @@ function AppContent() {
               {t("app.signOut")}
             </Button>
           </div>
-        </div>
+        </Card>
       </div>
     );
   }

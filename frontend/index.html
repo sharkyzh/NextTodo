@@ -15,10 +15,6 @@
       (function () {
         var root = document.documentElement;
         var storedMode;
-        var ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
-        if (/AppleWebKit\//.test(ua) && !/Chrome\/|Chromium\/|Android/.test(ua)) {
-          root.dataset.engine = "webkit";
-        }
         try {
           var storedLocale = localStorage.getItem("nexttodo_locale");
           var resolvedLocale = storedLocale === "en" ? "en" : "zh-CN";
