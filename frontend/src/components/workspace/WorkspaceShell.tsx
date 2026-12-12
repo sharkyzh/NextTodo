@@ -2744,7 +2744,7 @@ export function WorkspaceShell({
                       onChange={(event) => setArchiveSearch(event.target.value)}
                       aria-label={t("taskList.archiveSearch")}
                       placeholder={t("taskList.archiveSearch")}
-                      className="pl-9 max-md:h-11"
+                      className="pl-9 max-md:h-11 glass:pl-9 glass:max-md:h-11"
                     />
                   </div>
                 )}

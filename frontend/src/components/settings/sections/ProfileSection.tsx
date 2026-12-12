@@ -347,7 +347,7 @@ export function ProfileSection({
       </div>
 
       {/* Live Identity Summary Banner */}
-      <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div data-glass-surface="settings-card" className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-3.5">
           <Avatar
             data-testid="profile-live-avatar"
@@ -401,7 +401,7 @@ export function ProfileSection({
           </div>
         )}
 
-        <div className="space-y-1.5">
+        <div className="space-y-1.5 glass:[&>.glass-field]:max-w-md">
           <Label htmlFor="settings-display-name">
             {t("settings.profile.displayName")}
           </Label>
@@ -543,7 +543,7 @@ export function ProfileSection({
                   if (currentPasswordError) setCurrentPasswordError(null);
                   if (passwordFormError) setPasswordFormError(null);
                 }}
-                className="bg-card pr-9"
+                className="bg-card pr-9 glass:pr-9"
               />
               <button
                 type="button"
@@ -597,7 +597,7 @@ export function ProfileSection({
                   if (newPasswordError) setNewPasswordError(null);
                   if (passwordFormError) setPasswordFormError(null);
                 }}
-                className="bg-card pr-9"
+                className="bg-card pr-9 glass:pr-9"
               />
               <button
                 type="button"
@@ -652,7 +652,7 @@ export function ProfileSection({
                   if (confirmPasswordError) setConfirmPasswordError(null);
                   if (passwordFormError) setPasswordFormError(null);
                 }}
-                className="bg-card pr-9"
+                className="bg-card pr-9 glass:pr-9"
               />
               <button
                 type="button"
@@ -699,7 +699,7 @@ export function ProfileSection({
       {onLogout && (
         <>
           <Separator />
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
+          <div data-glass-surface="settings-card" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
             <div>
               <div className="text-sm font-medium text-foreground">
                 {t("settings.session.title")}

@@ -234,7 +234,7 @@ export function TaskCalendarView({
         onDragCancel={() => setDraggedId(null)}
         onDragEnd={handleDragEnd}
       >
-        <div className="overflow-hidden rounded-xl border border-border bg-border max-lg:sticky max-lg:top-0 max-lg:z-10">
+        <div data-glass-surface="calendar" className="overflow-hidden rounded-xl border border-border bg-border max-lg:sticky max-lg:top-0 max-lg:z-10">
           <div className="grid grid-cols-7 bg-sidebar text-center text-xs font-medium text-muted-foreground">
             {days.slice(0, 7).map((day) => <div key={day.toISOString()} className="py-1.5">{weekday.format(day)}</div>)}
           </div>

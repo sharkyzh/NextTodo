@@ -225,6 +225,7 @@ export function QuickAddBar({
         />
         <Button
           type="submit"
+          variant="primary"
           size="sm"
           disabled={!title.trim() || submitting}
           className="shrink-0 max-md:h-11"

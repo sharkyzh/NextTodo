@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import {
   API_CSRF_HEADER,
   API_CSRF_HEADER_VALUE,
@@ -15,12 +16,15 @@ import {
 import { App } from "@/App";
 import { AuthView } from "@/components/auth/AuthView";
 import { CommandPalette } from "@/components/overlays/CommandPalette";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { I18nProvider, LOCALE_STORAGE_KEY } from "@/lib/i18n";
 import {
   LIQUID_GLASS_STORAGE_KEY,
   THEME_MODE_STORAGE_KEY,
   THEME_PALETTE_STORAGE_KEY,
   ThemeProvider,
+  useTheme,
 } from "@/lib/theme";
 import rawIndexCss from "@/index.css?raw";
 import rawLiquidGlassCss from "@/styles/liquid-glass.css?raw";
@@ -874,6 +878,40 @@ describe("Liquid Glass appearance setting", () => {
     expect(liquidGlassCss).toContain("(forced-colors: active)");
     expect(liquidGlassCss).toContain("--glass-filter-overlay: none;");
     expect(liquidGlassCss).not.toContain("--glass-lens");
+  });
+
+  it("keeps a live field and native button semantics when switching to Ein UI", async () => {
+    const user = userEvent.setup();
+    const inputRef = createRef<HTMLInputElement>();
+
+    function Controls() {
+      const { setLiquidGlass } = useTheme();
+      return (
+        <>
+          <Input ref={inputRef} aria-label="Draft" glowOnFocus={false} />
+          <Button onClick={() => setLiquidGlass(true)}>Use glass</Button>
+          <Button variant="primary" asChild>
+            <a href="#target">Continue</a>
+          </Button>
+        </>
+      );
+    }
+
+    render(<ThemeProvider><Controls /></ThemeProvider>);
+    const input = screen.getByRole("textbox", { name: "Draft" });
+    const button = screen.getByRole("button", { name: "Use glass" });
+    const link = screen.getByRole("link", { name: "Continue" });
+    expect(button).toHaveAttribute("type", "button");
+    expect(button).toHaveClass("glass-button-default");
+    expect(link).toHaveClass("glass-button-primary");
+
+    await user.type(input, "unfinished");
+    await user.click(button);
+
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    expect(inputRef.current).toBe(input);
+    expect(input).toHaveValue("unfinished");
+    expect(input.parentElement).not.toHaveAttribute("data-glow");
   });
 
   it("migrates the old local palette to indigo with glass enabled before sign-in", () => {

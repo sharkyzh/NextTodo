@@ -1,6 +1,7 @@
 import type * as React from "react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { isSonnerToastEvent } from "@/lib/radix";
+import { useOptionalTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export function Popover(
@@ -35,7 +36,7 @@ export interface PopoverContentProps
 export function PopoverContent({
   className,
   align = "center",
-  sideOffset = 6,
+  sideOffset,
   collisionPadding = 8,
   animated = true,
   onPointerDownOutside,
@@ -43,15 +44,17 @@ export function PopoverContent({
   onFocusOutside,
   ...props
 }: PopoverContentProps) {
+  const glass = useOptionalTheme()?.liquidGlassEnabled;
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}
-        sideOffset={sideOffset}
+        sideOffset={sideOffset ?? (glass ? 4 : 6)}
         collisionPadding={collisionPadding}
         className={cn(
           "pointer-events-auto z-[60] w-72 origin-[var(--radix-popover-content-transform-origin)] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-[var(--shadow-lg)] outline-none",
+          glass && "p-4",
           animated && POPOVER_ANIMATION_CLASSES,
           className,
         )}

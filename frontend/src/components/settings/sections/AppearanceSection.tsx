@@ -114,6 +114,7 @@ export function AppearanceSection({
             return (
               <label
                 key={option}
+                data-glass-surface="settings-card"
                 className={cn(
                   "relative flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
                   selected
@@ -192,6 +193,7 @@ export function AppearanceSection({
               return (
                 <label
                   key={option}
+                  data-glass-surface="settings-card"
                   className={cn(
                     "group relative min-w-0 cursor-pointer rounded-xl border p-2 text-sm font-medium text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring motion-safe:transition-colors",
                     selected

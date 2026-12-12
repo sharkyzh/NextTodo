@@ -8,6 +8,7 @@ export interface AvatarProps
   color: string;
   size?: "xs" | "sm" | "md" | "lg";
   singleInitial?: boolean;
+  glowEffect?: boolean;
 }
 
 const SIZE_CLASSES: Record<"xs" | "sm" | "md" | "lg", string> = {
@@ -23,8 +24,9 @@ const NAME_SEGMENTER =
 export function Avatar({
   name,
   color,
-  size = "sm",
-  singleInitial = size === "xs",
+  size: requestedSize,
+  singleInitial = requestedSize === "xs",
+  glowEffect = true,
   title,
   className,
   "aria-hidden": ariaHidden,
@@ -32,6 +34,7 @@ export function Avatar({
   style,
   ...props
 }: AvatarProps) {
+  const size = requestedSize ?? "sm";
   const initials = getInitials(name);
   const label =
     singleInitial
@@ -42,6 +45,8 @@ export function Avatar({
 
   return (
     <span
+      data-slot="avatar"
+      data-glow={glowEffect || undefined}
       {...props}
       aria-hidden={ariaHidden}
       title={isDecorative ? undefined : (title ?? name)}
@@ -50,6 +55,7 @@ export function Avatar({
       className={cn(
         "inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold text-white ring-1 ring-black/10 dark:ring-white/10",
         SIZE_CLASSES[size],
+        !requestedSize && "glass:size-10 glass:text-sm",
         className,
       )}
     >
