@@ -254,6 +254,11 @@ export function AppearanceSection({
             className="text-xs text-muted-foreground"
           >
             {t("settings.liquidGlassDescription")}
+            {liquidGlassEnabled && (
+              <span className="glass-transparency-notice">
+                {t("settings.liquidGlassRestricted")}
+              </span>
+            )}
           </p>
         </div>
         <Switch

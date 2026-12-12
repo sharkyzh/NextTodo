@@ -1,28 +1,60 @@
-:root[data-liquid-glass] {
-  --glass-surface: var(--card);
-  --glass-panel: var(--popover);
-  --glass-navigation: var(--bg-sidebar);
-  --glass-filter: none;
-  --glass-canvas-image: none;
+.glass-transparency-notice {
+  display: block;
 }
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .glass-transparency-notice {
+    display: none;
+  }
+
   :root[data-liquid-glass] {
-    --glass-surface: color-mix(in srgb, var(--card) 78%, transparent);
-    --glass-panel: color-mix(in srgb, var(--popover) 92%, transparent);
-    --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 84%, transparent);
-    --glass-filter: blur(14px);
-    --glass-canvas-image: radial-gradient(
-      ellipse at top left,
-      color-mix(in srgb, var(--primary) 12%, transparent),
-      transparent 55%
-    );
+    --glass-accent: #44b9ed;
+    --glass-light: color-mix(in srgb, var(--primary) 24%, transparent);
+    --glass-glow: color-mix(in srgb, var(--glass-accent) 20%, transparent);
+    --glass-edge: rgb(255 255 255 / 0.86);
+    --glass-line: rgb(39 47 85 / 0.1);
+    --glass-shadow: rgb(32 42 80 / 0.1);
+    --glass-surface: color-mix(in srgb, var(--card) 65%, transparent);
+    --glass-panel: color-mix(in srgb, var(--popover) 78%, transparent);
+    --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 56%, transparent);
+    --glass-filter: blur(18px) saturate(135%);
+    --glass-nav-filter: blur(24px) saturate(145%);
+    --glass-panel-filter: blur(24px) saturate(150%);
+    --glass-scrim-filter: blur(4px);
+    --glass-canvas-image:
+      radial-gradient(ellipse 62% 78% at 12% -8%, var(--glass-light), transparent 90%),
+      radial-gradient(ellipse 48% 64% at 98% 6%, var(--glass-glow), transparent 96%),
+      radial-gradient(ellipse 55% 58% at 2% 106%, var(--glass-glow), transparent 92%),
+      radial-gradient(ellipse 52% 54% at 92% 110%, color-mix(in srgb, var(--glass-light) 55%, transparent), transparent);
+  }
+
+  :root[data-liquid-glass][data-theme-palette="teal"] {
+    --glass-accent: #38a6e1;
+  }
+
+  :root[data-liquid-glass][data-theme-palette="amber"] {
+    --glass-accent: #ff9362;
+  }
+
+  :root[data-liquid-glass][data-theme-palette="rose"] {
+    --glass-accent: #a68aff;
+  }
+
+  :root:where(.dark)[data-liquid-glass] {
+    --glass-light: color-mix(in srgb, var(--primary) 28%, transparent);
+    --glass-glow: color-mix(in srgb, var(--glass-accent) 21%, transparent);
+    --glass-edge: rgb(255 255 255 / 0.12);
+    --glass-line: rgb(255 255 255 / 0.09);
+    --glass-shadow: rgb(0 0 0 / 0.3);
+    --glass-surface: color-mix(in srgb, var(--popover) 55%, transparent);
+    --glass-panel: color-mix(in srgb, var(--popover) 84%, transparent);
+    --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 62%, transparent);
   }
 }
 
 :root[data-liquid-glass] body {
   background-color: var(--background);
-  background-image: var(--glass-canvas-image);
+  background-image: var(--glass-canvas-image, none);
 }
 
 :root[data-liquid-glass] :where(
@@ -34,17 +66,22 @@
 }
 
 :root[data-liquid-glass] :where(
-  [data-slot="card"],
+  [data-slot="card"]:not([data-glass-surface="auth-card"]),
   [data-glass-surface="composer"],
   [data-glass-surface="kanban-column"],
-  [data-glass-surface="calendar"],
-  [data-slot="tabs-list"],
-  [data-glass-surface="segmented"]
+  [data-glass-surface="calendar"]
 ) {
-  background-color: var(--glass-surface);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  box-shadow: var(--shadow-sm);
+  background-color: var(--glass-surface, var(--card));
+  -webkit-backdrop-filter: var(--glass-filter, none);
+  backdrop-filter: var(--glass-filter, none);
+  border-color: var(--glass-line, var(--border));
+  box-shadow: inset 0 1px var(--glass-edge), inset 1px 0 var(--glass-edge),
+    0 5px 20px -8px var(--glass-shadow);
+}
+
+:root[data-liquid-glass] [data-glass-surface="composer"]:focus-within {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 18%, transparent), var(--shadow-sm);
 }
 
 :root[data-liquid-glass] [data-glass-surface="kanban-column"][data-drop-over="true"] {
@@ -52,30 +89,38 @@
   background-color: var(--bg-active);
 }
 
+:root.dark[data-liquid-glass] [data-glass-surface="kanban-card"]:not([data-selected], [data-drag-overlay]) {
+  background-color: color-mix(in srgb, var(--popover) 95%, white);
+}
+
 :root[data-liquid-glass] :where(
   [data-sidebar-surface="desktop"],
   [data-glass-surface="header"]
 ) {
-  background-color: var(--glass-navigation);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  background-color: var(--glass-navigation, var(--bg-sidebar));
+  -webkit-backdrop-filter: var(--glass-nav-filter, none);
+  backdrop-filter: var(--glass-nav-filter, none);
+  border-color: var(--glass-line, var(--border));
 }
 
-[data-calendar-header],
-:root[data-liquid-glass] [data-calendar-header] {
+:root[data-liquid-glass] [data-sidebar-surface="desktop"] {
+  box-shadow: inset -1px 0 var(--glass-edge), 4px 0 24px -16px var(--glass-shadow);
+}
+
+:root[data-liquid-glass] [data-glass-surface="header"] {
+  box-shadow: inset 0 -1px var(--glass-edge);
+}
+
+:root:not([data-liquid-glass]) [data-calendar-header] {
   border-bottom: 0;
   background-color: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
-:root[data-liquid-glass] [data-glass-surface="calendar"] {
-  border-color: var(--border);
-  background-image: none;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
-}
-
 :root[data-liquid-glass] :where(
+  [data-glass-surface="auth-card"],
+  [data-glass-surface="kanban-card"][data-drag-overlay="true"],
   [data-slot="dialog-content"],
   [data-slot="alert-dialog-content"],
   [data-slot="sheet-content"],
@@ -86,9 +131,14 @@
   [data-glass-surface="notification-panel"],
   [data-sonner-toast][data-styled="true"]
 ) {
-  background-color: var(--glass-panel);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  /* Do not inherit a parent panel's SVG filter while a nested lens is loading. */
+  --glass-lens: initial;
+  background-color: var(--glass-panel, var(--popover));
+  -webkit-backdrop-filter: var(--glass-panel-filter, none);
+  backdrop-filter: var(--glass-panel-filter, none) var(--glass-lens,);
+  border-color: var(--glass-line, var(--border));
+  box-shadow: inset 0 1px var(--glass-edge), inset 1px 0 var(--glass-edge),
+    0 2px 6px var(--glass-shadow), 0 16px 40px -8px var(--glass-shadow);
 }
 
 :root[data-liquid-glass] :where(
@@ -97,25 +147,88 @@
   [data-slot="sheet-overlay"],
   [data-glass-surface="notification-overlay"]
 ) {
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-scrim-filter, none);
+  backdrop-filter: var(--glass-scrim-filter, none);
 }
 
-:root[data-liquid-glass] .glass-button-default:not(:hover, [aria-expanded="true"]) {
-  background-color: var(--glass-surface);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
+:root[data-liquid-glass] :where(
+  [data-glass-surface="header"] [data-slot="select-trigger"],
+  .glass-button-default
+):not(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
+  background-color: var(--glass-surface, var(--card));
+  border-color: var(--glass-line, var(--border));
+  box-shadow: inset 0 1px var(--glass-edge), 0 1px 3px var(--glass-shadow);
 }
 
-:root[data-liquid-glass] [data-calendar-header] :is([data-slot="select-trigger"], .glass-button-default),
-:root[data-liquid-glass] :is([data-calendar-header], [data-calendar-view]) [data-glass-surface="segmented"] {
-  box-shadow: none;
+:root[data-liquid-glass] :where([data-slot="tabs-list"], [data-glass-surface="segmented"]) {
+  background-color: color-mix(in srgb, var(--bg-active) 52%, transparent);
+  border-color: var(--glass-line, var(--border));
+  box-shadow: inset 0 1px 3px var(--glass-shadow);
 }
 
-:root[data-liquid-glass] :is([data-calendar-header], [data-calendar-view]) [data-glass-surface="segmented"] button[aria-pressed="true"] {
-  background-color: var(--bg-active);
-  background-image: none;
-  box-shadow: none;
+:root[data-liquid-glass] :where(
+  [data-sidebar-surface] button[aria-current="page"],
+  [data-glass-surface="segmented"] button[aria-pressed="true"],
+  [data-slot="tabs-trigger"][data-state="active"]
+):not(:focus-visible) {
+  color: var(--foreground);
+  background-color: var(--glass-panel, var(--card));
+  box-shadow: inset 0 1px var(--glass-edge), 0 1px 4px var(--glass-shadow);
+}
+
+:root[data-liquid-glass] [data-sidebar-surface] button[aria-current="page"] {
+  background-color: color-mix(in srgb, var(--primary) 15%, var(--glass-panel, var(--card)));
+}
+
+/* Keep the two view options equally wide when translated. */
+@supports selector(:has(*)) {
+  :root[data-liquid-glass] [data-glass-surface="segmented"] {
+    position: relative;
+    isolation: isolate;
+    display: inline-grid;
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  :root[data-liquid-glass] [data-glass-surface="segmented"]::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0.125rem auto 0.125rem 0.125rem;
+    width: calc(50% - 0.125rem);
+    border-radius: 0.375rem;
+    background-color: var(--glass-panel, var(--card));
+    box-shadow: inset 0 1px var(--glass-edge), 0 1px 4px var(--glass-shadow);
+  }
+
+  :root[data-liquid-glass] [data-glass-surface="segmented"]:has(> button:last-child[aria-pressed="true"])::before {
+    translate: 100% 0;
+  }
+
+  :root[data-liquid-glass] [data-glass-surface="segmented"] > button[aria-pressed="true"] {
+    background-color: transparent;
+  }
+
+  :root[data-liquid-glass] [data-glass-surface="segmented"] > button[aria-pressed="true"]:not(:focus-visible) {
+    box-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-liquid-glass] [data-glass-surface="segmented"]::before {
+    transition: translate 190ms ease-out;
+  }
+
+  :root[data-liquid-glass] :where(
+    [data-glass-surface="segmented"] button,
+    [data-glass-surface="composer"],
+    [data-glass-button]
+  ) {
+    transition: background-color 160ms, border-color 160ms, box-shadow 160ms, scale 150ms;
+  }
+
+  :root[data-liquid-glass] [data-glass-button]:enabled:active {
+    scale: 0.98;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -130,17 +243,29 @@
   }
 }
 
-@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+@media (forced-colors: active) {
   :root[data-liquid-glass] {
     --glass-surface: var(--card);
     --glass-panel: var(--popover);
-    --glass-navigation: var(--bg-sidebar);
+    --glass-navigation: color-mix(in srgb, var(--primary) 5%, var(--bg-sidebar));
     --glass-filter: none;
+    --glass-nav-filter: none;
+    --glass-panel-filter: none;
+    --glass-scrim-filter: none;
     --glass-canvas-image: none;
+    --glass-edge: transparent;
+    --glass-line: var(--border);
+    --glass-shadow: rgb(0 0 0 / 0.09);
   }
-}
 
-@media (forced-colors: active) {
+  :root[data-liquid-glass] :where([data-slot="tabs-list"], [data-glass-surface="segmented"]) {
+    background-color: var(--bg-sidebar);
+  }
+
+  .glass-transparency-notice {
+    display: block;
+  }
+
   :root[data-liquid-glass] :where(
     [data-slot="tabs-trigger"][data-state="active"],
     button[aria-current="page"],

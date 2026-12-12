@@ -39,10 +39,10 @@ export function syncWebKitEngineAttribute(
 }
 
 export const GLASSWORK_LENS_OPTIONS = {
-  rim: 40,
-  edge: 1.1,
+  rim: 20,
+  edge: 0.75,
   power: 2.6,
-  dispersion: 0.15,
+  dispersion: 0.05,
 } as const;
 
 /**
@@ -101,9 +101,8 @@ function isLensHostNode(node: Node): boolean {
  * Observes `document.body` (or a custom root) for floating
  * glass surfaces—including dynamically portaled Radix overlays, Sonner toasts,
  * and dnd-kit drag overlays—and manages their Glasswork SVG rim lenses.
- * Automatically pauses, disconnects observation, and cleans up all lenses when
- * `prefers-reduced-transparency: reduce` or `forced-colors: active` is active
- * or toggled on.
+ * The app controls transparency independently of the OS. Only forced colors
+ * pause observation and release active lenses.
  */
 export function createGlassworkLensManager(
   options: GlassworkLensManagerOptions = {},
@@ -139,20 +138,12 @@ export function createGlassworkLensManager(
   const handles = new Map<HTMLElement, LiquidGlassHandle>();
   let destroyed = false;
 
-  const reducedTransparencyQuery: MediaQueryList | null =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-reduced-transparency: reduce)")
-      : null;
-
   const forcedColorsQuery: MediaQueryList | null =
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(forced-colors: active)")
       : null;
 
-  const isPausedByMedia = (): boolean =>
-    Boolean(reducedTransparencyQuery?.matches || forcedColorsQuery?.matches);
-
-  let paused = isPausedByMedia();
+  let paused = forcedColorsQuery?.matches ?? false;
   let observing = false;
 
   const observeOptions: MutationObserverInit = {
@@ -277,7 +268,7 @@ export function createGlassworkLensManager(
 
   const handleMediaChange = () => {
     if (destroyed) return;
-    const nextPaused = isPausedByMedia();
+    const nextPaused = forcedColorsQuery?.matches ?? false;
     if (nextPaused === paused) return;
     paused = nextPaused;
     if (paused) {
@@ -289,16 +280,10 @@ export function createGlassworkLensManager(
     }
   };
 
-  const mediaQueries = [reducedTransparencyQuery, forcedColorsQuery].filter(
-    (mq): mq is MediaQueryList => mq !== null,
-  );
-
-  for (const mq of mediaQueries) {
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", handleMediaChange);
-    } else if (typeof mq.addListener === "function") {
-      mq.addListener(handleMediaChange);
-    }
+  if (typeof forcedColorsQuery?.addEventListener === "function") {
+    forcedColorsQuery.addEventListener("change", handleMediaChange);
+  } else {
+    forcedColorsQuery?.addListener?.(handleMediaChange);
   }
 
   if (!paused) {
@@ -310,12 +295,10 @@ export function createGlassworkLensManager(
     if (destroyed) return;
     destroyed = true;
     stopObserving();
-    for (const mq of mediaQueries) {
-      if (typeof mq.removeEventListener === "function") {
-        mq.removeEventListener("change", handleMediaChange);
-      } else if (typeof mq.removeListener === "function") {
-        mq.removeListener(handleMediaChange);
-      }
+    if (typeof forcedColorsQuery?.removeEventListener === "function") {
+      forcedColorsQuery.removeEventListener("change", handleMediaChange);
+    } else {
+      forcedColorsQuery?.removeListener?.(handleMediaChange);
     }
     detachAll();
   }

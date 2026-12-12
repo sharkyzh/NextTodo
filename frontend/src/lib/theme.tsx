@@ -15,6 +15,7 @@ import {
   type ThemeMode,
   type ThemePalette,
 } from "@contracts/api";
+import { createGlassworkLensManager } from "./glasswork";
 
 export {
   DEFAULT_THEME_MODE,
@@ -151,6 +152,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       // ignore storage errors
     }
   }, [palette, liquidGlassEnabled]);
+
+  useEffect(() => {
+    if (!liquidGlassEnabled) return;
+    const lenses = createGlassworkLensManager();
+    return () => lenses.destroy();
+  }, [liquidGlassEnabled]);
 
   const setTheme = useCallback((next: ThemeMode) => {
     const normalized = isThemeMode(next) ? next : DEFAULT_THEME_MODE;

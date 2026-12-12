@@ -867,10 +867,11 @@ describe("Liquid Glass appearance setting", () => {
     ).not.toBeNull();
   });
 
-  it("loads the glass stylesheet and disables blur for reduced transparency and forced colors", () => {
+  it("keeps blur independent of OS transparency and disables it for forced colors", () => {
     expect(indexCss).toContain('@import "./styles/liquid-glass.css"');
+    expect(liquidGlassCss).not.toContain("prefers-reduced-transparency");
     expect(liquidGlassCss).toMatch(
-      /@media \(prefers-reduced-transparency: reduce\), \(forced-colors: active\) \{[^}]*--glass-filter: none;/,
+      /@media \(forced-colors: active\) \{[^}]*--glass-filter: none;/,
     );
   });
 

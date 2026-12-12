@@ -435,6 +435,8 @@ export const en: TranslationDictionary = {
   "settings.liquidGlass": "Liquid Glass",
   "settings.liquidGlassDescription":
     "Add translucency to the sidebar, header, and dialogs using your current colors.",
+  "settings.liquidGlassRestricted":
+    "Your system or browser limits transparency. Backgrounds will appear opaque.",
   "settings.languageDesc.zhCN": "Simplified Chinese",
   "settings.languageDesc.en": "English",
   "settings.prefs.title": "Workspace preferences",

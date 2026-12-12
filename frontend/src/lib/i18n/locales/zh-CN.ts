@@ -409,6 +409,7 @@ export const zhCN = {
   "settings.paletteScope": "显示模式、主题配色和液态玻璃设置会随账号同步。",
   "settings.liquidGlass": "液态玻璃",
   "settings.liquidGlassDescription": "为侧栏、顶栏和弹窗等界面添加半透明效果，沿用当前配色。",
+  "settings.liquidGlassRestricted": "当前系统或浏览器限制了透明效果，界面将使用不透明背景。",
   "settings.languageDesc.zhCN": "简体中文界面",
   "settings.languageDesc.en": "English interface",
   "settings.prefs.title": "工作区偏好",

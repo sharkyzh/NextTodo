@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import indexHtml from "../../index.html?raw";
 import {
   GLASSWORK_LENS_OPTIONS,
@@ -16,7 +16,7 @@ import {
   type LiquidGlassHandle,
   type LiquidGlassOptions,
 } from "@/lib/glasswork";
-import { LIQUID_GLASS_STORAGE_KEY, ThemeProvider } from "@/lib/theme";
+import { ThemeProvider, useTheme } from "@/lib/theme";
 
 const CHROME_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
@@ -1058,7 +1058,7 @@ describe("Glasswork lens math & engine utilities", () => {
     expect(env.revokedUrls).toHaveLength(env.createdUrls.length);
   });
 
-  it("reserves lenses for floating surfaces, tracks portals and drag overlays, and respects reduced transparency", async () => {
+  it("keeps floating lenses and portal tracking active across OS transparency changes", async () => {
     const media = mockLensMediaQueries({
       reducedTransparency: false,
       forcedColors: false,
@@ -1169,38 +1169,37 @@ describe("Glasswork lens math & engine utilities", () => {
     expect(attached.get(dialog)?.destroy).toHaveBeenCalledTimes(1);
     expect(attached.get(toast)?.destroy).toHaveBeenCalledTimes(1);
 
-    // Enabling prefers-reduced-transparency immediately destroys all active lenses
     media.setReducedTransparency(true);
-    expect(manager.paused).toBe(true);
-    expect(manager.activeCount).toBe(0);
-    expect(menu.style.getPropertyValue("--glass-lens")).toBe("");
+    expect(manager.paused).toBe(false);
+    expect(manager.activeCount).toBe(1);
+    expect(menu.style.getPropertyValue("--glass-lens")).toBe("url(#mock-lens)");
 
-    // New portals while reduced-transparency is active do NOT attach lenses
-    const pausedDialog = document.createElement("div");
-    pausedDialog.setAttribute("data-slot", "popover-content");
-    container.append(pausedDialog);
+    const popover = document.createElement("div");
+    popover.setAttribute("data-slot", "popover-content");
+    container.append(popover);
     await flushMicrotasks();
-    expect(manager.activeCount).toBe(0);
+    expect(manager.activeCount).toBe(2);
 
-    // Turning prefers-reduced-transparency off re-attaches to all current surfaces
     media.setReducedTransparency(false);
     expect(manager.paused).toBe(false);
     expect(manager.activeCount).toBe(2);
 
-    // Destroying the manager cleans up every lens and unsubscribes both media listeners
     manager.destroy();
     expect(manager.activeCount).toBe(0);
     expect(media.reducedTransparencyListenerCount()).toBe(0);
     expect(media.forcedColorsListenerCount()).toBe(0);
     expect(menu.style.getPropertyValue("--glass-lens")).toBe("");
-    expect(pausedDialog.style.getPropertyValue("--glass-lens")).toBe("");
+    expect(popover.style.getPropertyValue("--glass-lens")).toBe("");
 
     media.restore();
   });
 
-  it("starts paused without attaching lenses when prefers-reduced-transparency is already active", () => {
+  it("attaches lenses on startup even when the OS reduces transparency", () => {
     const media = mockLensMediaQueries({ reducedTransparency: true });
-    const createLens = vi.fn();
+    const destroy = vi.fn();
+    const createLens = vi.fn(() => ({
+      supported: true, bezel: 20, update: vi.fn(), refresh: vi.fn(), destroy,
+    }));
 
     const container = document.createElement("div");
     const menu = document.createElement("div");
@@ -1213,11 +1212,12 @@ describe("Glasswork lens math & engine utilities", () => {
       createLens,
     });
 
-    expect(manager.paused).toBe(true);
-    expect(manager.activeCount).toBe(0);
-    expect(createLens).not.toHaveBeenCalled();
+    expect(manager.paused).toBe(false);
+    expect(manager.activeCount).toBe(1);
+    expect(createLens).toHaveBeenCalledTimes(1);
 
     manager.destroy();
+    expect(destroy).toHaveBeenCalledTimes(1);
     expect(media.reducedTransparencyListenerCount()).toBe(0);
     expect(media.forcedColorsListenerCount()).toBe(0);
     media.restore();
@@ -1285,14 +1285,9 @@ describe("Glasswork lens math & engine utilities", () => {
     await flushMicrotasks();
     expect(manager.activeCount).toBe(0);
 
-    // 4. Both forced-colors AND reduced-transparency active -> stays paused until BOTH are false
+    // 4. Leaving forced colors resumes lenses even if OS transparency stays off.
     media.setReducedTransparency(true);
     media.setForcedColors(false);
-    expect(manager.paused).toBe(true);
-    expect(manager.activeCount).toBe(0);
-    expect(observeSpy).toHaveBeenCalledTimes(1);
-
-    media.setReducedTransparency(false);
     expect(manager.paused).toBe(false);
     expect(observeSpy).toHaveBeenCalledTimes(2);
     expect(manager.activeCount).toBe(2);
@@ -1305,25 +1300,39 @@ describe("Glasswork lens math & engine utilities", () => {
     media.restore();
   });
 
-  it("does not mount the Glasswork engine when the appearance setting enables the theme", async () => {
+  it("attaches and releases floating lenses when the appearance setting changes", async () => {
     expect(indexHtml).not.toContain("dataset.engine");
     const env = setupChromiumEnvironment();
     const frames = createFrameQueue();
-    window.localStorage.setItem(LIQUID_GLASS_STORAGE_KEY, "true");
+    function Toggle() {
+      const { liquidGlassEnabled, setLiquidGlass } = useTheme();
+      return <button onClick={() => setLiquidGlass(!liquidGlassEnabled)}>Toggle</button>;
+    }
 
-    const { container } = render(
+    const { container, getByRole } = render(
       <ThemeProvider>
+        <Toggle />
         <div data-slot="dropdown-menu-content" />
       </ThemeProvider>,
     );
+    const menu = container.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]')!;
+    setElementBox(menu, 200, 160);
+    const toggle = getByRole("button");
+    expect(frames.pendingCount()).toBe(0);
 
+    fireEvent.click(toggle);
     frames.flushNext();
     await flushMicrotasks();
 
     expect(document.documentElement).toHaveAttribute("data-liquid-glass");
-    expect(container.firstElementChild).not.toHaveAttribute("style");
+    expect(menu.style.getPropertyValue("--glass-lens")).toMatch(/^url\(#liquid-glass-lens-/);
+    expect(document.body.querySelectorAll('svg[data-glasswork-lens="true"]')).toHaveLength(1);
+
+    fireEvent.click(toggle);
+    expect(document.documentElement).not.toHaveAttribute("data-liquid-glass");
+    expect(menu.style.getPropertyValue("--glass-lens")).toBe("");
     expect(document.body.querySelector('svg[data-glasswork-lens="true"]')).toBeNull();
-    expect(env.createdUrls).toHaveLength(0);
+    expect(env.revokedUrls).toEqual(env.createdUrls);
     expect(frames.pendingCount()).toBe(0);
   });
 
