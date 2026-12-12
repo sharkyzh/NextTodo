@@ -86,6 +86,19 @@ type CommandPaletteProps = {
   onOpenNotifications: () => void;
 } & CommandPaletteLiquidGlassProps;
 
+function highlightMatch(title: string, query: string) {
+  if (!query) return title;
+  const index = title.toLowerCase().indexOf(query.toLowerCase());
+  if (index < 0) return title;
+  return (
+    <>
+      {title.slice(0, index)}
+      <mark className="rounded-sm bg-primary/15 text-primary">{title.slice(index, index + query.length)}</mark>
+      {title.slice(index + query.length)}
+    </>
+  );
+}
+
 type PaletteSection = "tasks" | "navigate" | "actions";
 
 interface PaletteItem {
@@ -163,6 +176,7 @@ export function CommandPalette({
   const [searching, setSearching] = useState(false);
   const [selectedValue, setSelectedValue] = useState("");
   const isComposingRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const pendingFocusHandoffRef = useRef<
@@ -250,11 +264,11 @@ export function CommandPalette({
         id: `task-${task.id}`,
         section: "tasks",
         title: task.title,
-        subtitle: task.dueAt
-          ? t("palette.duePrefix", {
-              date: formatDueDate(task.dueAt, undefined, locale),
-            })
-          : getStatusMeta(task.status, locale).label,
+        subtitle: [
+          getStatusMeta(task.status, locale).label,
+          task.dueAt && t("palette.duePrefix", { date: formatDueDate(task.dueAt, undefined, locale) }),
+          task.projectId ? projects.find((project) => project.id === task.projectId)?.name : getSmartViewMeta("inbox", locale).label,
+        ].filter(Boolean).join(" · "),
         completed: task.status === "done",
         icon: CheckCircle2,
         onRun: () => {
@@ -560,6 +574,7 @@ export function CommandPalette({
         label={t("palette.dialogAria")}
       >
         <CommandInput
+          ref={inputRef}
           autoFocus
           value={query}
           onValueChange={setQuery}
@@ -590,10 +605,19 @@ export function CommandPalette({
 
         <CommandList>
           {items.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+            <div className="break-words px-4 py-8 text-center text-xs text-muted-foreground">
               {isSearchPending
                 ? t("palette.searching")
                 : t("palette.noMatches", { query })}
+              {!isSearchPending && (
+                <Button type="button" variant="outline" size="sm" className="mx-auto mt-3 flex max-md:h-11"
+                  onClick={() => {
+                    setQuery("");
+                    inputRef.current?.focus();
+                  }}>
+                  {t("palette.clearSearch")}
+                </Button>
+              )}
             </div>
           ) : (
             sections.map((section) => {
@@ -611,6 +635,9 @@ export function CommandPalette({
                       <CommandItem
                         key={item.id}
                         value={item.id}
+                        aria-label={item.title}
+                        aria-description={item.subtitle}
+                        className="max-md:min-h-11"
                         onSelect={item.onRun}
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
@@ -629,17 +656,16 @@ export function CommandPalette({
                               )}
                             />
                           )}
-                          <span
-                            className={cn(
-                              "truncate font-medium",
-                              item.completed &&
-                                "text-muted-foreground line-through",
+                          <span className="flex min-w-0 flex-col gap-0.5">
+                            <span className={cn("truncate font-medium", item.completed && "text-muted-foreground line-through")}>
+                              {highlightMatch(item.title, trimmedQuery)}
+                            </span>
+                            {item.section === "tasks" && (
+                              <span className="truncate text-xs text-muted-foreground">{item.subtitle}</span>
                             )}
-                          >
-                            {item.title}
                           </span>
                         </span>
-                        {item.subtitle && (
+                        {item.section !== "tasks" && item.subtitle && (
                           <CommandShortcut>{item.subtitle}</CommandShortcut>
                         )}
                       </CommandItem>
@@ -651,7 +677,7 @@ export function CommandPalette({
           )}
         </CommandList>
 
-        <div className="flex items-center justify-between border-t border-border bg-sidebar px-4 py-2 text-[10px] text-muted-foreground">
+        <div className="hidden items-center justify-between border-t border-border bg-sidebar px-4 py-2 text-[11px] text-muted-foreground md:flex">
           <span>{t("palette.footerNav")}</span>
           <span>{t("palette.footerEsc")}</span>
         </div>

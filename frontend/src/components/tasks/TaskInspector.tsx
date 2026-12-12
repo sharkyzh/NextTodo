@@ -50,6 +50,7 @@ import {
   Bell,
   Calendar,
   Check,
+  Ellipsis,
   Eye,
   FileEdit,
   GripVertical,
@@ -71,8 +72,13 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/button";
 import { DatePicker, DateTimePicker } from "@/components/ui/date-picker";
@@ -107,7 +113,7 @@ import { TaskAttachments } from "./TaskAttachments";
 export type { TaskDetailsPlacement, TaskDetailsWidth };
 
 const TASK_DETAILS_MAX_WIDTH = {
-  center: { standard: "max-w-xl", wide: "max-w-3xl" },
+  center: { standard: "max-w-xl", wide: "max-w-3xl lg:max-w-5xl" },
   right: { standard: "max-w-lg", wide: "max-w-2xl" },
 } as const;
 
@@ -124,7 +130,7 @@ interface TaskInspectorProps {
   tags: TagDto[];
   members: WorkspaceMemberDto[];
   onClose: () => void;
-  onPatchTask: (taskId: string, patch: UpdateTaskRequest) => Promise<void>;
+  onPatchTask: (taskId: string, patch: UpdateTaskRequest) => Promise<boolean | void>;
   onArchiveTask?: (taskId: string) => Promise<void>;
   onSnoozeTask: (taskId: string, minutes: number) => Promise<void>;
   onDeleteTask: (taskId: string) => Promise<void>;
@@ -204,7 +210,7 @@ export function TaskInspector({
   tags,
   members,
   onClose,
-  onPatchTask,
+  onPatchTask: saveTask,
   onArchiveTask,
   onSnoozeTask,
   onDeleteTask,
@@ -234,6 +240,25 @@ export function TaskInspector({
   const [isSavingSubtaskOrder, setIsSavingSubtaskOrder] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const [saveState, setSaveState] = useState<"saving" | "saved" | "saveFailed" | null>(null);
+  const pendingSaves = useRef(0);
+  const saveFailed = useRef(false);
+
+  async function onPatchTask(id: string, patch: UpdateTaskRequest) {
+    if (!pendingSaves.current) saveFailed.current = false;
+    pendingSaves.current++;
+    setSaveState("saving");
+    try {
+      if (await saveTask(id, patch) === false) saveFailed.current = true;
+    } catch {
+      saveFailed.current = true;
+    } finally {
+      if (--pendingSaves.current === 0) {
+        setSaveState(saveFailed.current ? "saveFailed" : "saved");
+      }
+    }
+  }
   const draggingSubtaskRef = useRef(false);
   const editingSubtaskIdRef = useRef<string | null>(null);
   editingSubtaskIdRef.current = editingSubtaskId;
@@ -497,10 +522,16 @@ export function TaskInspector({
     closeButtonRef.current?.focus({ preventScroll: true });
   };
 
+  const split = placement === "center" && width === "wide";
+  const dirty = titleDraft !== task.title || descDraft !== task.description ||
+    recurrenceIntervalDraft !== String(task.recurrenceInterval || 1);
+  const feedback = saveState === "saving" || saveState === "saveFailed"
+    ? saveState : dirty ? "unsaved" : saveState;
+
   const innerBody = (
     <>
       {/* Inspector Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
+      <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11">
         <Button
           type="button"
           variant={isDone ? "secondary" : "outline"}
@@ -556,8 +587,7 @@ export function TaskInspector({
       </div>
 
       {/* Scrollable body */}
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
-        {/* Editable Title */}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
         <div>
           <input
             aria-label={t("inspector.taskTitleAria")}
@@ -572,16 +602,20 @@ export function TaskInspector({
               }
             }}
             className={cn(
-              "w-full bg-transparent text-base font-semibold tracking-tight focus:outline-none",
+              "w-full rounded-md bg-transparent text-lg font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:text-xl",
               isDone ? "text-muted-foreground line-through" : "text-foreground",
             )}
           />
         </div>
-
+        <div className={cn(
+          "grid grid-cols-1 gap-4",
+          split && "lg:grid-cols-[minmax(0,1fr)_21rem] lg:grid-rows-[auto_1fr] lg:gap-x-5",
+        )}>
+        <div className={cn("min-w-0 space-y-3", split && "lg:col-start-2 lg:row-start-1")}>
         {/* Core properties grid */}
         <div
           data-glass-surface="inspector-well"
-          className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-background/70 p-3 text-xs"
+          className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-background/70 p-2.5 text-xs [&>div]:min-w-0"
         >
           <div className="space-y-1">
             <Label
@@ -858,6 +892,9 @@ export function TaskInspector({
           </div>
         </div>
 
+        </div>
+
+        <div className={cn("min-w-0 space-y-4", split && "lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:border-r lg:border-border lg:pr-5")}>
         {/* Markdown Notes */}
         <Tabs
           value={notesTab}
@@ -947,8 +984,6 @@ export function TaskInspector({
           </TabsContent>
         </Tabs>
 
-        <TaskAttachments key={`${task.workspaceId}/${task.id}`} workspaceId={task.workspaceId} taskId={task.id} canManage={canDelete} />
-
         {/* Subtasks Checklist */}
         <div>
           <div className="mb-2 flex items-center justify-between">
@@ -967,7 +1002,9 @@ export function TaskInspector({
           </div>
 
           {sortedSubtasks.length > 0 && (
-            <div className="mb-2.5 h-1 w-full overflow-hidden rounded-full bg-accent">
+            <div role="progressbar" aria-label={t("inspector.subtasks")} aria-valuenow={completedSubtaskCount}
+              aria-valuemin={0} aria-valuemax={sortedSubtasks.length}
+              className="mb-2.5 h-1.5 w-full overflow-hidden rounded-full bg-accent">
               <div
                 className="h-full rounded-full bg-primary transition-all duration-200"
                 style={{
@@ -1147,7 +1184,10 @@ export function TaskInspector({
           </form>
         </div>
 
-        <section aria-labelledby="inspector-schedule" className="space-y-2 border-t border-border pt-4">
+        <TaskAttachments key={`${task.workspaceId}/${task.id}`} workspaceId={task.workspaceId} taskId={task.id} canManage={canDelete} />
+        </div>
+
+        <section aria-labelledby="inspector-schedule" className="min-w-0 space-y-2 border-t border-border pt-4">
           <h3 id="inspector-schedule" className="text-sm font-semibold text-foreground">
             {t("inspector.schedule")}
           </h3>
@@ -1356,13 +1396,14 @@ export function TaskInspector({
             )}
           </div>
         </section>
+        </div>
       </div>
 
       {/* Footer: timestamps & role-aware delete */}
-      <div className="shrink-0 border-t border-border bg-background/70 px-5 py-3">
+      <div className="shrink-0 border-t border-border bg-background/70 px-5 py-1.5">
         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <span className="tabular-nums">
-            {t("inspector.updatedAt", {
+          <span aria-live="polite" aria-atomic="true" className={cn("tabular-nums", feedback === "saveFailed" && "text-destructive")}>
+            {feedback ? t(`inspector.${feedback}`) : t("inspector.updatedAt", {
               time: formatDateTimeShort(task.updatedAt, locale),
             })}
           </span>
@@ -1372,23 +1413,25 @@ export function TaskInspector({
               open={deleteDialogOpen}
               onOpenChange={setDeleteDialogOpen}
             >
-              <AlertDialogTrigger asChild>
-                <Button
-                  type="button"
-                  variant="destructive-ghost"
-                  size="sm"
-                  data-testid="delete-task-button"
-                  disabled={busyAction === "delete"}
-                >
-                  {busyAction === "delete" ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Trash2 className="h-3.5 w-3.5" />
-                  )}
-                  {t("inspector.deleteTask")}
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button ref={moreButtonRef} type="button" variant="ghost" size="icon-sm"
+                    className="max-md:size-11" aria-label={t("taskList.actionsAria", { title: task.title })}
+                    disabled={busyAction === "delete"}>
+                    {busyAction === "delete" ? <Loader2 className="size-4 animate-spin" /> : <Ellipsis className="size-4" />}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem variant="destructive" onSelect={() => setDeleteDialogOpen(true)}>
+                    <Trash2 className="size-4" />
+                    {t("inspector.deleteTask")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <AlertDialogContent onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                moreButtonRef.current?.focus();
+              }}>
                 <AlertDialogHeader>
                   <AlertDialogTitle>
                     {t("inspector.deleteDialogTitle")}
@@ -1471,7 +1514,7 @@ export function TaskInspector({
         onOpenAutoFocus={handleOpenAutoFocus}
         onEscapeKeyDown={handleEscapeKeyDown}
         className={cn(
-          "flex max-h-[calc(100vh-1.5rem)] min-h-0 flex-col gap-0 overflow-hidden p-0 sm:max-h-[calc(100vh-3rem)]",
+          "flex max-h-[calc(100dvh-1rem)] min-h-0 flex-col gap-0 overflow-hidden p-0 max-sm:w-[calc(100%-1rem)] sm:max-h-[calc(100dvh-3rem)]",
           TASK_DETAILS_MAX_WIDTH.center[width],
         )}
       >

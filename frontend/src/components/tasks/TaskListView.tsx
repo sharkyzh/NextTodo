@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties, type Ref } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type Ref } from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -87,6 +87,7 @@ interface TaskListViewProps {
   onArchiveTask?: (taskId: string) => void;
   onReorderTasks: (req: ReorderTasksRequest, optimisticTasks: TaskDto[]) => void;
   onResetFilters: () => void;
+  onAddTask?: () => void;
 }
 
 export function computeSameStatusListReorder(
@@ -198,7 +199,7 @@ function TaskRowView({
       data-glass-surface="task-row"
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "group relative flex items-start border transition-all max-md:gap-1 max-md:px-1.5 max-md:py-1.5",
+        "group relative flex items-start border transition-colors max-md:gap-0.5 max-md:px-1 max-md:py-1.5",
         dragHandle && "max-md:min-h-20",
         isCompact
           ? "gap-1.5 rounded-lg px-2 py-1.5"
@@ -261,18 +262,18 @@ function TaskRowView({
       >
         <span
           className={cn(
-            "col-start-1 row-start-1 min-w-0 font-semibold transition-colors max-md:line-clamp-2 max-md:break-words md:truncate",
+            "col-start-1 row-start-1 min-w-0 font-semibold transition-colors max-md:col-span-2 max-md:line-clamp-2 max-md:break-words md:truncate",
             isCompact ? "text-[13px] leading-snug" : "text-sm leading-snug",
             isDone ? "text-muted-foreground line-through" : "text-foreground",
           )}
         >
-          {task.title}
+          <span title={task.title}>{task.title}</span>
         </span>
 
         {task.assignee && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="col-start-2 row-start-1 row-end-3 inline-flex size-7 items-center justify-center self-center">
+              <span className="col-start-2 row-start-2 inline-flex size-6 items-center justify-center self-center md:row-start-1 md:row-end-3 md:size-7">
                 <Avatar
                   name={task.assignee.displayName}
                   color={task.assignee.avatarColor}
@@ -323,7 +324,9 @@ function TaskRowView({
               variant="secondary"
               className={cn(
                 "rounded px-1.5 py-0 text-[11px] font-medium",
-                priorityInfo.badgeClass,
+                task.priority === "high" || task.priority === "urgent"
+                  ? priorityInfo.badgeClass
+                  : "bg-transparent px-0 text-muted-foreground",
               )}
             >
               <span
@@ -440,13 +443,15 @@ function TaskRowView({
             size="sm"
             className={cn(
               "shrink-0 self-center shadow-none",
-              "group-data-[grouped]/list:border-transparent group-data-[grouped]/list:bg-transparent group-data-[grouped]/list:text-muted-foreground",
+              "md:group-data-[grouped]/list:size-8 group-data-[grouped]/list:justify-center group-data-[grouped]/list:border-transparent group-data-[grouped]/list:bg-transparent group-data-[grouped]/list:p-0 group-data-[grouped]/list:[&>svg]:hidden",
               "hover:bg-accent! focus-visible:bg-accent! data-[state=open]:bg-accent!",
               "max-md:size-11 max-md:justify-center max-md:border-transparent max-md:bg-transparent max-md:p-0 max-md:[&>span]:flex-none max-md:[&>svg]:hidden",
             )}
           >
-            <Ellipsis className="size-4 text-text-secondary md:hidden" aria-hidden="true" />
-            <span className="max-md:sr-only">
+            <span className="hidden text-text-secondary group-data-[grouped]/list:inline-flex max-md:inline-flex">
+              <Ellipsis className="size-4" aria-hidden="true" />
+            </span>
+            <span className="group-data-[grouped]/list:sr-only max-md:sr-only">
               <SelectValue />
             </span>
           </SelectTrigger>
@@ -533,8 +538,30 @@ export function TaskListView({
   onArchiveTask,
   onReorderTasks,
   onResetFilters,
+  onAddTask,
 }: TaskListViewProps) {
   const { locale, t } = useI18n();
+  const listRef = useRef<HTMLDivElement>(null);
+  const rowPositions = useRef(new Map<Element, number>());
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const before = rowPositions.current;
+    const after = new Map<Element, number>();
+    rowPositions.current = after;
+    if (!list || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    // Animate retained rows closing a gap without overriding dnd-kit's transform.
+    for (const row of list.querySelectorAll<HTMLElement>('[data-glass-surface="task-row"]')) {
+      after.set(row, row.offsetTop);
+    }
+    if (after.size >= before.size) return;
+    after.forEach((top, row) => {
+      const previous = before.get(row);
+      if (previous === undefined || previous === top) return;
+      row.animate?.([{ translate: `0 ${previous - top}px` }, { translate: "0 0" }],
+        { duration: 190, easing: "ease-out" });
+    });
+  }, [tasks, loading, density]);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, {
@@ -654,7 +681,9 @@ export function TaskListView({
                 ? t("taskList.emptyCompletedTitle")
                 : isInboxView
                   ? t("taskList.emptyInboxTitle")
-                  : t("taskList.emptyDefaultTitle")}
+                  : navigation.kind === "view" && navigation.view === "today"
+                    ? t("taskList.emptyTodayTitle")
+                    : t("taskList.emptyDefaultTitle")}
         </h3>
         <p className="mt-1 max-w-xs text-xs text-muted-foreground">
           {hasActiveFilters
@@ -663,8 +692,13 @@ export function TaskListView({
               ? t("taskList.emptyArchivedDesc")
               : isCompletedView
                 ? t("taskList.emptyCompletedDesc")
-                : t("taskList.emptyDefaultDesc")}
+                : isInboxView ? t("taskList.emptyInboxDesc") : t("taskList.emptyDefaultDesc")}
         </p>
+        {!hasActiveFilters && !isCompletedView && !isArchivedView && onAddTask && (
+          <Button variant="outline" size="sm" onClick={onAddTask} className="mt-3 max-md:h-11">
+            {t("kanban.addTask")}
+          </Button>
+        )}
         {hasActiveFilters && (
           <Button
             variant="outline"
@@ -685,8 +719,9 @@ export function TaskListView({
   if (isChronologicalView) {
     return (
       <div
+        ref={listRef}
         data-density={density}
-        className={cn(isCompact ? "space-y-1 pb-6" : "space-y-1.5 pb-8")}
+        className={cn("relative", isCompact ? "space-y-1 pb-6" : "space-y-1.5 pb-8")}
       >
         {tasks.map((task) => (
           <TaskRowView
@@ -712,9 +747,10 @@ export function TaskListView({
 
   return (
     <div
+      ref={listRef}
       data-density={density}
       data-grouped={showGroupHeaders || undefined}
-      className={cn("group/list", isCompact ? "space-y-2.5 pb-6" : "space-y-4 pb-8")}
+      className={cn("group/list relative", isCompact ? "space-y-2.5 pb-6" : "space-y-4 pb-8")}
     >
       {statusGroups.map((group) => {
         const isGroupSortable = group.status !== "done";

@@ -216,7 +216,7 @@ export function Sidebar({
     >
       {/* Workspace switcher header */}
       <div className="px-3 pt-3 pb-2">
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -388,7 +388,7 @@ export function Sidebar({
             <span>{t("sidebar.searchTasks")}</span>
           </span>
           <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground">
-            ⌘K
+            {/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
           </kbd>
         </Button>
       </div>
@@ -441,9 +441,9 @@ export function Sidebar({
                     <Badge
                       variant="destructive"
                       title={t("sidebar.overdueCount", { count: overdueCount })}
-                      className="px-1.5 py-0 text-[10px] font-semibold"
+                      className="px-1.5 py-0 text-[11px] font-medium"
                     >
-                      {overdueCount}
+                      {t("sidebar.overdueCount", { count: overdueCount })}
                     </Badge>
                   )}
                   {count !== null && count > 0 && (
@@ -509,7 +509,7 @@ export function Sidebar({
         {/* Projects */}
         <div className="mt-5">
           <div className="mb-1.5 flex items-center justify-between px-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-xs font-medium tracking-wide text-muted-foreground">
               {t("sidebar.projects")}
             </span>
             {isAdmin && (
@@ -705,7 +705,7 @@ export function Sidebar({
         {/* Tags */}
         <div className="mt-5 pb-3">
           <div className="mb-1.5 flex items-center justify-between px-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-xs font-medium tracking-wide text-muted-foreground">
               {t("sidebar.tags")}
             </span>
             {isAdmin && (
@@ -743,7 +743,7 @@ export function Sidebar({
                       "group gap-0 p-0 text-[11px] font-normal",
                       active
                         ? "border-primary font-medium"
-                        : "hover:border-input",
+                        : "border-transparent bg-card/40 hover:border-input hover:bg-card",
                     )}
                   >
                     <button
@@ -809,7 +809,7 @@ export function Sidebar({
                   name: user.displayName,
                 })}
                 className={cn(
-                  "flex h-9 min-w-0 items-center gap-2 rounded-lg px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent data-[state=open]:bg-accent",
+                  "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent data-[state=open]:bg-accent max-lg:h-11",
                   settingsPageOpen && "bg-active-surface",
                 )}
               >

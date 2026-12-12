@@ -26,15 +26,15 @@
 
 .dark {
   --text-primary: #f3f4f6;
-  --text-secondary: #a1a9b8;
-  --text-muted: #98a2b0;
-  --task-check: #78859b;
+  --text-secondary: #bac4d4;
+  --text-muted: #a8b3c4;
+  --task-check: #8d9ab1;
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.14);
   --destructive-foreground: #0d0f12;
   --success: #4ade80;
   --warning: #fbbf24;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.22);
   --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.03);
   --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05);
   color-scheme: dark;
@@ -262,12 +262,22 @@
   .task-list-width { max-width: 1160px; }
 }
 
+@media (min-width: 48rem) {
+  [data-glass-surface="header"] :is([data-slot="select-trigger"], [data-glass-surface="segmented"]) {
+    height: 2rem;
+  }
+
+  [data-glass-surface="header"] [data-glass-surface="segmented"] button {
+    height: 100%;
+  }
+}
+
 [data-glass-surface="header"] [data-slot="select-trigger"]:not(:focus-visible) {
   box-shadow: none;
 }
 
 [data-glass-surface="header"] [data-filter-active] {
-  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+  border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
   color: var(--primary);
   background-color: var(--bg-active);
 }
@@ -340,7 +350,7 @@
 }
 
 .animate-check-pop {
-  animation: nt-check-pop 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: nt-check-pop 170ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animate-fade-up {
@@ -352,6 +362,14 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  :where([data-glass-surface="task-row"], [data-glass-surface="kanban-card"]:not([data-drag-overlay])) {
+    animation: nt-fade-up 180ms ease-out;
+  }
+
+  :where(button, input, textarea, [role="button"]).transition-colors {
+    transition-duration: 120ms;
+  }
+
   @keyframes nt-slide-in-right {
     from {
       transform: translateX(100%);
@@ -363,6 +381,15 @@
 
   .animate-slide-in-right {
     animation: nt-slide-in-right 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

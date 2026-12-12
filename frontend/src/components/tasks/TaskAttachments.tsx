@@ -182,7 +182,7 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
         {canManage && (
           <>
             <input ref={fileInput} type="file" hidden multiple aria-label={t("attachments.upload")} onChange={(event) => void uploadSelected(event)} />
-            <Button type="button" variant="outline" size="xs" disabled={loading || !!loadError || !!uploadProgress || items.length >= maxAttachments} onClick={() => fileInput.current?.click()}>
+            <Button type="button" variant="outline" size="xs" className="max-md:h-11" title={t("attachments.limits")} aria-describedby={`${headingId}-limits`} disabled={loading || !!loadError || !!uploadProgress || items.length >= maxAttachments} onClick={() => fileInput.current?.click()}>
               <Upload aria-hidden="true" className="size-3.5" />
               {t("attachments.upload")}
             </Button>
@@ -200,8 +200,14 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
           }}>{t("common.retry")}</Button>
         </div>
       )}
-      {!loading && !loadError && items.length === 0 && <p className="text-xs text-muted-foreground">{t("attachments.empty")}</p>}
-      {canManage && !loading && !loadError && <p className="text-xs text-muted-foreground">{t("attachments.limits")}</p>}
+      {!loading && !loadError && items.length === 0 && (
+        <p className={canManage ? "sr-only" : "text-xs text-muted-foreground"}>{t("attachments.empty")}</p>
+      )}
+      {canManage && (
+        <p id={`${headingId}-limits`} className={items.length ? "text-xs text-muted-foreground" : "sr-only"}>
+          {t("attachments.limits")}
+        </p>
+      )}
       {uploadProgress && <p className="text-xs text-muted-foreground" role="status">{t("attachments.progress", uploadProgress)}</p>}
       {uploadFailures.length > 0 && (
         <ul role="alert" className="space-y-1 text-xs text-destructive">

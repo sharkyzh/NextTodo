@@ -206,7 +206,7 @@ export function WorkspaceHeader({
               <h1 className="truncate text-xl font-semibold tracking-tight text-foreground md:text-[22px]">
                 {title}
               </h1>
-              <Badge variant="muted" className="tabular-nums text-[11px]">
+              <Badge variant="muted" className="min-w-6 justify-center bg-brand-soft text-xs tabular-nums text-primary">
                 {taskCount}
               </Badge>
             </div>
@@ -288,6 +288,7 @@ export function WorkspaceHeader({
           <Button
             type="button"
             variant={hasActiveFilters ? "secondary" : "outline"}
+            data-filter-active={hasActiveFilters || undefined}
             aria-expanded={filtersOpen}
             aria-controls={filtersId}
             onClick={() => setFiltersOpen(!filtersOpen)}
@@ -350,9 +351,9 @@ export function WorkspaceHeader({
             size="sm"
             aria-label={t("header.filterAssigneeAria")}
             data-filter-active={(!isMine && filters.assigneeId) || undefined}
-            className="min-w-[116px] max-w-[180px] text-text-secondary"
+            className="max-w-[180px] text-text-secondary"
           >
-            <SelectValue />
+            <SelectValue>{filters.assigneeId ? undefined : t("inspector.assignee")}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={ALL_SENTINEL}>
@@ -396,9 +397,9 @@ export function WorkspaceHeader({
             size="sm"
             aria-label={t("header.filterPriorityAria")}
             data-filter-active={filters.priority || undefined}
-            className="min-w-[112px] text-text-secondary"
+            className="text-text-secondary"
           >
-            <SelectValue />
+            <SelectValue>{filters.priority ? undefined : t("inspector.priority")}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={ALL_SENTINEL}>
@@ -432,7 +433,7 @@ export function WorkspaceHeader({
               size="sm"
               aria-label={t("header.filterStatusAria")}
               data-filter-active={filters.status || undefined}
-              className="min-w-[104px] text-text-secondary"
+              className="text-text-secondary"
             >
               <SelectValue />
             </SelectTrigger>
@@ -484,9 +485,9 @@ export function WorkspaceHeader({
             size="sm"
             aria-label={t("header.filterTagAria")}
             data-filter-active={filters.tagId || undefined}
-            className="min-w-[104px] max-w-[170px] text-text-secondary"
+            className="max-w-[170px] text-text-secondary"
           >
-            <SelectValue />
+            <SelectValue>{filters.tagId ? undefined : t("inspector.tags")}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={ALL_SENTINEL}>{t("header.tagAll")}</SelectItem>

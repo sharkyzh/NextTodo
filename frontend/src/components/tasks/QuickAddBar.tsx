@@ -13,7 +13,7 @@ import type {
   TaskStatus,
   WorkspaceMemberDto,
 } from "@contracts/api";
-import { Flag, Folder, Loader2, Plus, User } from "lucide-react";
+import { Flag, Folder, Loader2, Plus, SlidersHorizontal, User } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/button";
 import { DateTimePicker } from "@/components/ui/date-picker";
@@ -82,8 +82,30 @@ export function QuickAddBar({
   const [assigneeId, setAssigneeId] = useState(defaultAssigneeId);
   const [projectId, setProjectId] = useState<string>(defaultProjectId);
   const [expanded, setExpanded] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const isComposingRef = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (!expanded || title || onCancel) return;
+    let startedOutside = false;
+    const trackPointer = (event: PointerEvent) => {
+      const target = event.target;
+      // A select may move focus and retarget the click after pointerdown.
+      startedOutside = target instanceof Element && !formRef.current?.contains(target) &&
+        !target.closest('[data-slot="popover-content"], [data-slot="select-content"]');
+    };
+    const collapseOutside = (event: MouseEvent) => {
+      if (startedOutside && event.detail > 0) setExpanded(false);
+    };
+    document.addEventListener("pointerdown", trackPointer, true);
+    document.addEventListener("click", collapseOutside, true);
+    return () => {
+      document.removeEventListener("pointerdown", trackPointer, true);
+      document.removeEventListener("click", collapseOutside, true);
+    };
+  }, [expanded, title, onCancel]);
 
   const duePresets = useMemo(
     () => [
@@ -147,6 +169,7 @@ export function QuickAddBar({
         dueAt,
       });
       setTitle("");
+      setMoreOpen(false);
       setDraftStatus(undefined);
       setPriority("none");
       setAssigneeId(defaultAssigneeId);
@@ -165,6 +188,7 @@ export function QuickAddBar({
 
   return (
     <form
+      ref={formRef}
       data-glass-surface="composer"
       onSubmit={handleSubmit}
       className={cn(
@@ -203,10 +227,14 @@ export function QuickAddBar({
               }
               return;
             }
-            if (e.key === "Escape" && onCancel) {
+            if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
-              onCancel();
+              if (onCancel) onCancel();
+              else {
+                setExpanded(false);
+                e.currentTarget.blur();
+              }
               return;
             }
           }}
@@ -234,14 +262,14 @@ export function QuickAddBar({
         </Button>
       </div>
 
-      {(columnStatus || expanded || title.length > 0) && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-background/60 px-3.5 py-2 text-xs">
+      {(columnStatus || expanded) && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-background/60 px-3.5 py-2 text-xs max-md:gap-1 max-md:px-1.5">
           {!columnStatus && (
             <Select value={status} onValueChange={(next) => setDraftStatus(next as TaskStatus)}>
               <SelectTrigger
                 size="sm"
                 aria-label={t("quickAdd.statusAria")}
-                className="h-7 text-text-secondary"
+                className={cn("h-7 text-text-secondary max-md:order-1 max-md:h-11", !moreOpen && "max-md:hidden")}
               >
                 <SelectValue />
               </SelectTrigger>
@@ -261,9 +289,9 @@ export function QuickAddBar({
             <SelectTrigger
               size="sm"
               aria-label={t("quickAdd.priorityAria")}
-              className="h-7 gap-1.5 text-text-secondary"
+              className="h-7 gap-1.5 text-text-secondary max-md:h-11 max-md:px-2 max-[360px]:[&_svg]:hidden"
             >
-              <Flag className="h-3 w-3 shrink-0 text-muted-foreground" />
+              <Flag className="h-3 w-3 shrink-0 text-muted-foreground max-md:hidden" />
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -287,9 +315,14 @@ export function QuickAddBar({
             placeholder={t("quickAdd.dueNone")}
             ariaLabel={t(columnStatus ? "inspector.dueDate" : "quickAdd.dueAria")}
             disabled={submitting}
-            className="h-7 w-auto max-w-full"
+            className="h-7 w-auto max-w-full max-md:h-11 max-md:px-2 max-[360px]:[&_svg]:hidden"
             presets={duePresets}
           />
+          <Button type="button" variant={moreOpen ? "secondary" : "ghost"} size="icon"
+            aria-label={t("quickAdd.more")} aria-expanded={moreOpen}
+            onClick={() => setMoreOpen(!moreOpen)} className="size-11 md:hidden">
+            <SlidersHorizontal className="size-4" />
+          </Button>
 
           <Select
             value={effectiveAssigneeId || UNASSIGNED_SENTINEL}
@@ -300,7 +333,7 @@ export function QuickAddBar({
             <SelectTrigger
               size="sm"
               aria-label={t("quickAdd.assigneeAria")}
-              className="h-7 max-w-[160px] gap-1.5 text-text-secondary"
+              className={cn("h-7 max-w-[160px] gap-1.5 text-text-secondary max-md:order-1 max-md:h-11", !moreOpen && "max-md:hidden")}
             >
               <User className="h-3 w-3 shrink-0 text-muted-foreground" />
               <SelectValue />
@@ -339,7 +372,7 @@ export function QuickAddBar({
             <SelectTrigger
               size="sm"
               aria-label={t("quickAdd.projectAria")}
-              className="h-7 max-w-[180px] gap-1.5 text-text-secondary"
+              className={cn("h-7 max-w-[180px] gap-1.5 text-text-secondary max-md:order-1 max-md:h-11", !moreOpen && "max-md:hidden")}
             >
               <Folder className="h-3 w-3 shrink-0 text-muted-foreground" />
               <SelectValue />
@@ -372,7 +405,7 @@ export function QuickAddBar({
               variant="ghost"
               size="sm"
               onClick={onCancel}
-              className="ml-auto text-muted-foreground max-md:h-11"
+              className="ml-auto text-muted-foreground max-md:order-2 max-md:h-11"
             >
               {t("common.cancel")}
             </Button>

@@ -186,6 +186,25 @@ describe("shadcn/ui full interactive upgrade", () => {
     vi.restoreAllMocks();
   });
 
+  it("releases the quick add focus on Escape and keeps the draft for the next edit", async () => {
+    const user = userEvent.setup();
+    const create = vi.fn();
+    render(
+      <I18nProvider>
+        <QuickAddBar inputRef={createRef()} navigation={{ kind: "view", view: "today" }}
+          projects={PROJECTS} members={MEMBERS} onCreateTask={create} />
+      </I18nProvider>,
+    );
+    const title = screen.getByRole("textbox", { name: "任务标题" });
+    await user.type(title, "草稿{Escape}v");
+    expect(title).not.toHaveFocus();
+    expect(title).toHaveValue("草稿");
+    expect(screen.queryByRole("combobox", { name: "快速添加优先级" })).toBeNull();
+    await user.click(title);
+    expect(screen.getByRole("combobox", { name: "快速添加优先级" })).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("maps Radix Select sentinel values cleanly across WorkspaceHeader, QuickAddBar, and TaskInspector", async () => {
     const user = userEvent.setup();
     const onChangeFilters = vi.fn();
@@ -493,7 +512,9 @@ describe("shadcn/ui full interactive upgrade", () => {
     ).toBeInTheDocument();
 
     // 1. Open delete AlertDialog -> pressing Escape closes ONLY AlertDialog, leaving TaskInspector open
-    await user.click(screen.getByTestId("delete-task-button"));
+    const more = screen.getByRole("button", { name: /的更多操作$/ });
+    await user.click(more);
+    await user.click(await screen.findByRole("menuitem", { name: "删除任务" }));
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -515,7 +536,8 @@ describe("shadcn/ui full interactive upgrade", () => {
     ).toBeInTheDocument();
 
     // 3. Confirm delete via AlertDialog calls onDeleteTask
-    await user.click(screen.getByTestId("delete-task-button"));
+    await user.click(more);
+    await user.click(await screen.findByRole("menuitem", { name: "删除任务" }));
     await user.click(screen.getByRole("button", { name: "确认删除" }));
     expect(onDeleteTask).toHaveBeenCalledExactlyOnceWith("t-ui-1");
   });

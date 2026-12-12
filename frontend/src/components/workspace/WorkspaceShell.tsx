@@ -1690,8 +1690,25 @@ export function WorkspaceShell({
     [workspaceId, refreshCountsAndProjects, refreshTasks, pushToast],
   );
 
+  const notifyCompletion = useCallback((previous: TaskDto, undo: () => void) => {
+    pushToast({
+      title: tRef.current("workspace.taskCompleted"),
+      description: previous.title,
+      tone: "success",
+      action: {
+        label: tRef.current("workspace.undo"),
+        onClick: () => {
+          if (!isMountedRef.current) return;
+          const current = tasksRef.current.find((task) => task.id === previous.id);
+          if (current && (current.status !== "done" || current.isArchived)) return;
+          undo();
+        },
+      },
+    });
+  }, [pushToast]);
+
   const handlePatchTask = useCallback(
-    async (taskId: string, patch: UpdateTaskRequest, onSaved?: () => void) => {
+    async (taskId: string, patch: UpdateTaskRequest, onSaved?: () => void): Promise<boolean> => {
       const mutationSeq = ++mutationSeqRef.current;
       const previousTasks = tasksRef.current;
       const previousDetached = detachedSelectedTaskRef.current;
@@ -1769,13 +1786,18 @@ export function WorkspaceShell({
 
       try {
         const result = await api.tasks.update(workspaceId, taskId, patch);
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current) return false;
         syncUpdatedTaskLocally(result.task);
         if (result.task.status === "done") playCompletionSound?.();
-        notifyRecurringSpawn(result.spawnedRecurringTask);
+        if (result.spawnedRecurringTask) {
+          notifyRecurringSpawn(result.spawnedRecurringTask);
+        } else if (patch.status === "done" && result.task.status === "done" && previousTask && previousTask.status !== "done") {
+          notifyCompletion(previousTask, () => void handlePatchTask(taskId, { status: previousTask.status }));
+        }
         onSaved?.();
         void refreshCountsAndProjects();
         void refreshTasks({ silent: true });
+        return true;
       } catch (err) {
         rollbackOrRefetch(mutationSeq, previousTasks, previousDetached);
         if (isMountedRef.current) {
@@ -1785,6 +1807,7 @@ export function WorkspaceShell({
             tone: "error",
           });
         }
+        return false;
       }
     },
     [
@@ -1793,6 +1816,7 @@ export function WorkspaceShell({
       workspaceId,
       syncUpdatedTaskLocally,
       notifyRecurringSpawn,
+      notifyCompletion,
       refreshCountsAndProjects,
       refreshTasks,
       rollbackOrRefetch,
@@ -1829,24 +1853,26 @@ export function WorkspaceShell({
       const mutationSeq = ++mutationSeqRef.current;
       const previousTasks = tasksRef.current;
       const previousDetached = detachedSelectedTaskRef.current;
-      const playCompletionSound =
-        req.status === "done" &&
-        previousTasks.some(
-          (task) => task.id === req.movedTaskId && task.status !== "done",
-        )
-          ? prepareTaskCompletionSound(completionSoundEnabledRef)
-          : undefined;
+      const completing = req.status === "done"
+        ? previousTasks.find((task) => task.id === req.movedTaskId && task.status !== "done")
+        : undefined;
+      const playCompletionSound = completing
+        ? prepareTaskCompletionSound(completionSoundEnabledRef)
+        : undefined;
       setTasks(optimisticTasks);
       try {
         const res = await api.tasks.reorder(workspaceId, req);
         if (!isMountedRef.current) return;
         if (
-          playCompletionSound &&
+          completing &&
           res.items.some(
             (task) => task.id === req.movedTaskId && task.status === "done",
           )
         ) {
-          playCompletionSound();
+          playCompletionSound?.();
+          if (!res.spawnedRecurringTask) {
+            notifyCompletion(completing, () => void handlePatchTask(completing.id, { status: completing.status }));
+          }
         }
         notifyRecurringSpawn(res.spawnedRecurringTask);
         void refreshCountsAndProjects();
@@ -1865,6 +1891,8 @@ export function WorkspaceShell({
     [
       workspaceId,
       notifyRecurringSpawn,
+      notifyCompletion,
+      handlePatchTask,
       refreshCountsAndProjects,
       refreshTasks,
       rollbackOrRefetch,
@@ -2761,6 +2789,7 @@ export function WorkspaceShell({
                 )}
 
                 <TaskListView
+                  onAddTask={focusNewTask}
                   tasks={isPersonalView && loadedTaskQuery !== taskQuery ? [] : tasks}
                   projectsById={projectsById}
                   navigation={navigation}

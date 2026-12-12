@@ -1019,7 +1019,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       const complete = details.getByRole("button", { name: "标记完成" });
       complete.focus();
       await user.tab({ shift: true });
-      expect(details.getByTestId("delete-task-button")).toHaveFocus();
+      expect(details.getByRole("button", { name: /的更多操作$/ })).toHaveFocus();
       await user.tab();
       expect(complete).toHaveFocus();
 
@@ -1556,7 +1556,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     );
 
     await screen.findByText("暂无附件");
-    expect(screen.queryByTestId("delete-task-button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /的更多操作$/ })).not.toBeInTheDocument();
     expect(screen.getByTestId("delete-restricted-note")).toHaveTextContent(
       /仅管理员或创建者可删除/i,
     );
@@ -1584,7 +1584,10 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
         onDeleteSubtask={asyncNoop}
       />,
     );
-    expect(screen.getByTestId("delete-task-button")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /的更多操作$/ }));
+    expect(await screen.findByRole("menuitem", { name: "删除任务" })).toBeVisible();
+    await user.keyboard("{Escape}");
 
     // Member viewing a task they created -> CAN delete
     rerender(
@@ -1605,6 +1608,7 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
         onDeleteSubtask={asyncNoop}
       />,
     );
-    expect(screen.getByTestId("delete-task-button")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /的更多操作$/ }));
+    expect(await screen.findByRole("menuitem", { name: "删除任务" })).toBeVisible();
   });
 });

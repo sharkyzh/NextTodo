@@ -162,7 +162,7 @@ function KanbanCardContent({
       data-selected={selected ? "true" : undefined}
       data-drag-overlay={isOverlay ? "true" : undefined}
       className={cn(
-        "group cursor-pointer rounded-xl border p-3 transition-all max-sm:p-2",
+        "group min-w-0 cursor-pointer rounded-xl border p-3 transition-colors max-sm:p-2",
         isOverlay
           ? "rotate-[1deg] border-primary bg-popover shadow-[var(--shadow-lg)]"
           : selected
@@ -179,7 +179,7 @@ function KanbanCardContent({
             aria-roledescription={t("dnd.sortableRoleDescription")}
             {...dragHandle.listeners}
             onClick={(e) => e.stopPropagation()}
-            className="flex size-6 shrink-0 items-center justify-center rounded cursor-grab touch-none text-muted-foreground opacity-55 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100"
+            className="flex h-6 w-4 shrink-0 items-center justify-center rounded cursor-grab touch-none text-muted-foreground opacity-50 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:h-11 max-lg:w-7 max-lg:opacity-100"
           >
             <GripVertical className="h-3.5 w-3.5" />
           </button>
@@ -213,11 +213,11 @@ function KanbanCardContent({
             onSelect?.();
           }}
           className={cn(
-            "min-w-0 flex-1 break-words self-center text-left text-sm font-semibold leading-snug focus:outline-none focus-visible:underline",
+            "min-w-0 flex-1 line-clamp-3 break-words self-start text-left text-sm font-semibold leading-snug focus:outline-none focus-visible:underline max-lg:pt-3 lg:pt-0.5",
             isDone ? "text-muted-foreground line-through" : "text-foreground",
           )}
         >
-          {task.title}
+          <span title={task.title}>{task.title}</span>
         </button>
 
         {onMove && (
@@ -292,7 +292,9 @@ function KanbanCardContent({
               variant="secondary"
               className={cn(
                 "rounded px-1.5 py-0 text-[11px] font-medium",
-                priorityInfo.badgeClass,
+                task.priority === "high" || task.priority === "urgent"
+                  ? priorityInfo.badgeClass
+                  : "bg-transparent px-0 text-muted-foreground",
               )}
             >
               <span
@@ -849,7 +851,7 @@ export function KanbanBoardView({
   if (loading) {
     return (
       <div
-        className="grid gap-4 lg:grid-cols-3"
+        className="grid gap-4 lg:grid-cols-[repeat(3,minmax(18rem,1fr))]"
         aria-label={t("taskList.loadingAria")}
       >
         {[0, 1, 2].map((col) => (
@@ -901,7 +903,7 @@ export function KanbanBoardView({
           ))}
         </div>
       )}
-      <div className="grid items-start gap-4 pb-8 lg:grid-cols-3">
+      <div className="grid items-start gap-4 pb-8 lg:grid-cols-[repeat(3,minmax(18rem,1fr))]">
         {statusOptions.map((col) => (
           <KanbanColumn
             key={col.value}
