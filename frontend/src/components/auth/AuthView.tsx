@@ -3,6 +3,8 @@ import type { AuthResponse, WorkspaceRole } from "@contracts/api";
 import {
   AlertCircle,
   Check,
+  Eye,
+  EyeOff,
   Languages,
   Loader2,
   Monitor,
@@ -15,17 +17,36 @@ import { api } from "@/api/endpoints";
 import { getErrorMessage } from "@/api/client";
 import { useI18n, type TranslationKey } from "@/lib/i18n";
 import { getWorkspaceRoleLabel } from "@/lib/taskMeta";
-import { useTheme } from "@/lib/theme";
+import { isThemePalette, THEME_PALETTES, useTheme } from "@/lib/theme";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import "./AuthView.css";
+
+// [left %, top %, diameter in px]. The first ten also fit around the mobile form.
+const PARTICLES = [
+  [2.5, 15, 4], [13, 5, 3], [56, 6, 5], [88, 7, 4], [98, 29, 3],
+  [22, 94, 4], [2.5, 72, 4], [60, 96, 3], [98, 65, 4], [90, 90, 5],
+  [16, 20, 3], [38, 12, 5], [48, 23, 3], [2, 44, 3], [46, 57, 4],
+  [48, 73, 3], [35, 83, 4], [14, 77, 3], [49, 90, 5], [71, 4, 3],
+] as const;
+
+const COMPLETED_PATH = "M20 20H81Q93 20 93 32V48Q93 60 105 60H166";
+const PENDING_PATH = "H227Q239 60 239 48V32Q239 20 251 20H312";
+const FLOW_PATH = { d: COMPLETED_PATH + PENDING_PATH, pathLength: 100 };
 
 // T1: Local dev demo quick-fill accounts matching backend auto-seeded demo workspace.
 // Gated strictly behind import.meta.env.DEV so production bundles tree-shake demo credentials.
@@ -73,14 +94,16 @@ export function AuthView({
   sessionNotice,
 }: AuthViewProps) {
   const { locale, toggleLocale, t } = useI18n();
-  const { theme, cycleTheme } = useTheme();
+  const { theme, cycleTheme, palette, setPalette } = useTheme();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorState, setErrorState] = useState<AuthErrorState>(null);
   const isMountedRef = useRef(true);
+  const emailInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -89,6 +112,7 @@ export function AuthView({
     };
   }, []);
 
+  const registering = mode === "register";
   const ThemeIcon =
     theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
   const themeLabel = t(`theme.${theme}`);
@@ -117,7 +141,7 @@ export function AuthView({
     }
     const trimmedDisplayName = displayName.trim();
     if (
-      mode === "register" &&
+      registering &&
       (trimmedDisplayName.length === 0 || trimmedDisplayName.length > 100)
     ) {
       setErrorState({ kind: "key", key: "auth.errorShortDisplayName" });
@@ -159,178 +183,273 @@ export function AuthView({
     setMode("login");
     setEmail(demoEmail);
     setPassword(demoPassword);
+    setShowPassword(false);
     setErrorState(null);
   };
 
-  const renderAuthForm = (activeMode: "login" | "register") => (
-    <form onSubmit={handleSubmit} className="space-y-4 [&_input]:h-11" noValidate>
-      {activeMode === "register" && (
-        <div className="space-y-1.5">
-          <Label htmlFor="auth-display-name">{t("auth.displayName")}</Label>
-          <Input
-            id="auth-display-name"
-            type="text"
-            autoComplete="name"
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            placeholder={t("auth.displayNamePlaceholder")}
-          />
-        </div>
-      )}
-
-      <div className="space-y-1.5">
-        <Label htmlFor="auth-email">{t("auth.email")}</Label>
-        <Input
-          id="auth-email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder={t("auth.emailPlaceholder")}
-        />
-      </div>
-
-      <div className="space-y-1.5">
-        <Label htmlFor="auth-password">{t("auth.password")}</Label>
-        <Input
-          id="auth-password"
-          type="password"
-          autoComplete={
-            activeMode === "login" ? "current-password" : "new-password"
-          }
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder={t("auth.passwordPlaceholder")}
-        />
-      </div>
-
-      <Button
-        type="submit"
-        size="md"
-        disabled={submitting}
-        className="mt-1 h-11 w-full"
-      >
-        {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-        {activeMode === "login" ? t("auth.signIn") : t("auth.submitRegister")}
-      </Button>
-    </form>
-  );
+  const switchMode = () => {
+    setMode(registering ? "login" : "register");
+    setShowPassword(false);
+    setErrorState(null);
+    if (registering) emailInput.current?.focus();
+  };
 
   return (
     <div
       data-glass-canvas="root"
-      className="relative flex min-h-dvh flex-col items-center justify-center bg-background bg-[radial-gradient(ellipse_at_top,var(--brand-soft),transparent_58%)] px-4 pt-16 pb-10 glass:bg-none"
+      className="auth-page relative isolate flex min-h-dvh flex-col bg-background"
     >
-      <div className="absolute right-5 top-5 flex items-center gap-2">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={toggleLocale}
-              disabled={submitting}
-              aria-label={switchLocaleLabel}
-              className="text-text-secondary hover:text-foreground"
-            >
-              <Languages className="h-3.5 w-3.5" />
-              <span>
-                {locale === "zh-CN"
-                  ? t("language.shortZh")
-                  : t("language.shortEn")}
-              </span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{switchLocaleLabel}</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={cycleTheme}
-              aria-label={t("theme.switchAria", { theme: themeLabel })}
-              className="text-text-secondary hover:text-foreground"
-            >
-              <ThemeIcon className="h-3.5 w-3.5" />
-              <span>{themeLabel}</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            {t("theme.title", { theme: themeLabel })}
-          </TooltipContent>
-        </Tooltip>
+      <div className="auth-particles" aria-hidden="true">
+        {PARTICLES.map(([x, y, size], index) => (
+          <span
+            key={index}
+            style={{
+              left: `${x}%`,
+              top: `${y}%`,
+              width: size,
+              animationDelay: `-${index * 1370}ms`,
+            }}
+          />
+        ))}
       </div>
-
-      <div className="w-full max-w-[390px] animate-scale-in">
-        <div className="mb-7 flex flex-col items-center text-center">
-          <div className="mb-3.5 flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-[var(--shadow-sm)]">
-            <Check className="size-6 stroke-[2.75]" />
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            NextTodo
-          </h1>
-          <p className="mt-1 text-sm text-text-secondary">
-            {t("auth.tagline")}
-          </p>
+      <header className="mx-auto flex w-full max-w-[1600px] items-center justify-between px-4 pt-4 sm:px-[4%] sm:pt-6">
+        <div className="flex items-center gap-2 text-lg font-bold tracking-tight sm:gap-2.5 sm:text-xl">
+          <span className="grid size-8 place-items-center rounded-[10px] bg-primary text-primary-foreground shadow-[var(--shadow-sm)] sm:size-9">
+            <Check className="size-5 stroke-[2.75]" aria-hidden="true" />
+          </span>
+          NextTodo
         </div>
-
-        <Card data-glass-surface="auth-card" className="rounded-2xl p-5 sm:p-6">
-          <Tabs
-            value={mode}
-            onValueChange={(next) => {
-              if (submitting) return;
-              setMode(next as "login" | "register");
-              setErrorState(null);
+        <div className="flex items-center gap-0.5 sm:gap-1">
+          <Select
+            value={palette}
+            onValueChange={(value) => {
+              if (isThemePalette(value)) setPalette(value);
             }}
           >
-            <TabsList
-              aria-label={t("auth.modeAria")}
-              className="mb-5 grid w-full grid-cols-2"
+            <SelectTrigger
+              aria-label={t("settings.palette")}
+              className="h-11 border-transparent bg-transparent px-2 text-sm text-text-secondary shadow-none hover:border-transparent hover:bg-card/70 sm:pointer-fine:h-9"
             >
-              <TabsTrigger value="login" disabled={submitting}>
-                {t("auth.signIn")}
-              </TabsTrigger>
-              <TabsTrigger value="register" disabled={submitting}>
-                {t("auth.createAccount")}
-              </TabsTrigger>
-            </TabsList>
+              <span className="size-3 rounded-full bg-primary" />
+              <span className="max-[380px]:sr-only">
+                <SelectValue />
+              </span>
+            </SelectTrigger>
+            <SelectContent align="end">
+              {THEME_PALETTES.map((option) => (
+                <SelectItem key={option} value={option} className="text-sm pointer-coarse:min-h-11">
+                  {t(`settings.palette.${option}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-            {sessionNotice && !errorText && (
-              <div
-                role="status"
-                className="mb-4 flex items-start gap-2 rounded-lg border border-border bg-muted px-3 py-2 text-xs text-text-secondary"
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={toggleLocale}
+                disabled={submitting}
+                aria-label={switchLocaleLabel}
+                className="size-11 hover:bg-card/70 sm:pointer-fine:size-9"
               >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-                <span>{sessionNotice}</span>
+                <Languages className="size-[18px]" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{switchLocaleLabel}</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={cycleTheme}
+                aria-label={t("theme.switchAria", { theme: themeLabel })}
+                className="size-11 hover:bg-card/70 sm:pointer-fine:size-9"
+              >
+                <ThemeIcon className="size-[18px]" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t("theme.title", { theme: themeLabel })}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      </header>
+
+      <main className="mx-auto grid w-full max-w-[1248px] flex-1 items-center p-4 max-md:content-center max-md:gap-4 sm:w-[88%] sm:px-0 md:grid-cols-[1fr_clamp(320px,38vw,420px)] md:gap-[6%] md:pt-6 md:pb-20">
+        <div className="min-w-0">
+          <p className="hidden text-[clamp(30px,4vw,46px)] leading-tight font-bold tracking-tight text-balance md:block">
+            {t("auth.headline")}
+          </p>
+          <p className="mt-4 hidden max-w-[26em] text-base leading-relaxed text-pretty text-text-secondary md:block lg:text-lg">
+            {t("auth.tagline")}
+          </p>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 332 80"
+            fill="none"
+            className="pointer-events-none mx-auto w-[184px] overflow-visible text-primary md:mx-0 md:mt-9 md:w-4/5 md:max-w-[332px] md:-translate-x-1"
+          >
+            <g stroke="currentColor" strokeWidth="1.5" opacity=".45">
+              <path d={COMPLETED_PATH} />
+              <path d={`M166 60${PENDING_PATH}`} strokeDasharray="4 4" />
+            </g>
+            <g className="auth-flow" stroke="currentColor" strokeLinecap="round">
+              <path {...FLOW_PATH} className="auth-trail" strokeWidth="3" opacity=".55" />
+              <path {...FLOW_PATH} strokeWidth="18" opacity=".15" />
+              <path {...FLOW_PATH} strokeWidth="10" />
+              <path {...FLOW_PATH} strokeWidth="4" className="text-primary-foreground" stroke="currentColor" />
+            </g>
+            <g stroke="currentColor" strokeWidth="12" strokeOpacity=".1" className="fill-primary">
+              <circle cx="20" cy="20" r="12" />
+              <circle cx="166" cy="60" r="12" />
+              <circle cx="312" cy="20" r="12" className="fill-background" />
+            </g>
+            <circle cx="312" cy="20" r="11" stroke="currentColor" strokeWidth="2" />
+            <circle className="auth-pulse" cx="312" cy="20" r="12" stroke="currentColor" strokeWidth="1.6" />
+            <Check x="12" y="12" size={16} strokeWidth={3} className="text-primary-foreground" />
+            <Check x="158" y="52" size={16} strokeWidth={3} className="text-primary-foreground" />
+          </svg>
+        </div>
+
+        <Card
+          data-glass-surface="auth-card"
+          className="mx-auto w-full min-w-0 max-w-[420px] rounded-[20px] p-5 shadow-[var(--shadow-lg)] sm:p-8 md:p-6 lg:p-8 xl:p-9 dark:shadow-[var(--shadow-md)]"
+        >
+          <div key={mode} className="animate-fade-up">
+            <h1
+              id="auth-title"
+              className="text-2xl font-semibold tracking-tight lg:text-[28px] lg:leading-9"
+            >
+              {registering ? t("auth.createAccount") : t("auth.welcome")}
+            </h1>
+            <p className="mt-1.5 text-sm text-muted-foreground">
+              {registering
+                ? t("auth.registerDescription")
+                : t("auth.loginDescription")}
+            </p>
+          </div>
+
+          {sessionNotice && !errorText && (
+            <div
+              role="status"
+              className="mt-4 flex items-start gap-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-text-secondary"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0 text-primary" />
+              <span>{sessionNotice}</span>
+            </div>
+          )}
+
+          {errorText && (
+            <div
+              role="alert"
+              className="mt-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-sm text-destructive"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <span className="min-w-0 wrap-anywhere">{errorText}</span>
+            </div>
+          )}
+
+          <form
+            id="auth-form"
+            aria-labelledby="auth-title"
+            onSubmit={handleSubmit}
+            className="mt-6 space-y-4"
+            noValidate
+          >
+            {registering && (
+              <div className="animate-fade-up space-y-1.5">
+                <Label htmlFor="auth-display-name">{t("auth.displayName")}</Label>
+                <Input
+                  id="auth-display-name"
+                  autoComplete="name"
+                  autoFocus
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder={t("auth.displayNamePlaceholder")}
+                />
               </div>
             )}
 
-            {errorText && (
-              <div
-                role="alert"
-                className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-destructive"
-              >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{errorText}</span>
-              </div>
-            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="auth-email">{t("auth.email")}</Label>
+              <Input
+                ref={emailInput}
+                id="auth-email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={t("auth.emailPlaceholder")}
+              />
+            </div>
 
-            <TabsContent
-              value="login"
-              forceMount
-              className="data-[state=inactive]:hidden"
+            <div className="space-y-1.5">
+              <Label htmlFor="auth-password">{t("auth.password")}</Label>
+              <div className="relative">
+                <Input
+                  id="auth-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={registering ? "new-password" : "current-password"}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="pr-12"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    registering
+                      ? t("auth.passwordPlaceholder")
+                      : t("auth.loginPasswordPlaceholder")
+                  }
+                />
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={
+                    showPassword
+                      ? t("settings.security.hidePassword")
+                      : t("settings.security.showPassword")
+                  }
+                  aria-controls="auth-password"
+                  className="absolute top-1/2 right-0.5 size-11 -translate-y-1/2 hover:bg-transparent hover:text-primary"
+                  onClick={() => setShowPassword((shown) => !shown)}
+                >
+                  {showPassword ? (
+                    <EyeOff className="size-[18px]" />
+                  ) : (
+                    <Eye className="size-[18px]" />
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            <Button
+              type="submit"
+              disabled={submitting}
+              aria-busy={submitting}
+              className="mt-1.5 h-auto min-h-12 w-full px-2 text-sm font-semibold whitespace-normal sm:text-[15px]"
             >
-              {mode === "login" ? renderAuthForm("login") : null}
-            </TabsContent>
-            <TabsContent
-              value="register"
-              forceMount
-              className="data-[state=inactive]:hidden"
+              {submitting && <Loader2 className="size-4 animate-spin" />}
+              {registering ? t("auth.submitRegister") : t("auth.signIn")}
+            </Button>
+          </form>
+
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-1 text-sm text-text-secondary">
+            {registering ? t("auth.hasAccount") : t("auth.noAccount")}
+            <Button
+              variant="link"
+              aria-controls="auth-form"
+              disabled={submitting}
+              onClick={switchMode}
+              className="h-auto px-1 py-1 text-sm font-semibold pointer-coarse:min-h-11"
             >
-              {mode === "register" ? renderAuthForm("register") : null}
-            </TabsContent>
-          </Tabs>
+              {registering ? t("auth.backToLogin") : t("auth.createAccount")}
+            </Button>
+          </div>
 
           {/* T1: Subtle local demo quick-fill shortcuts (dev builds only) */}
           {import.meta.env.DEV && demoAccounts.length > 0 && (
@@ -370,7 +489,7 @@ export function AuthView({
             </div>
           )}
         </Card>
-      </div>
+      </main>
     </div>
   );
 }

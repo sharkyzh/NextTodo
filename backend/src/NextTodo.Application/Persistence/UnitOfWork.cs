@@ -4,6 +4,7 @@ public interface IUnitOfWork
 {
     Task<IWriteTransaction> BeginWriteAsync(CancellationToken cancellationToken);
     Task SaveChangesAsync(CancellationToken cancellationToken);
+    void ClearTracking();
 }
 
 public interface IWriteTransaction : IAsyncDisposable

@@ -93,44 +93,21 @@ internal sealed partial class EfNextTodoStore
             .AsNoTracking()
             .Where(t => t.WorkspaceId == wid);
 
-        var openTasks = workspaceTasks.Where(t => t.Status != TodoTaskStatus.Done);
+        var unread = _db.Notifications.Where(n => n.WorkspaceId == wid && n.UserId == userId && !n.IsRead);
+        var counts = await FilterByArchiveStatus(workspaceTasks, utcNow, archived: false)
+            .GroupBy(task => task.WorkspaceId)
+            .Select(group => new WorkspaceSummaryCountsDto(
+                group.Count(t => t.Status != TodoTaskStatus.Done && t.ProjectId == null),
+                group.Count(t => t.Status != TodoTaskStatus.Done && t.DueAt < localTomorrowStartUtc),
+                group.Count(t => t.Status != TodoTaskStatus.Done && t.DueAt >= localTomorrowStartUtc),
+                group.Count(t => t.Status != TodoTaskStatus.Done),
+                group.Count(t => t.Status == TodoTaskStatus.Done),
+                group.Count(t => t.Status != TodoTaskStatus.Done && t.DueAt < utcNow),
+                unread.Count()))
+            .SingleOrDefaultAsync(cancellationToken);
 
-        var inboxCount = await openTasks.CountAsync(
-            t => t.ProjectId == null,
-            cancellationToken);
-
-        var todayCount = await openTasks.CountAsync(
-            t => t.DueAt != null && t.DueAt < localTomorrowStartUtc,
-            cancellationToken);
-
-        var upcomingCount = await openTasks.CountAsync(
-            t => t.DueAt != null && t.DueAt >= localTomorrowStartUtc,
-            cancellationToken);
-
-        var allOpenCount = await openTasks.CountAsync(cancellationToken);
-
-        var completedCount = await FilterByArchiveStatus(workspaceTasks, utcNow, archived: false).CountAsync(
-            t => t.Status == TodoTaskStatus.Done,
-            cancellationToken);
-
-        var overdueCount = await openTasks.CountAsync(
-            t => t.DueAt != null && t.DueAt < utcNow,
-            cancellationToken);
-
-        var unreadNotificationCount = await _db.Notifications
-            .AsNoTracking()
-            .CountAsync(
-                n => n.WorkspaceId == wid && n.UserId == userId && !n.IsRead,
-                cancellationToken);
-
-        return new WorkspaceSummaryCountsDto(
-            inboxCount,
-            todayCount,
-            upcomingCount,
-            allOpenCount,
-            completedCount,
-            overdueCount,
-            unreadNotificationCount);
+        // Notifications can remain after the last task is deleted or archived.
+        return counts ?? new WorkspaceSummaryCountsDto(0, 0, 0, 0, 0, 0, await unread.CountAsync(cancellationToken));
     }
 
     public void Add(Workspace workspace) => _db.Workspaces.Add(workspace);

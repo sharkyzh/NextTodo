@@ -33,7 +33,7 @@ import type {
 } from "@contracts/api";
 import { AlertCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "@/api/endpoints";
-import { getErrorMessage, isAbortError } from "@/api/client";
+import { ApiError, getErrorMessage, isAbortError } from "@/api/client";
 import { fromDateInputEndOfDay, toDateInputValue } from "@/lib/dates";
 import { formatNotificationContent, useI18n } from "@/lib/i18n";
 import {
@@ -1880,6 +1880,14 @@ export function WorkspaceShell({
       } catch (err) {
         rollbackOrRefetch(mutationSeq, previousTasks, previousDetached);
         if (isMountedRef.current) {
+          if (
+            err instanceof ApiError &&
+            err.code === "TASK_ORDER_CONFLICT" &&
+            mutationSeqRef.current === mutationSeq
+          ) {
+            void refreshTasks({ silent: true });
+            void refreshCountsAndProjects();
+          }
           pushToast({
             title: tRef.current("workspace.reorderTasksError"),
             description: getErrorMessage(err),
@@ -2710,7 +2718,10 @@ export function WorkspaceShell({
             filters={filters}
             members={members}
             tags={tags}
-            taskCount={(isCalendarView || isPersonalView) && loadedTaskQuery !== taskQuery ? 0 : tasks.length}
+            taskCount={loadedTaskQuery === taskQuery ? tasks.length : null}
+            completedTaskCount={loadedTaskQuery === taskQuery && !isCalendarView && effectiveDisplayMode === "board"
+              ? tasks.filter((task) => task.status === "done").length
+              : undefined}
             sidebarCollapsedDesktop={desktopSidebarCollapsed}
             onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
             onChangeDisplayMode={handleChangeDisplayMode}

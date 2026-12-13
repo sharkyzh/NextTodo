@@ -99,6 +99,7 @@ public static class BackendMessages
     public static readonly BackendMessage TargetStatusRequired = new("请选择目标状态。", "Target status is required.");
     public static readonly BackendMessage TaskOrderRequired = new("请提供排序后的任务 ID 列表。", "orderedTaskIds is required.");
     public static readonly BackendMessage DuplicateTaskIds = new("排序后的任务 ID 列表不能包含重复项。", "orderedTaskIds must not contain duplicate task IDs.");
+    public static readonly BackendMessage TaskOrderConflict = new("任务状态已变化，请刷新列表后重试。", "Task status changed. Refresh the list and try again.");
     public static readonly BackendMessage TasksOutsideWorkspace = new("一个或多个任务不属于此工作区。", "One or more tasks do not belong to this workspace.");
     public static readonly BackendMessage InvalidTaskReferences = new("一个或多个任务 ID 在此工作区中无效。", "One or more task IDs are invalid for this workspace.");
     public static readonly BackendMessage InvalidSnoozeDuration = new("稍后提醒的时长必须为 1 至 43200 分钟。", "Snooze duration must be between 1 and 43200 minutes.");

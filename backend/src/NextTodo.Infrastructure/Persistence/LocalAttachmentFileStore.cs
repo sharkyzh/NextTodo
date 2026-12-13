@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -11,14 +12,19 @@ internal sealed partial class LocalAttachmentFileStore : IAttachmentFileStore
 {
     private readonly string _root;
     private readonly ILogger<LocalAttachmentFileStore> _logger;
+    private readonly TimeProvider _clock;
+    private const string Quarantine = ".quarantine";
+    private const string TimestampFormat = "yyyyMMddHHmmss";
 
-    public LocalAttachmentFileStore(IConfiguration configuration, IHostEnvironment environment, ILogger<LocalAttachmentFileStore> logger)
+    public LocalAttachmentFileStore(IConfiguration configuration, IHostEnvironment environment,
+        ILogger<LocalAttachmentFileStore> logger, TimeProvider clock)
     {
         var configuredRoot = configuration["Attachments:RootPath"];
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(
             string.IsNullOrWhiteSpace(configuredRoot) ? "data/attachments" : configuredRoot,
             environment.ContentRootPath));
         _logger = logger;
+        _clock = clock;
 
         var configuredWebRoot = configuration["webroot"];
         var webRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(configuredWebRoot) ? "wwwroot" : configuredWebRoot,
@@ -93,29 +99,85 @@ internal sealed partial class LocalAttachmentFileStore : IAttachmentFileStore
         }
     }
 
-    internal void CleanOrphans(HashSet<string> referencedPaths, CancellationToken ct)
+    internal void CleanOrphans(string storageId, HashSet<string> referencedPaths, CancellationToken ct)
     {
+        Directory.CreateDirectory(_root);
+        var marker = Path.Combine(_root, ".nexttodo-store");
+        if (IsReparsePoint(_root) || IsReparsePoint(marker))
+        {
+            throw new InvalidOperationException("The attachment directory and its identity file must not be symbolic links.");
+        }
+
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            MaxRecursionDepth = 3,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+        var paths = Directory.EnumerateFiles(_root, "*", options)
+            .Select(path => Path.GetRelativePath(_root, path).Replace(Path.DirectorySeparatorChar, '/'))
+            .Where(path => ManagedPath().IsMatch(path));
+
+        if (!File.Exists(marker))
+        {
+            // Only adopt a pre-versioning directory if the database can identify its files.
+            if (paths.Any() && !paths.Any(referencedPaths.Contains))
+            {
+                throw new InvalidOperationException("The attachment directory contains files unrelated to this database. Check Attachments:RootPath and ConnectionStrings:Default.");
+            }
+
+            using var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var writer = new StreamWriter(stream);
+            writer.Write(storageId);
+        }
+        else if (File.ReadAllText(marker) != storageId)
+        {
+            throw new InvalidOperationException("The attachment directory belongs to another database. Check Attachments:RootPath and ConnectionStrings:Default.");
+        }
+
+        if (referencedPaths.Count == 0)
+        {
+            return;
+        }
+
         try
         {
-            if (!Directory.Exists(_root) || IsReparsePoint(_root))
+            var now = _clock.GetUtcNow().UtcDateTime;
+            var stamp = now.ToString(TimestampFormat, CultureInfo.InvariantCulture);
+            foreach (var path in paths)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!referencedPaths.Contains(path))
+                {
+                    var destination = ResolvePath(path, stamp);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    File.Move(ResolvePath(path), destination);
+                }
+            }
+
+            var quarantine = Path.Combine(_root, Quarantine);
+            if (!Directory.Exists(quarantine) || IsReparsePoint(quarantine))
             {
                 return;
             }
 
-            var options = new EnumerationOptions
-            {
-                RecurseSubdirectories = true,
-                MaxRecursionDepth = 3,
-                AttributesToSkip = FileAttributes.ReparsePoint
-            };
-
-            foreach (var path in Directory.EnumerateFiles(_root, "*", options))
+            foreach (var folder in Directory.EnumerateDirectories(quarantine))
             {
                 ct.ThrowIfCancellationRequested();
-                var relativePath = Path.GetRelativePath(_root, path).Replace(Path.DirectorySeparatorChar, '/');
-                if (ManagedPath().IsMatch(relativePath) && !referencedPaths.Contains(relativePath))
+                var batch = Path.GetFileName(folder);
+                if (IsReparsePoint(folder) || !DateTime.TryParseExact(batch, TimestampFormat, CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var created) || now - created < TimeSpan.FromDays(7))
                 {
-                    TryDelete(relativePath);
+                    continue;
+                }
+                foreach (var file in Directory.EnumerateFiles(folder, "*", options))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var path = Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/');
+                    if (ManagedPath().IsMatch(path) && !referencedPaths.Contains(path))
+                    {
+                        File.Delete(ResolvePath(path, batch));
+                    }
                 }
             }
         }
@@ -125,14 +187,14 @@ internal sealed partial class LocalAttachmentFileStore : IAttachmentFileStore
         }
     }
 
-    private string ResolvePath(string relativePath)
+    private string ResolvePath(string relativePath, string? batch = null)
     {
         if (!ManagedPath().IsMatch(relativePath))
         {
             throw new IOException("Invalid attachment storage path.");
         }
 
-        var path = Path.GetFullPath(relativePath, _root);
+        var path = Path.GetFullPath(relativePath, batch is null ? _root : Path.Combine(_root, Quarantine, batch));
         for (string? entry = path; entry is not null; entry = Path.GetDirectoryName(entry))
         {
             if (IsReparsePoint(entry))

@@ -11,9 +11,11 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider t
 {
     private readonly JwtOptions _options = options.Value;
 
-    public string CreateToken(User user) => CreateToken(user.Id, user.Email, user.DisplayName);
+    public const string VersionClaim = "token_version";
 
-    public string CreateToken(Guid userId, string email, string displayName)
+    public string CreateToken(User user) => CreateToken(user.Id, user.Email, user.DisplayName, user.TokenVersion);
+
+    public string CreateToken(Guid userId, string email, string displayName, int tokenVersion)
     {
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.SigningKey));
@@ -24,6 +26,7 @@ public sealed class JwtTokenService(IOptions<JwtOptions> options, TimeProvider t
             new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
             new Claim(JwtRegisteredClaimNames.Email, email),
             new Claim(JwtRegisteredClaimNames.Name, displayName),
+            new Claim(VersionClaim, tokenVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N"))
         };
 

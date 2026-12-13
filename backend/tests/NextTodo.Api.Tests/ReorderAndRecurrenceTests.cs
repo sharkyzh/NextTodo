@@ -7,6 +7,75 @@ namespace NextTodo.Api.Tests;
 public sealed class ReorderAndRecurrenceTests
 {
     [Fact]
+    public async Task Reorder_RejectsStaleStatusAndMultipleTransitionsWithoutPartialWrites()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var other = factory.CreateApiClient();
+        var password = Guid.NewGuid().ToString("N");
+        var auth = await client.RegisterAsync("stale@team.test", password, "User");
+        await other.LoginAsync(auth.User.Email, password);
+        var path = $"/api/workspaces/{auth.Workspaces[0].Id}/tasks";
+        async Task<TaskDto> CreateAsync(string title) => await TestApiClient.ReadJsonAsync<TaskDto>(
+            await client.PostJsonAsync(path, new { title, recurrenceRule = "daily" }));
+        var first = await CreateAsync("A");
+        var second = await CreateAsync("B");
+        var order = new[] { second.Id, first.Id };
+
+        async Task AssertConflictAsync(string status, Guid? movedTaskId)
+        {
+            using var response = await client.PostJsonAsync($"{path}/reorder", new { status, orderedTaskIds = order, movedTaskId });
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("TASK_ORDER_CONFLICT", (await TestApiClient.ReadErrorAsync(response)).Error.Code);
+        }
+
+        await AssertConflictAsync("done", second.Id);
+        var original = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(await client.GetAsync(path));
+        Assert.Equal([first.Id, second.Id], original.Items.Select(task => task.Id).ToArray());
+
+        var completed = await TestApiClient.ReadJsonAsync<TaskMutationResponse>(
+            await other.PatchJsonAsync($"{path}/{first.Id}", new { status = "done" }));
+        await AssertConflictAsync("todo", second.Id);
+        await AssertConflictAsync("todo", null);
+        var saved = await TestApiClient.ReadJsonAsync<TaskDto>(await client.GetAsync($"{path}/{first.Id}"));
+        Assert.Equal(TodoTaskStatus.Done, saved.Status);
+        Assert.Equal(completed.SpawnedRecurringTask!.Id, saved.RecurrenceSpawnedTaskId);
+        var open = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(await client.GetAsync(path));
+        Assert.Equal([second.Id, completed.SpawnedRecurringTask.Id], open.Items.Select(task => task.Id).ToArray());
+    }
+
+    [Theory]
+    [InlineData("daily")]
+    [InlineData("weekly")]
+    [InlineData("monthly")]
+    public async Task Recurrence_CompletesLastRepresentableOccurrence(string rule)
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var auth = await client.RegisterAsync("last@team.test", Guid.NewGuid().ToString("N"), "Last");
+        var path = $"/api/workspaces/{auth.Workspaces[0].Id}/tasks";
+        var task = await TestApiClient.ReadJsonAsync<TaskDto>(await client.PostJsonAsync(path, new
+        {
+            title = "Last occurrence", recurrenceRule = rule, dueAt = "9999-12-31T00:00:00Z"
+        }));
+        var result = await TestApiClient.ReadJsonAsync<TaskMutationResponse>(
+            await client.PatchJsonAsync($"{path}/{task.Id}", new { status = "done" }));
+        Assert.Equal(TodoTaskStatus.Done, result.Task.Status);
+        Assert.Null(result.SpawnedRecurringTask);
+    }
+
+    [Fact]
+    public void Recurrence_KeepsValidDueDateWhenOnlyTheReminderOverflows()
+    {
+        var due = new DateTime(9999, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+        var task = new TodoTask { DueAt = due, RemindAt = due.AddDays(1), RecurrenceRule = RecurrenceRule.Daily };
+        var next = RecurrenceSchedule.Next(task, due);
+        Assert.NotNull(next);
+        Assert.Equal(due.AddDays(1), next.Value.DueAt);
+        Assert.Null(next.Value.RemindAt);
+    }
+
+    [Fact]
     public async Task TaskReorder_PersistsDensePositions_KanbanStatusTransitions_AndOptionalTargetProject()
     {
         await using var factory = new TestWebApplicationFactory();

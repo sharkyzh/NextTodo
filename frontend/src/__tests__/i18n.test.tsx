@@ -184,7 +184,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     render(<App />);
 
     expect(
-      await screen.findByText("安静、高效的团队任务协作。"),
+      await screen.findByRole("heading", { name: "欢迎回来" }),
     ).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("zh-CN");
     expect(document.title).toBe("NextTodo — 专注高效的团队待办");
@@ -232,21 +232,23 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     );
 
     // Starts in Simplified Chinese
-    expect(screen.getByText("安静、高效的团队任务协作。")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "欢迎回来" })).toBeInTheDocument();
+    expect(screen.getByText("今天，先做哪件事？")).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("zh-CN");
 
     // Switch to English via top-right toggle
     await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
 
     expect(
-      screen.getByText("Calm, fast task collaboration for focused teams."),
+      screen.getByRole("heading", { name: "Welcome back" }),
     ).toBeInTheDocument();
+    expect(screen.getByText("What comes first today?")).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("en");
     expect(document.title).toBe("NextTodo — Focused Team Tasks");
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("en");
 
     // Register with active English locale
-    await user.click(screen.getByRole("tab", { name: "Create account" }));
+    await user.click(screen.getByRole("button", { name: "Create account" }));
     await user.type(screen.getByLabelText("Display name"), "Claire");
     await user.type(screen.getByLabelText("Email"), "claire@nexttodo.dev");
     await user.type(screen.getByLabelText("Password"), "Password123!");
@@ -712,7 +714,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     // 2. Sign out while PATCH 1 is still pending
     await signOutFromAccountMenu(user);
     expect(
-      await screen.findByText("Calm, fast task collaboration for focused teams."),
+      await screen.findByRole("heading", { name: "Welcome back" }),
     ).toBeInTheDocument();
 
     // 3. Resolve PATCH 1 late and wait full async settlement -> MUST NOT resurrect logged-out user
@@ -720,7 +722,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     await flushAsync();
 
     expect(
-      screen.getByText("Calm, fast task collaboration for focused teams."),
+      screen.getByRole("heading", { name: "Welcome back" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Today" })).not.toBeInTheDocument();
 
@@ -736,7 +738,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     await signOutFromAccountMenu(user);
     expect(
-      await screen.findByText("Calm, fast task collaboration for focused teams."),
+      await screen.findByRole("heading", { name: "Welcome back" }),
     ).toBeInTheDocument();
 
     // Re-authenticate as a new session
@@ -818,7 +820,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     // User MUST remain authenticated on client when server cookie could not be cleared
     expect(screen.getByRole("heading", { name: "今天" })).toBeInTheDocument();
     expect(
-      screen.queryByText("安静、高效的团队任务协作。"),
+      screen.queryByRole("heading", { name: "欢迎回来" }),
     ).not.toBeInTheDocument();
   });
 
@@ -942,7 +944,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       </I18nProvider>,
     );
 
-    await user.click(screen.getByRole("tab", { name: "注册账号" }));
+    await user.click(screen.getByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "林晚");
     await user.type(screen.getByLabelText("邮箱"), "lin@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
@@ -952,6 +954,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     await user.click(screen.getByRole("button", { name: "创建工作区并继续" }));
     expect(langToggle).toBeDisabled();
+    expect(screen.getByRole("button", { name: "返回登录" })).toBeDisabled();
 
     registerDeferred.resolve(
       okJson(
@@ -1218,7 +1221,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
         </ThemeProvider>
       </I18nProvider>,
     );
-    await user.click(screen.getByRole("tab", { name: "注册账号" }));
+    await user.click(screen.getByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "李");
     await user.type(screen.getByLabelText("邮箱"), "li@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");

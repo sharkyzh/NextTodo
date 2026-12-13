@@ -35,6 +35,7 @@ public sealed class TaskUseCases(
         DateTimeOffset? dueBefore,
         bool includeCompleted,
         bool includeArchived,
+        int? limit,
         CancellationToken cancellationToken)
     {
         await access.RequireMembershipAsync(wid, userId, cancellationToken);
@@ -72,7 +73,7 @@ public sealed class TaskUseCases(
         var filter = new TaskListFilter(
             wid, parsedView, parsedProjectId, parsedTagId, parsedAssignee, unassignedOnly,
             parsedStatus, parsedPriority, q?.Trim(), utcNow, localTomorrowStartUtc,
-            dueFrom?.UtcDateTime, dueBefore?.UtcDateTime, includeCompleted, includeArchived);
+            dueFrom?.UtcDateTime, dueBefore?.UtcDateTime, includeCompleted, includeArchived, limit);
         var items = await tasks.ListTasksAsync(filter, cancellationToken);
         return new ListResponse<TaskDto>(items.Select(task => task.ToDto(utcNow)).ToList());
     }
@@ -424,6 +425,12 @@ public sealed class TaskUseCases(
                 new Dictionary<string, BackendMessage[]> { ["orderedTaskIds"] = [BackendMessages.InvalidTaskReferences] });
         }
 
+        // A stale ordering must never undo another member's status change.
+        if (referencedTasks.Any(t => t.Id != request.MovedTaskId && t.Status != targetStatus))
+        {
+            throw UseCaseException.Conflict("TASK_ORDER_CONFLICT", BackendMessages.TaskOrderConflict);
+        }
+
         var taskById = referencedTasks.ToDictionary(t => t.Id);
 
         if (request.MovedTaskId is not null)
@@ -441,26 +448,6 @@ public sealed class TaskUseCases(
             }
 
             movedTask.UpdatedAt = now;
-        }
-
-        foreach (var id in orderedIds)
-        {
-            if (id == request.MovedTaskId)
-            {
-                continue;
-            }
-
-            var task = taskById[id];
-            if (task.Status != targetStatus)
-            {
-                if (task.ChangeStatus(targetStatus, now))
-                {
-                    var spawned = await recurrenceService.TrySpawnNextOccurrenceAsync(task, now, cancellationToken);
-                    spawnedTaskId ??= spawned?.Id;
-                }
-
-                task.UpdatedAt = now;
-            }
         }
 
         var finalSequenceIds = new List<Guid>(orderedIds);
@@ -570,13 +557,7 @@ public sealed class TaskUseCases(
         task.ReminderSentAt = null;
         task.UpdatedAt = now;
 
-        var unreadReminderNotifications = await notifications.ListUnreadTaskRemindersForUpdateAsync(wid, userId, tid, cancellationToken);
-
-        foreach (var notification in unreadReminderNotifications)
-        {
-            notification.IsRead = true;
-            notification.ReadAt = now;
-        }
+        await notifications.MarkUnreadNotificationsReadAsync(wid, userId, now, tid, cancellationToken);
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);

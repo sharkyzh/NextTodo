@@ -15,6 +15,7 @@ public sealed class User
     public string ListDensity { get; set; } = "comfortable";
     public string DefaultView { get; set; } = "today";
     public string PasswordHash { get; set; } = string.Empty;
+    public int TokenVersion { get; set; }
     public DateTime CreatedAt { get; set; }
 
     public ICollection<WorkspaceMember> Memberships { get; set; } = [];

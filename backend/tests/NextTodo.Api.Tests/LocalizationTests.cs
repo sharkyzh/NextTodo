@@ -362,6 +362,22 @@ public sealed class LocalizationTests
         Assert.Equal(taskTitle, reminder.TaskTitle);
     }
 
+    [Fact]
+    public async Task DatabaseInitializer_RefusesNewerDatabaseWithoutChangingVersion()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        await using var db = new SqliteConnection($"Data Source={factory.DatabasePath};Pooling=False");
+        await db.OpenAsync();
+        await using var command = db.CreateCommand();
+        command.CommandText = "CREATE TABLE FutureSchema (Id INTEGER PRIMARY KEY); PRAGMA user_version = 99;";
+        await command.ExecuteNonQueryAsync();
+        var error = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Contains("Unsupported NextTodo database version 99", error.Message);
+        command.CommandText = "PRAGMA user_version;";
+        Assert.Equal(99L, await command.ExecuteScalarAsync());
+        Assert.False(Directory.Exists(factory.AttachmentRootPath));
+    }
+
     [Theory]
     [InlineData(false, false, null)]
     [InlineData(true, false, null)]
@@ -460,6 +476,8 @@ public sealed class LocalizationTests
         Assert.Equal("Legacy User", user.DisplayName);
         Assert.Equal("#4F46E5", user.AvatarColor);
         Assert.Equal("legacy-hash", user.PasswordHash);
+        Assert.Equal(0, user.TokenVersion);
+        Assert.Equal(2L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
         Assert.Equal(createdAt, user.CreatedAt);
         Assert.Equal(hasLocale ? "en" : "zh-CN", user.Locale);
         Assert.Equal("system", user.ThemeMode);

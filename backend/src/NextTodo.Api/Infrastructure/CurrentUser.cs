@@ -15,4 +15,9 @@ internal static class CurrentUser
 
     public static Guid RequireId(ClaimsPrincipal principal)
         => FindId(principal) ?? throw UseCaseException.Unauthorized();
+
+    // Tokens issued before versioning belong to the initial session generation.
+    public static int TokenVersion(ClaimsPrincipal principal)
+        => int.TryParse(principal.FindFirstValue(JwtTokenService.VersionClaim) ?? "0",
+            System.Globalization.CultureInfo.InvariantCulture, out var version) ? version : -1;
 }

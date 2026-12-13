@@ -120,7 +120,7 @@ describe("apiRequest and API endpoints", () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
-  it("passes tzOffsetMinutes and includeCompleted=true on task queries", async () => {
+  it("passes timezone, completion filters and the requested result limit on task queries", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(jsonResponse({ items: [] }));
@@ -128,6 +128,7 @@ describe("apiRequest and API endpoints", () => {
     await api.tasks.list("w-123", {
       view: "today",
       includeCompleted: true,
+      limit: 8,
       priority: "high",
     });
 
@@ -136,6 +137,7 @@ describe("apiRequest and API endpoints", () => {
     expect(parsed.pathname).toBe("/api/workspaces/w-123/tasks");
     expect(parsed.searchParams.get("view")).toBe("today");
     expect(parsed.searchParams.get("includeCompleted")).toBe("true");
+    expect(parsed.searchParams.get("limit")).toBe("8");
     expect(parsed.searchParams.get("priority")).toBe("high");
     expect(parsed.searchParams.get("tzOffsetMinutes")).toMatch(/^-?\d+$/);
   });

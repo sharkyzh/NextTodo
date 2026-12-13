@@ -15,11 +15,11 @@
     --glass-line: rgb(39 47 85 / 0.1);
     --glass-shadow: rgb(32 42 80 / 0.1);
     --glass-surface: color-mix(in srgb, var(--card) 76%, transparent);
-    --glass-panel: color-mix(in srgb, var(--popover) 88%, transparent);
+    --glass-panel: color-mix(in srgb, var(--popover) 84%, transparent);
     --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 76%, transparent);
     --glass-filter: blur(18px) saturate(135%);
     --glass-nav-filter: blur(24px) saturate(145%);
-    --glass-panel-filter: blur(24px) saturate(150%);
+    --glass-panel-filter: blur(28px) saturate(155%);
     --glass-scrim-filter: blur(4px);
     --glass-canvas-image:
       radial-gradient(ellipse 62% 78% at 12% -8%, var(--glass-light), transparent 90%),
@@ -47,7 +47,7 @@
     --glass-line: rgb(255 255 255 / 0.09);
     --glass-shadow: rgb(0 0 0 / 0.3);
     --glass-surface: color-mix(in srgb, var(--popover) 66%, transparent);
-    --glass-panel: color-mix(in srgb, var(--popover) 92%, transparent);
+    --glass-panel: color-mix(in srgb, var(--popover) 89%, transparent);
     --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 80%, transparent);
   }
 }
@@ -89,8 +89,8 @@
   background-color: var(--bg-active);
 }
 
-:root.dark[data-liquid-glass] [data-glass-surface="kanban-card"]:not([data-selected], [data-drag-overlay]) {
-  background-color: color-mix(in srgb, var(--popover) 95%, white);
+:root.dark[data-liquid-glass] [data-glass-surface="kanban-card"]:not([data-selected], [data-drag-overlay], :hover) {
+  background-color: var(--popover);
 }
 
 :root[data-liquid-glass] :where(

@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using NextTodo.Api.Infrastructure;
@@ -26,10 +27,11 @@ public sealed class TasksController(TaskUseCases useCases) : ControllerBase
         [FromQuery] DateTimeOffset? dueBefore,
         [FromQuery] bool includeCompleted = false,
         [FromQuery] bool includeArchived = false,
+        [FromQuery, Range(1, 100)] int? limit = null,
         CancellationToken cancellationToken = default)
         => Ok(await useCases.ListAsync(
             CurrentUser.RequireId(User), wid, view, projectId, tagId, assigneeId,
-            status, priority, q, tzOffsetMinutes, dueFrom, dueBefore, includeCompleted, includeArchived, cancellationToken));
+            status, priority, q, tzOffsetMinutes, dueFrom, dueBefore, includeCompleted, includeArchived, limit, cancellationToken));
 
     [HttpGet("{tid:guid}")]
     public async Task<ActionResult<TaskDto>> GetById(

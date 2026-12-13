@@ -17,7 +17,8 @@ public sealed record TaskListFilter(
     DateTime? DueFromUtc,
     DateTime? DueBeforeUtc,
     bool IncludeCompleted,
-    bool IncludeArchived);
+    bool IncludeArchived,
+    int? Limit);
 
 public interface ITaskStore
 {
@@ -31,9 +32,10 @@ public interface ITaskStore
     Task<List<TodoTask>> ListTasksByIdForUpdateAsync(Guid workspaceId, IReadOnlyCollection<Guid> taskIds, CancellationToken cancellationToken);
     Task<List<TodoTask>> ListRemainingTasksForUpdateAsync(
         Guid workspaceId, TodoTaskStatus status, IReadOnlyCollection<Guid> excludedTaskIds, CancellationToken cancellationToken);
-    Task<List<TodoTask>> ListAssignedTasksForUpdateAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken);
-    Task<List<TodoTask>> ListProjectTasksForUpdateAsync(Guid workspaceId, Guid projectId, CancellationToken cancellationToken);
-    Task<List<TodoTask>> ListDueRemindersForUpdateAsync(DateTime utcNow, CancellationToken cancellationToken);
+    Task UnassignMemberTasksAsync(Guid workspaceId, Guid userId, DateTime now, CancellationToken cancellationToken);
+    Task MoveProjectTasksToInboxAsync(Guid workspaceId, Guid projectId, DateTime now, CancellationToken cancellationToken);
+    Task<bool> HasDueRemindersAsync(DateTime utcNow, CancellationToken cancellationToken);
+    Task<List<TodoTask>> ListDueRemindersForUpdateAsync(DateTime utcNow, int limit, CancellationToken cancellationToken);
     void Add(TodoTask task);
     void Remove(TodoTask task);
     void Add(TaskTag link);

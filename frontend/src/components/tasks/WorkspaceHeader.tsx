@@ -16,6 +16,7 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  X,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +36,7 @@ import {
 import { useI18n } from "@/lib/i18n";
 import type { SavedTaskViewPresentation } from "@/lib/savedTaskViews";
 import {
+  getPriorityMeta,
   getPriorityOptions,
   getSmartViewMeta,
   getStatusMeta,
@@ -76,7 +78,8 @@ interface WorkspaceHeaderProps {
   filters: TaskFilters;
   members: WorkspaceMemberDto[];
   tags: TagDto[];
-  taskCount: number;
+  taskCount: number | null;
+  completedTaskCount?: number;
   sidebarCollapsedDesktop: boolean;
   onExpandDesktopSidebar: () => void;
   onChangeDisplayMode: (mode: DisplayMode) => void;
@@ -98,6 +101,7 @@ export function WorkspaceHeader({
   members,
   tags,
   taskCount,
+  completedTaskCount = 0,
   sidebarCollapsedDesktop,
   onExpandDesktopSidebar,
   onChangeDisplayMode,
@@ -112,7 +116,7 @@ export function WorkspaceHeader({
   const filtersId = useId();
   const priorityOptions = getPriorityOptions(locale);
   const isCalendar = navigation.kind === "calendar" || personalView?.presentation === "calendar";
-  const listWidth = !isCalendar && displayMode === "list" && "task-list-width";
+  const isBoard = !isCalendar && displayMode === "board";
   const isMine = personalView?.mine ?? false;
   const includeCompleted = personalView?.includeCompleted ?? isCalendar;
   const saveViewLabel = t(editingSavedView ? "savedViews.edit" : "savedViews.save");
@@ -139,18 +143,40 @@ export function WorkspaceHeader({
 
   const isArchivedView =
     navigation.kind === "view" && navigation.view === "archived";
+  const isCompletedView =
+    navigation.kind === "view" && navigation.view === "completed";
   const showStatusFilter =
-    (isCalendar || displayMode === "list") &&
-    !isArchivedView &&
-    !(navigation.kind === "view" && navigation.view === "completed");
+    (isCalendar || displayMode === "list") && !isArchivedView && !isCompletedView;
 
-  const activeFilterCount = [
-    isMine ? "" : filters.assigneeId,
-    filters.priority,
-    showStatusFilter ? filters.status : "",
-    filters.tagId,
-  ].filter(Boolean).length;
+  const activeFilters: { key: keyof TaskFilters; label: string }[] = [];
+  if (!isMine && filters.assigneeId) {
+    const label = filters.assigneeId === "me" ? t("header.assignedToMe")
+      : filters.assigneeId === "unassigned" ? t("header.unassigned")
+        : members.find((member) => member.userId === filters.assigneeId)?.displayName ?? t("inspector.assignee");
+    activeFilters.push({ key: "assigneeId", label });
+  }
+  if (filters.priority) {
+    const priority = getPriorityMeta(filters.priority, locale);
+    activeFilters.push({
+      key: "priority",
+      label: filters.priority === "none" ? priority.label : t("header.priorityChip", { priority: priority.label }),
+    });
+  }
+  if (showStatusFilter && filters.status) {
+    activeFilters.push({ key: "status", label: getStatusMeta(filters.status, locale).label });
+  }
+  if (filters.tagId) {
+    const tag = tags.find((item) => item.id === filters.tagId);
+    activeFilters.push({ key: "tagId", label: tag ? `#${tag.name}` : t("inspector.tags") });
+  }
+  const activeFilterCount = activeFilters.length;
   const hasActiveFilters = activeFilterCount > 0;
+  const count = taskCount === null
+    ? "—"
+    : isBoard && !isCompletedView
+      ? t("header.boardCount", { open: taskCount - completedTaskCount, done: completedTaskCount })
+      : String(taskCount);
+  const countLabel = hasActiveFilters ? t("header.filteredCount", { count }) : count;
 
   const todoMeta = getStatusMeta("todo", locale);
   const inProgressMeta = getStatusMeta("in_progress", locale);
@@ -162,7 +188,7 @@ export function WorkspaceHeader({
       data-calendar-header={isCalendar || undefined}
       className="max-h-[60dvh] shrink-0 overflow-y-auto border-b border-border bg-background/95 px-4 py-1.5 backdrop-blur-sm [scrollbar-gutter:stable] sm:px-6 md:py-3"
     >
-      <div className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-start", listWidth)}>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-start">
         <div className="flex min-w-0 items-center gap-2.5 md:items-start">
           <Button
             ref={mobileMenuTriggerRef}
@@ -196,18 +222,15 @@ export function WorkspaceHeader({
           )}
 
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              {navigation.kind === "project" && activeProject && (
-                <span
-                  className="h-3 w-3 shrink-0 rounded-full"
-                  style={{ backgroundColor: activeProject.color }}
-                />
-              )}
-              <h1 className="truncate text-xl font-semibold tracking-tight text-foreground md:text-[22px]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <h1 title={title} className="truncate text-xl font-semibold tracking-tight text-foreground md:text-[22px]">
+                {navigation.kind === "project" && activeProject && (
+                  <span className="mr-2 inline-block size-3 rounded-full align-middle" style={{ backgroundColor: activeProject.color }} />
+                )}
                 {title}
               </h1>
-              <Badge variant="muted" className="min-w-6 justify-center bg-brand-soft text-xs tabular-nums text-primary">
-                {taskCount}
+              <Badge variant="muted" className="min-w-6 max-w-full justify-center bg-brand-soft text-xs whitespace-normal text-primary tabular-nums">
+                {countLabel}
               </Badge>
             </div>
             <p
@@ -333,7 +356,6 @@ export function WorkspaceHeader({
         id={filtersId}
         className={cn(
           "mt-3 grid-cols-2 flex-wrap items-center gap-2 max-md:[&_[data-slot=select-trigger]]:h-11 max-md:[&_[data-slot=select-trigger]]:w-full max-md:[&_[data-slot=select-trigger]]:min-w-0 max-md:[&_[data-slot=select-trigger]]:max-w-none md:flex",
-          listWidth,
           filtersOpen ? "grid" : "hidden",
         )}
       >
@@ -513,7 +535,7 @@ export function WorkspaceHeader({
               onChangeFilters({
                 ...EMPTY_TASK_FILTERS,
                 assigneeId: isMine ? "me" : "",
-                status: displayMode === "board" && !isCalendar ? filters.status : "",
+                status: isBoard ? filters.status : "",
               })
             }
             className="text-primary hover:bg-brand-soft hover:text-primary max-md:col-span-2 max-md:h-11"
@@ -523,6 +545,22 @@ export function WorkspaceHeader({
           </Button>
         )}
       </div>
+      {!filtersOpen && hasActiveFilters && (
+        <div className="mt-1 flex flex-wrap gap-1.5 md:hidden">
+          {activeFilters.map(({ key, label }) => (
+            <button
+              key={key}
+              type="button"
+              aria-label={t("header.removeFilter", { label })}
+              className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-full bg-active-surface px-3 text-xs text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => onChangeFilters({ ...filters, [key]: "" })}
+            >
+              <span className="truncate">{label}</span>
+              <X className="size-3.5 shrink-0" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      )}
     </header>
   );
 }

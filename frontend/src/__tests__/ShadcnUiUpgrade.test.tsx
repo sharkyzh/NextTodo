@@ -1334,7 +1334,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     }
   });
 
-  it("I7: resolves AuthView TabsTrigger aria-controls to mounted tabpanel elements with zero duplicate input IDs", async () => {
+  it("I7: switches AuthView with the keyboard and keeps one labelled form with unique input IDs", async () => {
     const user = userEvent.setup();
     render(
       <I18nProvider>
@@ -1344,26 +1344,27 @@ describe("shadcn/ui full interactive upgrade", () => {
       </I18nProvider>,
     );
 
-    const assertValidTabPanels = () => {
-      const loginTab = screen.getByRole("tab", { name: "登录" });
-      const registerTab = screen.getByRole("tab", { name: "注册账号" });
-
-      for (const tab of [loginTab, registerTab]) {
-        const panelId = tab.getAttribute("aria-controls");
-        expect(panelId).toBeTruthy();
-        const panel = document.getElementById(panelId!);
-        expect(panel).not.toBeNull();
-        expect(panel).toHaveAttribute("role", "tabpanel");
-      }
-
+    const assertAuthForm = (title: string, action: string) => {
+      const form = screen.getByRole("form");
+      expect(form).toHaveAccessibleName(title);
+      const toggle = screen.getByRole("button", { name: action });
+      expect(toggle).toHaveAttribute("aria-controls", form.id);
       expect(document.querySelectorAll("#auth-email")).toHaveLength(1);
       expect(document.querySelectorAll("#auth-password")).toHaveLength(1);
+      return toggle;
     };
 
-    assertValidTabPanels();
-    await user.click(screen.getByRole("tab", { name: "注册账号" }));
-    assertValidTabPanels();
+    assertAuthForm("欢迎回来", "注册账号").focus();
+    await user.keyboard("{Enter}");
+    const back = assertAuthForm("注册账号", "返回登录");
     expect(document.querySelectorAll("#auth-display-name")).toHaveLength(1);
+    expect(screen.getByLabelText("显示名称")).toHaveFocus();
+
+    back.focus();
+    await user.keyboard(" ");
+    assertAuthForm("欢迎回来", "注册账号");
+    expect(screen.getByLabelText("邮箱")).toHaveFocus();
+    expect(screen.queryByLabelText("显示名称")).not.toBeInTheDocument();
   });
 
   it("B1/B2 low-year: preserves 0099 calendar date in DatePicker and leaves untouched 0099 ISO unchanged in DateTimePicker", async () => {

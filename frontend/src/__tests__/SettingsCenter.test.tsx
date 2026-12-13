@@ -1021,7 +1021,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     passwordWrite1.resolve(new Response(null, { status: 204 }));
 
     expect(
-      await screen.findByText("安静、高效的团队任务协作。"),
+      await screen.findByRole("heading", { name: "欢迎回来" }),
     ).toBeInTheDocument();
     expect(logoutCalls).toBe(1);
     expect(events).toEqual([
@@ -2075,8 +2075,8 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
       await screen.findByText("登录会话已过期，请重新登录。"),
     ).toBeInTheDocument();
 
-    // Switch to Register tab and submit Account C registration
-    await user.click(screen.getByRole("tab", { name: "注册账号" }));
+    // Switch to registration and submit Account C registration
+    await user.click(screen.getByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "Account C");
     await user.type(screen.getByLabelText("邮箱"), "c@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
@@ -2194,7 +2194,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     await openAccountMenu(user);
     await user.click(screen.getByRole("menuitem", { name: "退出登录" }));
     expect(
-      await screen.findByText("安静、高效的团队任务协作。"),
+      await screen.findByRole("heading", { name: "欢迎回来" }),
     ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText("邮箱"), "b@nexttodo.dev");

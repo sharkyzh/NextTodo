@@ -10,33 +10,45 @@ public static class RecurrenceSchedule
         }
 
         var interval = Math.Max(1, task.RecurrenceInterval);
-        var nextDueAt = AdvanceDate(task.DueAt ?? utcNow, task.RecurrenceRule, interval);
+        if (AdvanceDate(task.DueAt ?? utcNow, task.RecurrenceRule, interval) is not { } nextDueAt)
+        {
+            return null;
+        }
         if (task.RecurrenceEndAt is not null && nextDueAt > task.RecurrenceEndAt.Value)
         {
             return null;
         }
 
         DateTime? nextRemindAt = null;
-        if (task.RemindAt is not null)
+        if (task.RemindAt is { } reminder)
         {
-            nextRemindAt = task.DueAt is not null
-                ? DateTime.SpecifyKind(nextDueAt + (task.RemindAt.Value - task.DueAt.Value), DateTimeKind.Utc)
-                : AdvanceDate(task.RemindAt.Value, task.RecurrenceRule, interval);
+            if (task.DueAt is { } due)
+            {
+                var offset = reminder - due;
+                if (offset >= DateTime.MinValue - nextDueAt && offset <= DateTime.MaxValue - nextDueAt)
+                {
+                    nextRemindAt = nextDueAt + offset;
+                }
+            }
+            else
+            {
+                nextRemindAt = AdvanceDate(reminder, task.RecurrenceRule, interval);
+            }
         }
 
         return (nextDueAt, nextRemindAt, interval);
     }
 
-    private static DateTime AdvanceDate(DateTime dateUtc, RecurrenceRule rule, int interval)
+    private static DateTime? AdvanceDate(DateTime dateUtc, RecurrenceRule rule, int interval)
     {
         var normalized = dateUtc.Kind == DateTimeKind.Utc ? dateUtc : dateUtc.ToUniversalTime();
-        var next = rule switch
+        if (rule == RecurrenceRule.Monthly)
         {
-            RecurrenceRule.Daily => normalized.AddDays(interval),
-            RecurrenceRule.Weekly => normalized.AddDays(7 * interval),
-            RecurrenceRule.Monthly => normalized.AddMonths(interval),
-            _ => normalized
-        };
-        return DateTime.SpecifyKind(next, DateTimeKind.Utc);
+            var monthsLeft = (DateTime.MaxValue.Year - normalized.Year) * 12 + 12 - normalized.Month;
+            return interval <= monthsLeft ? normalized.AddMonths(interval) : null;
+        }
+
+        var days = rule == RecurrenceRule.Weekly ? 7L * interval : interval;
+        return days <= (DateTime.MaxValue - normalized).Days ? normalized.AddDays(days) : null;
     }
 }

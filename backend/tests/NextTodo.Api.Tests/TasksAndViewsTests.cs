@@ -1,5 +1,9 @@
+using System.Data.Common;
 using System.Net;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Application.Contracts;
 using NextTodo.Domain;
@@ -9,6 +13,82 @@ namespace NextTodo.Api.Tests;
 
 public sealed class TasksAndViewsTests
 {
+    [Fact]
+    public async Task Search_FiltersBeforeLoadingTasksAndLimitsOrderedMatches_SummaryUsesOneTaskQuery()
+    {
+        var counter = new TaskQueryCounter();
+        await using var factory = new TestWebApplicationFactory();
+        await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<NextTodoDbContext>(options => options.AddInterceptors(counter))));
+        var client = new TestApiClient(host.CreateClient());
+        var auth = await client.RegisterAsync("search@team.test", Guid.NewGuid().ToString("N"), "Search");
+        var workspace = $"/api/workspaces/{auth.Workspaces[0].Id}";
+        var path = $"{workspace}/tasks";
+        var empty = await TestApiClient.ReadJsonAsync<WorkspaceSummaryCountsDto>(await client.GetAsync($"{workspace}/summary"));
+        Assert.Equal(new WorkspaceSummaryCountsDto(0, 0, 0, 0, 0, 0, 0), empty);
+
+        async Task<TaskDto> CreateAsync(string title) => await TestApiClient.ReadJsonAsync<TaskDto>(
+            await client.PostJsonAsync(path, new { title }));
+        await CreateAsync("Unrelated");
+        var first = await CreateAsync("发布文档");
+        var second = await CreateAsync("Release");
+        (await client.PostJsonAsync($"{path}/{second.Id}/subtasks", new { title = "发布 CAFÉ" })).EnsureSuccessStatusCode();
+
+        async Task AssertMatchesAsync(string term, string suffix, params Guid[] expected)
+        {
+            counter.TasksLoaded = 0;
+            var result = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
+                await client.GetAsync($"{path}?q={Uri.EscapeDataString(term)}{suffix}"));
+            Assert.Equal(expected, result.Items.Select(t => t.Id).ToArray());
+            Assert.Equal(expected.Length, counter.TasksLoaded);
+        }
+
+        await AssertMatchesAsync("不存在", "");
+        await AssertMatchesAsync("发布", "", first.Id, second.Id);
+        await AssertMatchesAsync("发布", "&limit=1", first.Id);
+        await AssertMatchesAsync("发布 café", "", second.Id);
+        await AssertMatchesAsync("RELEASE", "&limit=100", second.Id);
+        foreach (var invalid in new[] { 0, 101 })
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"{path}?limit={invalid}")).StatusCode);
+        }
+
+        counter.Reads = 0;
+        var summary = await TestApiClient.ReadJsonAsync<WorkspaceSummaryCountsDto>(await client.GetAsync($"{workspace}/summary"));
+        Assert.Equal(new WorkspaceSummaryCountsDto(3, 0, 0, 3, 0, 0, 0), summary);
+        Assert.InRange(counter.Reads, 1, 3);
+    }
+
+    private sealed class TaskQueryCounter : DbCommandInterceptor, IMaterializationInterceptor
+    {
+        public int TasksLoaded { get; set; }
+        public int Reads { get; set; }
+
+        public object InitializedInstance(MaterializationInterceptionData data, object entity)
+        {
+            if (entity is TodoTask)
+            {
+                TasksLoaded++;
+            }
+            return entity;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            return new(result);
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result)
+        {
+            Reads++;
+            return result;
+        }
+    }
+
     [Fact]
     public async Task ListTasks_FiltersDeadlineRangeWithInclusiveStartAndExclusiveEnd()
     {
@@ -74,7 +154,7 @@ public sealed class TasksAndViewsTests
         {
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
-            command.CommandText = """ALTER TABLE "Tasks" DROP COLUMN "ManuallyArchivedAt";""";
+            command.CommandText = """ALTER TABLE "Tasks" DROP COLUMN "ManuallyArchivedAt"; PRAGMA user_version = 0;""";
             await command.ExecuteNonQueryAsync();
         }
 

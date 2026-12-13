@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Application.Contracts;
 using NextTodo.Application.Notifications;
@@ -9,6 +10,35 @@ namespace NextTodo.Api.Tests;
 
 public sealed class RemindersAndNotificationsTests
 {
+    [Fact]
+    public async Task Scanner_DrainsMultipleBatchesOnce_AndIdleScanNeedsNoWriteTransaction()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var auth = await client.RegisterAsync("batch@team.test", Guid.NewGuid().ToString("N"), "Batch");
+        var wid = auth.Workspaces[0].Id;
+        var now = DateTime.UtcNow;
+        using (var seed = factory.Services.CreateScope())
+        {
+            var db = seed.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+            db.Tasks.AddRange(Enumerable.Range(0, 129).Select(i => new TodoTask
+            {
+                Id = Guid.NewGuid(), WorkspaceId = wid, CreatedByUserId = auth.User.Id,
+                Title = $"Reminder {i}", RemindAt = now.AddMinutes(-1), CreatedAt = now, UpdatedAt = now
+            }));
+            await db.SaveChangesAsync();
+        }
+
+        using var scope = factory.Services.CreateScope();
+        var scanner = scope.ServiceProvider.GetRequiredService<IReminderScanner>();
+        Assert.Equal(129, await scanner.ScanDueRemindersAsync());
+        var store = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        Assert.Equal(129, await store.Notifications.Select(n => n.TaskId).Distinct().CountAsync());
+        Assert.Equal(129, await store.Notifications.CountAsync());
+        await using var transaction = await store.Database.BeginTransactionAsync();
+        Assert.Equal(0, await scanner.ScanDueRemindersAsync());
+    }
+
     [Fact]
     public async Task ReminderScanner_Snooze_AssignmentNotifications_AndReadEndpoints()
     {

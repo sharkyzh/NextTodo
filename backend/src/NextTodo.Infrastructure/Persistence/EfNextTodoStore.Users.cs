@@ -20,11 +20,18 @@ internal sealed partial class EfNextTodoStore
     public Task<bool> EmailExistsAsync(string email, CancellationToken cancellationToken)
         => _db.Users.AsNoTracking().AnyAsync(user => user.Email == email, cancellationToken);
 
+    public Task<int?> GetTokenVersionAsync(Guid userId, CancellationToken cancellationToken)
+        => _db.Users.Where(user => user.Id == userId)
+            .Select(user => (int?)user.TokenVersion).SingleOrDefaultAsync(cancellationToken);
+
     public async Task<bool> ChangePasswordHashAsync(
-        Guid userId, string oldHash, string newHash, CancellationToken cancellationToken)
+        Guid userId, string oldHash, string newHash, bool revokeSessions, CancellationToken cancellationToken)
         => await _db.Users
             .Where(user => user.Id == userId && user.PasswordHash == oldHash)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.PasswordHash, newHash), cancellationToken) == 1;
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(user => user.PasswordHash, newHash)
+                .SetProperty(user => user.TokenVersion, user => user.TokenVersion + (revokeSessions ? 1 : 0)),
+                cancellationToken) == 1;
 
     public Task<string?> GetUserDisplayNameAsync(Guid userId, CancellationToken cancellationToken)
         => _db.Users.AsNoTracking().Where(user => user.Id == userId)

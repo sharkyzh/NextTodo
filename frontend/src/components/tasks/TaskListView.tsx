@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, type CSSProperties, type Ref } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -203,12 +203,12 @@ function TaskRowView({
         dragHandle && "max-md:min-h-20",
         isCompact
           ? "gap-1.5 rounded-lg px-2 py-1.5"
-          : "gap-2 rounded-xl px-2.5 py-2.5",
+          : "gap-1.5 rounded-xl px-2 py-2.5",
         isDragging
           ? "z-20 border-primary bg-popover opacity-90 shadow-[var(--shadow-md)]"
           : selected
             ? "border-primary/60 bg-active-surface/55 shadow-[var(--shadow-sm)]"
-            : "border-transparent bg-card shadow-[0_1px_0_var(--border-subtle)] hover:border-border",
+            : "border-transparent bg-card shadow-[0_1px_0_var(--border-subtle)] hover:border-border hover:bg-[color-mix(in_srgb,var(--card)_94%,var(--primary))]",
       )}
     >
       {/* Drag handle (rendered only when sortable reordering is enabled) */}
@@ -219,7 +219,7 @@ function TaskRowView({
           {...dragHandle.attributes}
           aria-roledescription={t("dnd.sortableRoleDescription")}
           {...dragHandle.listeners}
-          className="flex size-6 items-center justify-center rounded cursor-grab touch-none text-muted-foreground opacity-0 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100 max-md:absolute max-md:bottom-0.5 max-md:left-1.5 max-md:h-7 max-md:w-11"
+          className="flex size-6 items-center justify-center rounded cursor-grab touch-none text-muted-foreground opacity-0 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100 max-md:absolute max-md:bottom-0.5 max-md:left-1.5 max-md:h-7 max-md:w-11 pointer-coarse:opacity-100 md:pointer-coarse:size-11"
         >
           <GripVertical className="h-3.5 w-3.5" />
         </button>
@@ -239,7 +239,7 @@ function TaskRowView({
           e.stopPropagation();
           onChangeStatus(isDone ? "todo" : "done");
         }}
-        className="group/check flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-11"
+        className="group/check flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-11 pointer-coarse:size-11"
       >
         <TaskCheckMark done={isDone} compact={isCompact} />
       </button>
@@ -262,18 +262,18 @@ function TaskRowView({
       >
         <span
           className={cn(
-            "col-start-1 row-start-1 min-w-0 font-semibold transition-colors max-md:col-span-2 max-md:line-clamp-2 max-md:break-words md:truncate",
-            isCompact ? "text-[13px] leading-snug" : "text-sm leading-snug",
-            isDone ? "text-muted-foreground line-through" : "text-foreground",
+            "col-start-1 row-start-1 min-w-0 transition-colors max-md:col-span-2 max-md:line-clamp-2 max-md:break-words md:truncate",
+            isCompact ? "text-[13px] leading-snug font-semibold" : "text-[15px] leading-snug font-medium",
+            isDone ? "text-muted-foreground" : "text-foreground",
           )}
         >
-          <span title={task.title}>{task.title}</span>
+          <span title={task.title} className={isDone ? "task-strike line-through" : undefined}>{task.title}</span>
         </span>
 
         {task.assignee && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="col-start-2 row-start-2 inline-flex size-6 items-center justify-center self-center md:row-start-1 md:row-end-3 md:size-7">
+              <span className="col-start-2 row-start-2 inline-flex size-6 items-center justify-center self-center md:row-start-1 md:row-end-3 md:size-8">
                 <Avatar
                   name={task.assignee.displayName}
                   color={task.assignee.avatarColor}
@@ -293,8 +293,8 @@ function TaskRowView({
         {/* Metadata strip */}
         <div
           className={cn(
-            "col-start-1 row-start-2 flex flex-wrap items-center gap-x-2 text-muted-foreground md:gap-x-2.5",
-            isCompact ? "mt-0.5 gap-y-0.5 text-[11px]" : "mt-1.5 gap-y-1 text-xs",
+            "col-start-1 row-start-2 flex flex-wrap items-center gap-x-2 text-muted-foreground empty:hidden",
+            isCompact ? "mt-0.5 gap-y-0.5 text-[11px]" : "mt-1 gap-y-1 text-xs",
           )}
         >
           {showCompletionDate && task.completedAt ? (
@@ -311,7 +311,7 @@ function TaskRowView({
             <span
               className={cn(
                 "tabular-nums inline-flex items-center gap-1 text-xs font-medium",
-                overdue ? "text-red-700 dark:text-red-400" : "text-text-secondary",
+                overdue ? "text-red-700 dark:text-red-300" : "text-text-secondary",
               )}
             >
               <Calendar className="size-3 shrink-0" aria-hidden="true" />
@@ -373,7 +373,8 @@ function TaskRowView({
           )}
 
           {totalSubtasks > 0 && (
-            <span className="tabular-nums inline-flex items-center gap-1 text-muted-foreground">
+            <span className={cn("inline-flex items-center gap-1 tabular-nums",
+              completedSubtasks === totalSubtasks ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground")}>
               <ListChecks className="h-3 w-3" />
               {completedSubtasks}/{totalSubtasks}
             </span>
@@ -389,7 +390,7 @@ function TaskRowView({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="max-md:size-11"
+            className="max-md:size-11 pointer-coarse:size-11"
             title={t("inspector.archiveTask")}
             aria-label={t("taskList.archiveAria", { title: task.title })}
             onClick={onArchive}
@@ -404,7 +405,7 @@ function TaskRowView({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t("taskList.actionsAria", { title: task.title })}
-                className="max-md:size-11 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
+                className="task-actions max-md:size-11 pointer-coarse:size-11 data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
               >
                 <Ellipsis className="size-4" aria-hidden="true" />
               </Button>
@@ -446,9 +447,10 @@ function TaskRowView({
               "md:group-data-[grouped]/list:size-8 group-data-[grouped]/list:justify-center group-data-[grouped]/list:border-transparent group-data-[grouped]/list:bg-transparent group-data-[grouped]/list:p-0 group-data-[grouped]/list:[&>svg]:hidden",
               "hover:bg-accent! focus-visible:bg-accent! data-[state=open]:bg-accent!",
               "max-md:size-11 max-md:justify-center max-md:border-transparent max-md:bg-transparent max-md:p-0 max-md:[&>span]:flex-none max-md:[&>svg]:hidden",
+              "pointer-coarse:min-h-11 pointer-coarse:min-w-11",
             )}
           >
-            <span className="hidden text-text-secondary group-data-[grouped]/list:inline-flex max-md:inline-flex">
+            <span className="task-actions hidden text-text-secondary group-data-[grouped]/list:inline-flex max-md:inline-flex">
               <Ellipsis className="size-4" aria-hidden="true" />
             </span>
             <span className="group-data-[grouped]/list:sr-only max-md:sr-only">
@@ -501,7 +503,7 @@ function SortableTaskRow({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: task.id });
+  } = useSortable({ id: task.id, disabled: task.status === "done" });
 
   const style: CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -542,6 +544,35 @@ export function TaskListView({
 }: TaskListViewProps) {
   const { locale, t } = useI18n();
   const listRef = useRef<HTMLDivElement>(null);
+  // Keep the check and strike visible in the original group even on a fast refetch.
+  // Mutations and drag ordering always use the live tasks.
+  const [finishing, setFinishing] = useState<{
+    task: TaskDto;
+    index: number;
+    navigation: NavigationSelection;
+  } | null>(null);
+  useEffect(() => {
+    if (!finishing) return;
+    const timer = window.setTimeout(() => setFinishing(null), 220);
+    return () => window.clearTimeout(timer);
+  }, [finishing]);
+
+  const changeStatus = (task: TaskDto, status: TaskStatus) => {
+    if (status === "done" && window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      setFinishing({ task, index: tasks.indexOf(task), navigation });
+    }
+    onChangeTaskStatus(task.id, status);
+  };
+
+  const visibleTasks = useMemo(() => {
+    if (!finishing || finishing.navigation !== navigation || loading) return tasks;
+    const current = tasks.find((item) => item.id === finishing.task.id);
+    if (current && current.status !== "done") return tasks;
+    const rows = tasks.filter((item) => item.id !== finishing.task.id);
+    rows.splice(finishing.index, 0, current ?? { ...finishing.task, status: "done" });
+    return rows;
+  }, [tasks, finishing, navigation, loading]);
+
   const rowPositions = useRef(new Map<Element, number>());
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -561,7 +592,7 @@ export function TaskListView({
       row.animate?.([{ translate: `0 ${previous - top}px` }, { translate: "0 0" }],
         { duration: 190, easing: "ease-out" });
     });
-  }, [tasks, loading, density]);
+  }, [visibleTasks, loading, density]);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, {
@@ -584,10 +615,13 @@ export function TaskListView({
       .map((status) => ({
         status,
         meta: getStatusMeta(status, locale),
-        items: tasks.filter((t) => t.status === status),
+        items: visibleTasks.filter((task) =>
+          (task.id === finishing?.task.id && finishing.navigation === navigation
+            ? finishing.task.status : task.status) === status,
+        ),
       }))
       .filter((group) => group.items.length > 0);
-  }, [tasks, locale]);
+  }, [visibleTasks, finishing, navigation, locale]);
 
   const tasksById = useMemo(
     () => new Map(tasks.map((item) => [item.id, item])),
@@ -656,7 +690,7 @@ export function TaskListView({
     );
   }
 
-  if (tasks.length === 0) {
+  if (visibleTasks.length === 0) {
     const isInboxView =
       navigation.kind === "view" && navigation.view === "inbox";
     const EmptyIcon = isArchivedView
@@ -723,7 +757,7 @@ export function TaskListView({
         data-density={density}
         className={cn("relative", isCompact ? "space-y-1 pb-6" : "space-y-1.5 pb-8")}
       >
-        {tasks.map((task) => (
+        {visibleTasks.map((task) => (
           <TaskRowView
             key={task.id}
             task={task}
@@ -735,7 +769,7 @@ export function TaskListView({
             selected={task.id === selectedTaskId}
             density={density}
             onSelect={() => onSelectTask(task.id)}
-            onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
+            onChangeStatus={(status) => changeStatus(task, status)}
             onArchiveTask={onArchiveTask}
           />
         ))}
@@ -841,7 +875,7 @@ export function TaskListView({
                       selected={task.id === selectedTaskId}
                       density={density}
                       onSelect={() => onSelectTask(task.id)}
-                      onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
+                      onChangeStatus={(status) => changeStatus(task, status)}
                     />
                   ))}
                 </div>

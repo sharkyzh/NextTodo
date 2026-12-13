@@ -8,6 +8,8 @@ namespace NextTodo.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
+    private const int SchemaVersion = 2;
+
     public static string ResolveConnectionString(string? configuredConnectionString, string contentRootPath)
     {
         var raw = string.IsNullOrWhiteSpace(configuredConnectionString)
@@ -56,13 +58,13 @@ public static class DatabaseInitializer
         try
         {
             await db.Database.EnsureCreatedAsync(cancellationToken);
-            await EnsureSchemaUpgradesAsync(db, cancellationToken);
+            var storageId = await EnsureSchemaUpgradesAsync(db, cancellationToken);
 
             if (scope.ServiceProvider.GetService<LocalAttachmentFileStore>() is { } attachmentFiles)
             {
                 var referencedFiles = await db.TaskAttachments.Select(attachment => attachment.StoragePath).ToListAsync(cancellationToken);
                 var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-                attachmentFiles.CleanOrphans(referencedFiles.ToHashSet(pathComparer), cancellationToken);
+                attachmentFiles.CleanOrphans(storageId, referencedFiles.ToHashSet(pathComparer), cancellationToken);
             }
 
             if (!isInMemory && !string.IsNullOrWhiteSpace(csb.DataSource))
@@ -85,10 +87,57 @@ public static class DatabaseInitializer
         }
     }
 
-    private static async Task EnsureSchemaUpgradesAsync(NextTodoDbContext db, CancellationToken ct)
+    private static async Task<string> EnsureSchemaUpgradesAsync(NextTodoDbContext db, CancellationToken ct)
     {
         await using var transaction = await SqliteTransactionHelper.BeginImmediateAsync(db, ct);
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = "PRAGMA user_version;";
+        var version = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+        if (version is < 0 or > SchemaVersion)
+        {
+            throw new InvalidOperationException($"Unsupported NextTodo database version {version}. Expected at most {SchemaVersion}.");
+        }
 
+        if (version < 1)
+        {
+            await UpgradeLegacySchemaAsync(db, ct);
+        }
+
+        if (version < 2)
+        {
+            var columns = await ReadColumnNamesAsync(db, "PRAGMA table_info('Users');", ct);
+            if (!columns.Contains("TokenVersion"))
+            {
+                await db.Database.ExecuteSqlRawAsync("""ALTER TABLE "Users" ADD COLUMN "TokenVersion" INTEGER NOT NULL DEFAULT 0;""", ct);
+            }
+
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "AttachmentStorage" (
+                    "Id" INTEGER PRIMARY KEY CHECK ("Id" = 1), "StorageId" TEXT NOT NULL
+                );
+                INSERT OR IGNORE INTO "AttachmentStorage" VALUES (1, lower(hex(randomblob(16))));
+                """, ct);
+        }
+
+        command.CommandText = """SELECT "StorageId" FROM "AttachmentStorage" WHERE "Id" = 1;""";
+        if (await command.ExecuteScalarAsync(ct) is not string storageId || !Guid.TryParseExact(storageId, "N", out _))
+        {
+            throw new InvalidOperationException("Missing or invalid attachment storage identity.");
+        }
+
+        if (version < SchemaVersion)
+        {
+            command.CommandText = $"PRAGMA user_version = {SchemaVersion};";
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        await transaction.CommitAsync(ct);
+        return storageId;
+    }
+
+    private static async Task UpgradeLegacySchemaAsync(NextTodoDbContext db, CancellationToken ct)
+    {
         var userColumns = await ReadColumnNamesAsync(db, "PRAGMA table_info('Users');", ct);
         if (!userColumns.Contains("Locale"))
         {
@@ -158,8 +207,6 @@ public static class DatabaseInitializer
             );
             CREATE INDEX IF NOT EXISTS "IX_TaskAttachments_TaskId_CreatedAt" ON "TaskAttachments" ("TaskId", "CreatedAt");
             """, ct);
-
-        await transaction.CommitAsync(ct);
     }
 
     private static async Task<HashSet<string>> ReadColumnNamesAsync(NextTodoDbContext db, string pragma, CancellationToken ct)

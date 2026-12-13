@@ -16,17 +16,37 @@ public sealed class ReminderScanner(
     IUnitOfWork unitOfWork,
     TimeProvider timeProvider) : IReminderScanner
 {
+    private const int BatchSize = 128;
+
     public async Task<int> ScanDueRemindersAsync(CancellationToken cancellationToken = default)
     {
         var utcNow = timeProvider.GetUtcNow().UtcDateTime;
+        var total = 0;
+        while (await tasks.HasDueRemindersAsync(utcNow, cancellationToken))
+        {
+            var (processed, sent) = await ScanBatchAsync(utcNow, cancellationToken);
+            total += sent;
+            if (processed < BatchSize)
+            {
+                break;
+            }
 
+            unitOfWork.ClearTracking();
+        }
+
+        return total;
+    }
+
+    private async Task<(int Processed, int Sent)> ScanBatchAsync(DateTime utcNow, CancellationToken cancellationToken)
+    {
         await using var tx = await unitOfWork.BeginWriteAsync(cancellationToken);
 
-        var dueTasks = await tasks.ListDueRemindersForUpdateAsync(utcNow, cancellationToken);
+        // Recheck under the write lock: another scan or a snooze may have won the race.
+        var dueTasks = await tasks.ListDueRemindersForUpdateAsync(utcNow, BatchSize, cancellationToken);
 
         if (dueTasks.Count == 0)
         {
-            return 0;
+            return (0, 0);
         }
 
         var recipientCandidates = dueTasks
@@ -77,6 +97,6 @@ public sealed class ReminderScanner(
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
-        return sentCount;
+        return (dueTasks.Count, sentCount);
     }
 }

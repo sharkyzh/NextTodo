@@ -251,6 +251,11 @@ export function QuickAddBar({
           }
           className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none max-md:min-h-11 max-md:text-base"
         />
+        {!expanded && !columnStatus && !onCancel && !title && (
+          <kbd aria-hidden="true" className="hidden rounded border border-border bg-muted/60 px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground md:pointer-fine:inline-block">
+            N
+          </kbd>
+        )}
         <Button
           type="submit"
           size="sm"

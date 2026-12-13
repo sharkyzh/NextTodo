@@ -161,6 +161,7 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const { t } = useI18n();
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const activeNavRef = useRef<HTMLButtonElement>(null);
 
   const [uncontrolledSection, setUncontrolledSection] =
     useState<SettingsSectionId>(() => (user ? "profile" : "appearance"));
@@ -242,6 +243,10 @@ export function SettingsPage({
     headingRef.current?.focus({ preventScroll: true });
   }, [focusHeadingSeq]);
 
+  useEffect(() => {
+    activeNavRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [resolvedSection, t]);
+
   const accountItems = visibleNavItems.filter((i) => i.group === "account");
   const workspaceItems = visibleNavItems.filter((i) => i.group === "workspace");
 
@@ -251,12 +256,13 @@ export function SettingsPage({
     return (
       <button
         key={item.id}
+        ref={isActive ? activeNavRef : undefined}
         type="button"
         data-settings-nav={item.id}
         aria-current={isActive ? "page" : undefined}
         onClick={() => handleSelectSection(item.id)}
         className={cn(
-          "flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:w-full md:px-2.5",
+          "flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11 md:w-full md:px-2.5",
           isActive
             ? "bg-active-surface font-medium text-foreground"
             : "text-text-secondary hover:bg-accent hover:text-foreground",
@@ -329,7 +335,7 @@ export function SettingsPage({
         <nav
           aria-label={t("settings.navAria")}
           data-glass-surface="settings-nav"
-          className="flex min-h-0 min-w-0 items-center gap-1 overflow-x-auto border-b border-border px-0.5 pt-0.5 pb-3 md:col-start-1 md:row-start-2 md:flex-col md:items-stretch md:gap-0.5 md:overflow-x-hidden md:overflow-y-auto md:border-b-0"
+          className="flex min-h-0 min-w-0 items-center gap-1 overflow-x-auto border-b border-border px-0.5 pt-0.5 pb-2 max-md:-mx-4 max-md:scroll-px-4 max-md:px-4 max-md:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%_-_1rem),transparent)] md:col-start-1 md:row-start-2 md:flex-col md:items-stretch md:gap-0.5 md:overflow-x-hidden md:overflow-y-auto md:border-b-0"
         >
           <span className="hidden px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:block">
             {t("settings.group.account")}

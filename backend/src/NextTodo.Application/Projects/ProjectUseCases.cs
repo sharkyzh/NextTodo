@@ -167,13 +167,7 @@ public sealed class ProjectUseCases(
             ?? throw UseCaseException.NotFound("PROJECT_NOT_FOUND", BackendMessages.ProjectNotFound);
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var projectTasks = await tasks.ListProjectTasksForUpdateAsync(wid, pid, cancellationToken);
-
-        foreach (var task in projectTasks)
-        {
-            task.ProjectId = null;
-            task.UpdatedAt = now;
-        }
+        await tasks.MoveProjectTasksToInboxAsync(wid, pid, now, cancellationToken);
 
         projects.Remove(project);
         await unitOfWork.SaveChangesAsync(cancellationToken);

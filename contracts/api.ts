@@ -325,6 +325,8 @@ export interface TaskQueryParams {
   status?: TaskStatus;
   priority?: TaskPriority;
   q?: string;
+  /** Maximum number of matching tasks (1..100). Omit to return all matches. */
+  limit?: number;
   /** Signed minutes EAST of UTC (e.g. +480 for UTC+8 = -new Date().getTimezoneOffset()). */
   tzOffsetMinutes?: number;
   /** Inclusive ISO 8601 deadline bound. */

@@ -1,0 +1,155 @@
+.auth-page::before,
+.auth-page::after {
+  content: "";
+}
+
+.auth-page::before,
+.auth-page::after,
+.auth-particles {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.auth-page::before {
+  --auth-glow: color-mix(in srgb, var(--primary) 22%, transparent);
+  background:
+    radial-gradient(ellipse 57% 77% at 7% 74%, var(--auth-glow), transparent 91%),
+    radial-gradient(ellipse 46% 70% at 98% 13%, var(--auth-glow), transparent 90%),
+    linear-gradient(127deg, var(--bg-active) -32%, transparent 48%, var(--bg-active) 130%);
+}
+
+.dark .auth-page::before {
+  --auth-glow: color-mix(in srgb, var(--primary) 15%, transparent);
+}
+
+/* Liquid Glass supplies its own canvas gradients on the body. */
+:root[data-liquid-glass] .auth-page::before {
+  content: none;
+}
+
+.auth-page::after {
+  --auth-line: color-mix(in srgb, var(--primary) 6%, transparent);
+  --auth-dot: color-mix(in srgb, var(--primary) 21%, transparent);
+  background:
+    linear-gradient(var(--auth-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--auth-line) 1px, transparent 1px),
+    radial-gradient(circle at 0.5px 0.5px, var(--auth-dot) 1px, transparent 1.5px);
+  background-size: 50px 50px;
+  mask-image: linear-gradient(140deg, transparent, black 42%, black 66%, transparent);
+}
+
+.auth-particles {
+  top: 4rem;
+  overflow: hidden;
+  color: var(--primary);
+}
+
+.auth-particles span {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, currentColor 10%, transparent),
+    0 0 10px 1px color-mix(in srgb, currentColor 40%, transparent);
+}
+
+.auth-flow,
+.auth-pulse {
+  display: none;
+}
+
+.auth-page [data-slot="label"] {
+  color: var(--foreground);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.auth-page [data-slot="input"] {
+  height: 3rem;
+  background-color: var(--card);
+  border-color: var(--input);
+  box-shadow: none;
+}
+
+.auth-page [data-slot="input"]:focus {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+@media (max-width: 47.999rem) {
+  .auth-particles span:nth-child(n+11) {
+    display: none;
+  }
+
+  .auth-page [data-slot="input"] {
+    font-size: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .auth-page::before {
+    animation: auth-glow 14s ease-in-out infinite alternate;
+  }
+
+  @keyframes auth-glow {
+    from { opacity: 0.78; }
+    to { opacity: 1; }
+  }
+
+  .auth-particles span {
+    animation: auth-drift 2.6s ease-in-out infinite alternate;
+  }
+
+  .auth-particles span:nth-child(even) {
+    --drift-x: 8px;
+    animation-duration: 3.4s;
+  }
+
+  .auth-particles span:nth-child(3n) {
+    animation-duration: 4.1s;
+  }
+
+  @keyframes auth-drift {
+    from { opacity: 0.24; }
+    to { opacity: 0.84; transform: translate(var(--drift-x, -6px), -9px); }
+  }
+
+  .auth-flow,
+  .auth-pulse {
+    display: inline;
+  }
+
+  .auth-flow path,
+  .auth-pulse {
+    animation: auth-travel 5.2s linear -1.1s infinite;
+  }
+
+  /* Round caps turn a zero-length dash into a dot on the same path as its trail. */
+  .auth-flow path {
+    --dash: 0px;
+    stroke-dasharray: var(--dash) 120;
+  }
+
+  .auth-flow .auth-trail {
+    --dash: 7px;
+  }
+
+  @keyframes auth-travel {
+    from { stroke-dashoffset: var(--dash); }
+    90%, to { stroke-dashoffset: calc(var(--dash) - 108px); }
+  }
+
+  .auth-pulse {
+    animation-name: auth-arrive;
+  }
+
+  @keyframes auth-arrive {
+    from, 81% { r: 12px; opacity: 0; }
+    85% { r: 15px; opacity: 0.65; }
+    to { r: 23px; opacity: 0; }
+  }
+}

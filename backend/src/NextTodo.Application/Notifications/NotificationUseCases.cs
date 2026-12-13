@@ -51,18 +51,7 @@ public sealed class NotificationUseCases(
         await access.RequireMembershipAsync(wid, userId, cancellationToken);
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var unread = await notifications.ListUnreadNotificationsForUpdateAsync(wid, userId, cancellationToken);
-
-        if (unread.Count > 0)
-        {
-            foreach (var notification in unread)
-            {
-                notification.IsRead = true;
-                notification.ReadAt = now;
-            }
-
-            await unitOfWork.SaveChangesAsync(cancellationToken);
-        }
+        await notifications.MarkUnreadNotificationsReadAsync(wid, userId, now, reminderTaskId: null, cancellationToken);
     }
 
     public async Task ClearReadAsync(Guid userId, Guid wid, CancellationToken cancellationToken)

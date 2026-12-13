@@ -141,10 +141,14 @@ export function TaskCalendarView({
       else byDay.set(key, [task]);
     }
     for (const items of byDay.values()) {
-      items.sort((a, b) => Date.parse(a.dueAt!) - Date.parse(b.dueAt!));
+      // Within a day, deadline order already puts overdue open tasks first.
+      items.sort((a, b) =>
+        (mode === "month" ? Number(a.status === "done") - Number(b.status === "done") : 0) ||
+        Date.parse(a.dueAt!) - Date.parse(b.dueAt!),
+      );
     }
     return byDay;
-  }, [tasks, loading]);
+  }, [tasks, loading, mode]);
 
   const activeTask = tasks.find((task) => task.id === draggedId);
   const selectedKey = toDateInputValue(date.toISOString());
@@ -288,8 +292,10 @@ export function TaskCalendarView({
                     <div className="mt-1 grid gap-1">
                       {renderTasks(visible)}
                       {mode === "month" && items.length > 3 && (
-                        <Button type="button" variant="ghost" size="xs" aria-expanded={expanded} onClick={() => setExpandedDay(expanded ? null : id)} className="justify-start px-1 text-muted-foreground">
-                          {expanded ? t("calendar.showLess") : t("calendar.showMore", { count: items.length - 3 })}
+                        <Button type="button" variant="ghost" size="xs" aria-expanded={expanded}
+                          aria-label={expanded ? t("calendar.showLess") : t("calendar.showMore", { count: items.length - 3 })}
+                          onClick={() => setExpandedDay(expanded ? null : id)} className="justify-start px-1 text-muted-foreground">
+                          {expanded ? t("calendar.showLess") : t("calendar.moreCount", { count: items.length - 3 })}
                         </Button>
                       )}
                     </div>

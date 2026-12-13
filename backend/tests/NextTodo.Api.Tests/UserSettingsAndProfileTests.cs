@@ -325,6 +325,8 @@ public sealed class UserSettingsAndProfileTests
         using var registration = await RegisterAsync(client);
         var registered = await TestApiClient.ReadJsonAsync<AuthResponse>(registration);
         var originalToken = ReadAuthToken(registration);
+        var otherDevice = factory.CreateApiClient();
+        await otherDevice.LoginAsync(AccountEmail, OriginalPassword);
 
         using var changed = await client.PostJsonAsync(PasswordPath,
             new { currentPassword = OriginalPassword, newPassword = NewPassword });
@@ -334,6 +336,10 @@ public sealed class UserSettingsAndProfileTests
         Assert.Equal(originalToken.Subject, token.Subject);
         Assert.NotEqual(originalToken.Id, token.Id);
         Assert.Equal(registered.User, await ReadMeAsync(client));
+        using var oldWorkspace = await otherDevice.GetAsync($"/api/workspaces/{registered.Workspaces[0].Id}/tasks");
+        Assert.Equal(HttpStatusCode.Unauthorized, oldWorkspace.StatusCode);
+        using var oldSession = await otherDevice.GetAsync("/api/auth/me");
+        await AssertErrorAsync(oldSession, HttpStatusCode.Unauthorized, "UNAUTHORIZED");
 
         var freshClient = factory.CreateApiClient();
         foreach (var password in new[] { OriginalPassword, NewPassword.Trim() })

@@ -12,6 +12,7 @@ using NextTodo.Api.Infrastructure;
 using NextTodo.Application.Accounts;
 using NextTodo.Application.Common;
 using NextTodo.Application.Notifications;
+using NextTodo.Application.Persistence;
 using NextTodo.Application.Projects;
 using NextTodo.Application.Tags;
 using NextTodo.Application.Tasks;
@@ -151,6 +152,26 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                 }
 
                 return Task.CompletedTask;
+            },
+            OnTokenValidated = async context =>
+            {
+                var http = context.HttpContext;
+                if (context.Principal is not { } principal || CurrentUser.FindId(principal) is not { } userId)
+                {
+                    context.Fail("Missing user ID.");
+                    return;
+                }
+
+                var users = http.RequestServices.GetRequiredService<IUserStore>();
+                var version = await users.GetTokenVersionAsync(userId, http.RequestAborted);
+                if (version != CurrentUser.TokenVersion(principal))
+                {
+                    if (HttpMethods.IsGet(http.Request.Method) && http.Request.Path == "/api/auth/me")
+                    {
+                        http.RequestServices.GetRequiredService<AuthCookieService>().ClearAuthCookie(http);
+                    }
+                    context.Fail("Session is no longer valid.");
+                }
             },
             OnChallenge = async context =>
             {

@@ -8,6 +8,8 @@ internal sealed partial class EfNextTodoStore(NextTodoDbContext db)
 {
     private readonly NextTodoDbContext _db = db;
 
+    public void ClearTracking() => _db.ChangeTracker.Clear();
+
     public async Task<IWriteTransaction> BeginWriteAsync(CancellationToken cancellationToken)
         => await SqliteTransactionHelper.BeginImmediateAsync(_db, cancellationToken);
 

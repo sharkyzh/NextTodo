@@ -93,14 +93,7 @@ public sealed class MemberUseCases(
         }
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var assignedTasks = await tasks.ListAssignedTasksForUpdateAsync(wid, uid, cancellationToken);
-
-        foreach (var task in assignedTasks)
-        {
-            task.AssigneeId = null;
-            task.UpdatedAt = now;
-        }
-
+        await tasks.UnassignMemberTasksAsync(wid, uid, now, cancellationToken);
         await notifications.RemoveMemberNotificationsAsync(wid, uid, cancellationToken);
         workspaces.Remove(targetMember);
 

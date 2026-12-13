@@ -1,6 +1,8 @@
 using System.Net;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using NextTodo.Api.Infrastructure;
 using NextTodo.Application.Contracts;
 
@@ -69,6 +71,52 @@ public sealed class TaskAttachmentTests
         Assert.False(File.Exists(staged));
         Assert.True(File.Exists(unrelated));
         Assert.Equal(7, (await ListAsync(restarted, route)).Count);
+
+        var quarantine = Path.Combine(factory.AttachmentRootPath, ".quarantine");
+        var isolated = Assert.Single(Directory.EnumerateFiles(quarantine, Path.GetFileName(orphan), SearchOption.AllDirectories));
+        Assert.Equal("orphan", await File.ReadAllTextAsync(isolated));
+        clock.Advance(TimeSpan.FromDays(8));
+        await using var later = factory.WithWebHostBuilder(_ => { });
+        using var laterClient = later.CreateClient();
+        Assert.False(File.Exists(isolated));
+        Assert.True(File.Exists(Path.Combine(datePath, $"{photo.Id:N}.jpg")));
+    }
+
+    [Fact]
+    public async Task Startup_DoesNotMoveFilesWhenTheAttachmentTableIsEmpty()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        await using (var initial = factory.WithWebHostBuilder(_ => { }))
+        {
+            using var client = initial.CreateClient();
+        }
+
+        var folder = Directory.CreateDirectory(Path.Combine(factory.AttachmentRootPath, "2026", "12", "10"));
+        var file = Path.Combine(folder.FullName, $"{Guid.NewGuid():N}.txt");
+        await File.WriteAllTextAsync(file, "keep");
+        using var restarted = factory.CreateClient();
+        Assert.Equal("keep", await File.ReadAllTextAsync(file));
+        Assert.False(Directory.Exists(Path.Combine(factory.AttachmentRootPath, ".quarantine")));
+    }
+
+    [Fact]
+    public async Task Startup_RejectsUnrelatedDatabaseWithoutTouchingAttachments()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var auth = await client.RegisterAsync("storage@attachment.test", Password, "Storage");
+        var route = Route(await CreateTaskAsync(client, auth.Workspaces[0].Id));
+        var attachment = await UploadAsync(client, route, "keep.txt", [1, 2, 3]);
+
+        await using var empty = new TestWebApplicationFactory();
+        await using var wrongHost = empty.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, config) =>
+            config.AddInMemoryCollection(new Dictionary<string, string?> { ["Attachments:RootPath"] = factory.AttachmentRootPath })));
+        var error = Assert.Throws<InvalidOperationException>(() => wrongHost.CreateClient());
+        Assert.Contains("another database", error.Message);
+
+        using var download = await client.GetAsync($"{route}/{attachment.Id}/download");
+        Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+        Assert.Equal(new byte[] { 1, 2, 3 }, await download.Content.ReadAsByteArrayAsync());
     }
 
     [Fact]
@@ -147,10 +195,12 @@ public sealed class TaskAttachmentTests
         var rejected = Assert.Single(results, response => response.StatusCode == HttpStatusCode.Conflict);
         Assert.Equal("ATTACHMENT_LIMIT_REACHED", (await TestApiClient.ReadErrorAsync(rejected)).Error.Code);
         Assert.Equal(10, (await ListAsync(client, route)).Count);
-        Assert.Equal(10, Directory.EnumerateFiles(factory.AttachmentRootPath, "*", SearchOption.AllDirectories).Count());
+        var marker = Path.Combine(factory.AttachmentRootPath, ".nexttodo-store");
+        Assert.True(File.Exists(marker));
+        Assert.Equal(10, Directory.EnumerateFiles(factory.AttachmentRootPath, "*", SearchOption.AllDirectories).Count(path => path != marker));
 
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/workspaces/{task.WorkspaceId}/tasks/{task.Id}")).StatusCode);
-        Assert.Empty(Directory.EnumerateFiles(factory.AttachmentRootPath, "*", SearchOption.AllDirectories));
+        Assert.Equal(marker, Assert.Single(Directory.EnumerateFiles(factory.AttachmentRootPath, "*", SearchOption.AllDirectories)));
         await using var db = new SqliteConnection($"Data Source={factory.DatabasePath}");
         await db.OpenAsync();
         await using var count = db.CreateCommand();
@@ -180,7 +230,7 @@ public sealed class TaskAttachmentTests
         {
             await db.OpenAsync();
             await using var drop = db.CreateCommand();
-            drop.CommandText = "DROP TABLE TaskAttachments;";
+            drop.CommandText = "DROP TABLE TaskAttachments; PRAGMA user_version = 0;";
             await drop.ExecuteNonQueryAsync();
         }
 

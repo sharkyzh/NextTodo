@@ -121,7 +121,7 @@ public sealed class AccountUseCases(
             [workspace.ToSummaryDto(WorkspaceRole.Admin, memberCount: 1)]);
     }
 
-    public async Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
+    public async Task<(AuthResponse Response, int TokenVersion)> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
     {
         var email = request.Email?.Trim().ToLowerInvariant() ?? string.Empty;
         var password = request.Password ?? string.Empty;
@@ -147,11 +147,11 @@ public sealed class AccountUseCases(
         if (verification == PasswordHashVerification.RehashNeeded)
         {
             var rehashed = passwordHasher.HashPassword(user, password);
-            await users.ChangePasswordHashAsync(user.Id, existingPasswordHash, rehashed, cancellationToken);
+            await users.ChangePasswordHashAsync(user.Id, existingPasswordHash, rehashed, revokeSessions: false, cancellationToken);
         }
 
         var userWorkspaces = await workspaces.ListUserWorkspacesAsync(user.Id, cancellationToken);
-        return new AuthResponse(user.ToDto(), userWorkspaces);
+        return (new AuthResponse(user.ToDto(), userWorkspaces), user.TokenVersion);
     }
 
     public async Task<AuthResponse?> MeAsync(Guid userId, CancellationToken cancellationToken)
@@ -289,7 +289,7 @@ public sealed class AccountUseCases(
         return (user.ToDto(), displayNameChanged);
     }
 
-    public async Task<UserDto> ChangePasswordAsync(
+    public async Task<(UserDto User, int TokenVersion)> ChangePasswordAsync(
         Guid? userId, ChangePasswordRequest? request, CancellationToken cancellationToken)
     {
         var errors = new Dictionary<string, List<BackendMessage>>();
@@ -318,7 +318,8 @@ public sealed class AccountUseCases(
         }
 
         var newHash = passwordHasher.HashPassword(user, newPassword);
-        var passwordChanged = await users.ChangePasswordHashAsync(user.Id, existingPasswordHash, newHash, cancellationToken);
+        var passwordChanged = await users.ChangePasswordHashAsync(
+            user.Id, existingPasswordHash, newHash, revokeSessions: true, cancellationToken);
 
         if (!passwordChanged)
         {
@@ -330,7 +331,7 @@ public sealed class AccountUseCases(
             throw InvalidCurrentPassword();
         }
 
-        return user.ToDto();
+        return (user.ToDto(), user.TokenVersion + 1);
     }
 
     private static UseCaseException InvalidCurrentPassword()

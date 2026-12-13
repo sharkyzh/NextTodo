@@ -22,7 +22,7 @@ public sealed class AuthController(
         CancellationToken cancellationToken)
     {
         var result = await useCases.RegisterAsync(request, RequestLocale.Resolve(HttpContext), cancellationToken);
-        SetAuthCookie(result.User);
+        SetAuthCookie(result.User, tokenVersion: 0);
         return StatusCode(StatusCodes.Status201Created, result);
     }
 
@@ -32,8 +32,8 @@ public sealed class AuthController(
         [FromBody] LoginRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await useCases.LoginAsync(request, cancellationToken);
-        SetAuthCookie(result.User);
+        var (result, tokenVersion) = await useCases.LoginAsync(request, cancellationToken);
+        SetAuthCookie(result.User, tokenVersion);
         return Ok(result);
     }
 
@@ -75,7 +75,7 @@ public sealed class AuthController(
         var (user, displayNameChanged) = await useCases.UpdateProfileAsync(CurrentUser.FindId(User), request, cancellationToken);
         if (displayNameChanged)
         {
-            SetAuthCookie(user);
+            SetAuthCookie(user, CurrentUser.TokenVersion(User));
         }
 
         return Ok(user);
@@ -87,11 +87,11 @@ public sealed class AuthController(
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] ChangePasswordRequest? request,
         CancellationToken cancellationToken)
     {
-        var user = await useCases.ChangePasswordAsync(CurrentUser.FindId(User), request, cancellationToken);
-        SetAuthCookie(user);
+        var (user, tokenVersion) = await useCases.ChangePasswordAsync(CurrentUser.FindId(User), request, cancellationToken);
+        SetAuthCookie(user, tokenVersion);
         return NoContent();
     }
 
-    private void SetAuthCookie(UserDto user)
-        => authCookieService.SetAuthCookie(HttpContext, jwtTokenService.CreateToken(user.Id, user.Email, user.DisplayName));
+    private void SetAuthCookie(UserDto user, int tokenVersion)
+        => authCookieService.SetAuthCookie(HttpContext, jwtTokenService.CreateToken(user.Id, user.Email, user.DisplayName, tokenVersion));
 }

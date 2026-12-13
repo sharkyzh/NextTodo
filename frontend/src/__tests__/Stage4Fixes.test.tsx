@@ -218,6 +218,7 @@ describe("Stage 4 frontend fixes", () => {
         members={MEMBERS}
         tags={TAGS}
         taskCount={2}
+        completedTaskCount={1}
         sidebarCollapsedDesktop={false}
         onExpandDesktopSidebar={vi.fn()}
         onChangeDisplayMode={vi.fn()}
@@ -227,6 +228,10 @@ describe("Stage 4 frontend fixes", () => {
       />,
     );
     expect(screen.queryByRole("combobox", { name: "按状态筛选" })).not.toBeInTheDocument();
+    expect(screen.getByText("筛选结果 1 未完成 · 1 已完成")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "移除筛选「进行中」" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "移除筛选「高优先级」" }));
+    expect(onChangeFilters).toHaveBeenLastCalledWith({ ...EMPTY_TASK_FILTERS, status: "in_progress" });
     await user.click(screen.getByRole("button", { name: "清除 (1)" }));
     expect(onChangeFilters).toHaveBeenLastCalledWith({
       ...EMPTY_TASK_FILTERS,
@@ -757,6 +762,8 @@ describe("Stage 4 frontend fixes", () => {
       completedAt: "2026-01-03T00:00:00Z",
     });
     let taskQuery = new URLSearchParams();
+    let releaseBoard!: () => void;
+    const boardReady = new Promise<void>((resolve) => { releaseBoard = resolve; });
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const { pathname, searchParams } = new URL(
@@ -777,6 +784,7 @@ describe("Stage 4 frontend fixes", () => {
         }
         const status = taskQuery.get("status");
         const includeCompleted = taskQuery.get("includeCompleted") === "true";
+        if (includeCompleted) await boardReady;
         const items = [openTask, doneTask].filter((task) =>
           status ? task.status === status : includeCompleted || task.status !== "done",
         );
@@ -819,6 +827,9 @@ describe("Stage 4 frontend fixes", () => {
     expect(taskQuery.get("status")).toBe("done");
 
     await user.click(screen.getByRole("button", { name: "看板" }));
+    expect(screen.queryByText("0 未完成 · 1 已完成")).not.toBeInTheDocument();
+    releaseBoard();
+    expect(await screen.findByText("1 未完成 · 1 已完成")).toBeInTheDocument();
     const todoColumn = await screen.findByRole("region", { name: "待办列" });
     const doneColumn = screen.getByRole("region", { name: "已完成列" });
     expect(within(todoColumn).getByText(openTask.title)).toBeInTheDocument();

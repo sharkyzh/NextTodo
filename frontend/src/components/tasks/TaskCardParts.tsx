@@ -28,7 +28,7 @@ export function TaskTags({ tags }: { tags: TagDto[] }) {
           key={tag.id}
           variant="secondary"
           title={tag.name}
-          className={cn("max-w-full px-1.5 py-0 text-[11px] font-normal", index === 1 && "max-md:hidden")}
+          className={cn("max-w-full border-transparent bg-muted/55 px-1.5 py-0 text-[11px] font-normal text-muted-foreground", index === 1 && "max-md:hidden")}
         >
           <span className="max-w-28 truncate">{tag.name}</span>
         </Badge>

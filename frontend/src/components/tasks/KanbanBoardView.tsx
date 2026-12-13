@@ -167,7 +167,7 @@ function KanbanCardContent({
           ? "rotate-[1deg] border-primary bg-popover shadow-[var(--shadow-lg)]"
           : selected
             ? "border-primary bg-active-surface/45 shadow-[var(--shadow-sm)]"
-            : "border-border bg-card shadow-[var(--shadow-sm)] hover:border-input",
+            : "border-border bg-card shadow-[var(--shadow-sm)] hover:border-input hover:bg-[color-mix(in_srgb,var(--card)_94%,var(--primary))]",
       )}
     >
       <div className="flex items-start gap-1.5 max-sm:gap-0">
@@ -179,7 +179,7 @@ function KanbanCardContent({
             aria-roledescription={t("dnd.sortableRoleDescription")}
             {...dragHandle.listeners}
             onClick={(e) => e.stopPropagation()}
-            className="flex h-6 w-4 shrink-0 items-center justify-center rounded cursor-grab touch-none text-muted-foreground opacity-50 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:h-11 max-lg:w-7 max-lg:opacity-100"
+            className="flex h-6 w-4 shrink-0 items-center justify-center rounded cursor-grab touch-none text-muted-foreground opacity-50 transition-opacity hover:text-text-secondary active:cursor-grabbing group-hover:opacity-100 focus:opacity-100 max-lg:h-11 max-lg:w-7 max-lg:opacity-100 pointer-coarse:h-11 pointer-coarse:w-7 pointer-coarse:opacity-100"
           >
             <GripVertical className="h-3.5 w-3.5" />
           </button>
@@ -201,7 +201,7 @@ function KanbanCardContent({
             e.stopPropagation();
             onToggleComplete?.();
           }}
-          className="group/check flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-lg:size-11"
+          className="group/check flex size-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-lg:size-11 pointer-coarse:size-11"
         >
           <TaskCheckMark done={isDone} />
         </button>
@@ -213,11 +213,11 @@ function KanbanCardContent({
             onSelect?.();
           }}
           className={cn(
-            "min-w-0 flex-1 line-clamp-3 break-words self-start text-left text-sm font-semibold leading-snug focus:outline-none focus-visible:underline max-lg:pt-3 lg:pt-0.5",
-            isDone ? "text-muted-foreground line-through" : "text-foreground",
+            "min-w-0 flex-1 line-clamp-3 break-words self-start text-left text-[15px] leading-snug font-medium focus:outline-none focus-visible:underline max-lg:pt-3 lg:pt-0.5 lg:pointer-coarse:pt-3",
+            isDone ? "text-muted-foreground" : "text-foreground",
           )}
         >
-          <span title={task.title}>{task.title}</span>
+          <span title={task.title} className={isDone ? "task-strike line-through" : undefined}>{task.title}</span>
         </button>
 
         {onMove && (
@@ -230,7 +230,7 @@ function KanbanCardContent({
                 id={moveTriggerId}
                 aria-label={t(onArchive ? "taskList.actionsAria" : "kanban.moveMenuAria", { title: task.title })}
                 onClick={(e) => e.stopPropagation()}
-                className="max-lg:size-11"
+                className="task-actions max-lg:size-11 pointer-coarse:size-11"
               >
                 <Ellipsis className="size-4" aria-hidden="true" />
               </Button>
@@ -279,7 +279,7 @@ function KanbanCardContent({
             <span
               className={cn(
                 "tabular-nums inline-flex items-center gap-1 text-xs font-medium",
-                overdue ? "text-red-700 dark:text-red-400" : "text-text-secondary",
+                overdue ? "text-red-700 dark:text-red-300" : "text-text-secondary",
               )}
             >
               <Calendar className="size-3 shrink-0" aria-hidden="true" />
@@ -340,7 +340,8 @@ function KanbanCardContent({
           )}
 
           {totalSubtasks > 0 && (
-            <span className="tabular-nums inline-flex items-center gap-0.5 text-muted-foreground">
+            <span className={cn("inline-flex items-center gap-1 tabular-nums",
+              completedSubtasks === totalSubtasks ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground")}>
               <ListChecks className="h-3 w-3" />
               {completedSubtasks}/{totalSubtasks}
             </span>
@@ -361,7 +362,7 @@ function KanbanCardContent({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                className="max-lg:size-11"
+                className="max-lg:size-11 pointer-coarse:size-11"
                 title={t("inspector.archiveTask")}
                 aria-label={t("taskList.archiveAria", { title: task.title })}
                 onClick={(event) => {

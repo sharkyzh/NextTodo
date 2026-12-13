@@ -504,10 +504,12 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       ...matchMedia(query),
       matches: query === "(min-width: 1024px)",
     }));
-    const tasks: TaskDto[] = [8, 13, 15, 17].map((hour) => ({
+    const tasks: TaskDto[] = [7, 17, 8, 15, 13].map((hour) => ({
       ...RECURRING_TASK,
       id: `calendar-${hour}`,
       title: `日历任务 ${hour}`,
+      status: hour === 7 ? "done" : "todo",
+      completedAt: hour === 7 ? new Date(2026, 11, 10, 7).toISOString() : null,
       dueAt: new Date(2026, 11, 10, hour).toISOString(),
     }));
     const queries: URLSearchParams[] = [];
@@ -560,11 +562,16 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       expect(queries.at(-1)?.get("dueFrom")).toBe(new Date(2026, 10, 30).toISOString());
       expect(queries.at(-1)?.get("includeCompleted")).toBe("true");
       expect(calendar.queryByRole("button", { name: /^日历任务 17\b/ })).toBeNull();
-      await user.click(calendar.getByRole("button", { name: "再显示 1 项" }));
+      expect(calendar.queryByRole("button", { name: /^日历任务 7\b/ })).toBeNull();
+      const showMore = calendar.getByRole("button", { name: "再显示 2 项" });
+      expect(showMore).toHaveTextContent("+2 项");
+      await user.click(showMore);
       expect(calendar.getByRole("button", { name: /^日历任务 17\b/ })).toBeVisible();
+      expect(calendar.getByRole("button", { name: /^日历任务 7\b/ })).toBeVisible();
 
       await user.click(calendar.getByRole("button", { name: "周历" }));
       await waitFor(() => expect(queries.at(-1)?.get("dueBefore")).toBe(new Date(2026, 11, 14).toISOString()));
+      expect((await calendar.findAllByRole("button", { name: /^日历任务 / }))[0]).toHaveTextContent("日历任务 7");
       expect(within(addOn("2026-12-10")).getByRole("button", { pressed: true })).toBeVisible();
       await user.click(calendar.getByRole("button", { name: "下一周" }));
       await waitFor(() => expect(queries.at(-1)?.get("dueFrom")).toBe(new Date(2026, 11, 14).toISOString()));
@@ -1036,6 +1043,46 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       expect(task).toHaveFocus();
     },
   );
+
+  it("keeps title editing single-line and requires opening the subtask menu before deleting", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(okJson({ items: [] }));
+    const user = userEvent.setup();
+    const save = vi.fn().mockResolvedValue(undefined);
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const noop = vi.fn().mockResolvedValue(undefined);
+    const task = RECURRING_TASK;
+    const first = task.subtasks[0];
+    render(
+      <TaskInspector
+        task={task} user={ADMIN_USER} workspaceRole="admin" projects={PROJECTS} tags={TAGS} members={MEMBERS}
+        onClose={vi.fn()} onPatchTask={save} onSnoozeTask={noop} onDeleteTask={noop}
+        onCreateSubtask={noop} onUpdateSubtask={noop} onReorderSubtasks={noop} onDeleteSubtask={remove}
+      />,
+    );
+
+    const title = screen.getByRole("textbox", { name: "任务标题" });
+    await user.clear(title);
+    await user.tab();
+    expect(title).toHaveValue(task.title);
+    expect(save).not.toHaveBeenCalled();
+    await user.clear(title);
+    await user.paste("评审方案\n确认上线日期");
+    fireEvent.keyDown(title, { key: "Enter", isComposing: true });
+    expect(save).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(save).toHaveBeenCalledExactlyOnceWith(task.id, { title: "评审方案 确认上线日期" });
+
+    expect(screen.queryByLabelText(/删除子任务/)).toBeNull();
+    const menu = screen.getByRole("button", { name: `子任务「${first.title}」操作` });
+    await user.click(menu);
+    expect(screen.getByRole("menuitem", { name: "上移子任务" })).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    expect(remove).not.toHaveBeenCalled();
+    expect(menu).toHaveFocus();
+    await user.click(menu);
+    await user.click(screen.getByRole("menuitem", { name: `删除子任务「${first.title}」` }));
+    expect(remove).toHaveBeenCalledExactlyOnceWith(task.id, first.id);
+  });
 
   it("saves the displayed subtask order after a keyboard drop", async () => {
     const user = userEvent.setup();

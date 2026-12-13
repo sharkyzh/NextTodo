@@ -74,10 +74,15 @@ internal sealed partial class EfNextTodoStore
         }
 
         var searchTerm = filter.SearchTerm;
-        var filterSearchInMemory = false;
         if (!string.IsNullOrEmpty(searchTerm))
         {
-            if (IsAscii(searchTerm))
+            if (searchTerm.ToUpperInvariant() == searchTerm.ToLowerInvariant())
+            {
+                query = query.Where(t => t.Title.Contains(searchTerm)
+                    || t.Description.Contains(searchTerm)
+                    || t.Subtasks.Any(s => s.Title.Contains(searchTerm)));
+            }
+            else if (IsAscii(searchTerm))
             {
                 var lowered = searchTerm.ToLowerInvariant();
                 query = query.Where(t =>
@@ -87,11 +92,13 @@ internal sealed partial class EfNextTodoStore
             }
             else
             {
-                filterSearchInMemory = true;
+                query = query.Where(t => NextTodoDbContext.ContainsIgnoreCase(t.Title, searchTerm)
+                    || NextTodoDbContext.ContainsIgnoreCase(t.Description, searchTerm)
+                    || t.Subtasks.Any(s => NextTodoDbContext.ContainsIgnoreCase(s.Title, searchTerm)));
             }
         }
 
-        query = filter.View switch
+        var ordered = filter.View switch
         {
             SmartView.Completed or SmartView.Archived => query
                 .OrderByDescending(t => t.CompletedAt)
@@ -107,19 +114,13 @@ internal sealed partial class EfNextTodoStore
                 .ThenBy(t => t.CreatedAt)
         };
 
-        var tasks = await query.ToListAsync(cancellationToken);
-
-        if (filterSearchInMemory && !string.IsNullOrEmpty(searchTerm))
+        query = ordered.ThenBy(t => t.Id);
+        if (filter.Limit is { } limit)
         {
-            tasks = tasks
-                .Where(t =>
-                    t.Title.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)
-                    || t.Description.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)
-                    || t.Subtasks.Any(s => s.Title.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
+            query = query.Take(limit);
         }
 
-        return tasks;
+        return await query.ToListAsync(cancellationToken);
     }
 
     private static IQueryable<TodoTask> FilterByArchiveStatus(IQueryable<TodoTask> query, DateTime utcNow, bool archived)
@@ -168,16 +169,28 @@ internal sealed partial class EfNextTodoStore
                 && task.Status == status && !excludedTaskIds.Contains(task.Id))
             .OrderBy(task => task.Position).ThenBy(task => task.CreatedAt).ToListAsync(cancellationToken);
 
-    public Task<List<TodoTask>> ListAssignedTasksForUpdateAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken)
-        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.AssigneeId == userId).ToListAsync(cancellationToken);
+    public Task UnassignMemberTasksAsync(Guid workspaceId, Guid userId, DateTime now, CancellationToken cancellationToken)
+        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.AssigneeId == userId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(t => t.AssigneeId, (Guid?)null)
+                .SetProperty(t => t.UpdatedAt, now), cancellationToken);
 
-    public Task<List<TodoTask>> ListProjectTasksForUpdateAsync(Guid workspaceId, Guid projectId, CancellationToken cancellationToken)
-        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.ProjectId == projectId).ToListAsync(cancellationToken);
+    public Task MoveProjectTasksToInboxAsync(Guid workspaceId, Guid projectId, DateTime now, CancellationToken cancellationToken)
+        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.ProjectId == projectId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(t => t.ProjectId, (Guid?)null)
+                .SetProperty(t => t.UpdatedAt, now), cancellationToken);
 
-    public Task<List<TodoTask>> ListDueRemindersForUpdateAsync(DateTime utcNow, CancellationToken cancellationToken)
+    private IQueryable<TodoTask> DueReminders(DateTime utcNow)
         => _db.Tasks.Where(task => task.Status != TodoTaskStatus.Done
-                && task.RemindAt != null && task.RemindAt <= utcNow && task.ReminderSentAt == null)
-            .ToListAsync(cancellationToken);
+                && task.RemindAt != null && task.RemindAt <= utcNow && task.ReminderSentAt == null);
+
+    public Task<bool> HasDueRemindersAsync(DateTime utcNow, CancellationToken cancellationToken)
+        => DueReminders(utcNow).AnyAsync(cancellationToken);
+
+    public Task<List<TodoTask>> ListDueRemindersForUpdateAsync(DateTime utcNow, int limit, CancellationToken cancellationToken)
+        => DueReminders(utcNow).OrderBy(task => task.RemindAt).ThenBy(task => task.Id)
+            .Take(limit).ToListAsync(cancellationToken);
 
     public Task<Subtask?> FindSubtaskForUpdateAsync(Guid taskId, Guid subtaskId, CancellationToken cancellationToken)
         => _db.Subtasks.FirstOrDefaultAsync(subtask => subtask.TaskId == taskId && subtask.Id == subtaskId, cancellationToken);

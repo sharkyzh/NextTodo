@@ -9,7 +9,7 @@ import {
   type AuthResponse,
 } from "@contracts/api";
 import { I18nProvider } from "@/lib/i18n";
-import { ThemeProvider } from "@/lib/theme";
+import { THEME_PALETTE_STORAGE_KEY, ThemeProvider } from "@/lib/theme";
 import { AuthView } from "@/components/auth/AuthView";
 
 const MOCK_AUTH_RESPONSE: AuthResponse = {
@@ -107,6 +107,58 @@ describe("AuthView", () => {
       screen.getByText(/密码长度至少需要 8 位字符/i),
     ).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reveals passwords on demand and masks them again when switching forms", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected request"));
+    render(
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={vi.fn()} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+
+    const password = screen.getByLabelText("密码");
+    expect(password).toHaveAttribute("type", "password");
+    expect(password).toHaveAttribute("autocomplete", "current-password");
+    await user.type(screen.getByLabelText("邮箱"), "user@example.com");
+    await user.type(password, "test-only");
+    await user.click(screen.getByRole("button", { name: "显示密码" }));
+    expect(password).toHaveAttribute("type", "text");
+    await user.click(screen.getByRole("button", { name: "隐藏密码" }));
+    expect(password).toHaveAttribute("type", "password");
+
+    await user.click(screen.getByRole("button", { name: "显示密码" }));
+    await user.click(screen.getByRole("button", { name: "注册账号" }));
+    const newPassword = screen.getByLabelText("密码");
+    expect(newPassword).toHaveAttribute("type", "password");
+    expect(newPassword).toHaveAttribute("autocomplete", "new-password");
+    expect(newPassword).toHaveValue("test-only");
+    expect(screen.getByLabelText("邮箱")).toHaveValue("user@example.com");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("uses the stored color theme and persists a different selection before login", async () => {
+    window.localStorage.setItem(THEME_PALETTE_STORAGE_KEY, "amber");
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={vi.fn()} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+
+    const palette = screen.getByRole("combobox", { name: "主题配色" });
+    expect(palette).toHaveTextContent("琥珀");
+    await user.click(palette);
+    await user.click(screen.getByRole("option", { name: "松石" }));
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "teal");
+    expect(window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe("teal");
   });
 
   it("hides T1 local demo quick-fill UI when import.meta.env.DEV is false", () => {

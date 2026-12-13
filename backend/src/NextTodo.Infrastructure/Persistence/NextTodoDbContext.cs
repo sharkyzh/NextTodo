@@ -17,6 +17,10 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
     public DbSet<TaskTag> TaskTags => Set<TaskTag>();
     public DbSet<Notification> Notifications => Set<Notification>();
 
+    [DbFunction("nexttodo_contains_ignore_case")]
+    public static bool ContainsIgnoreCase(string value, string term)
+        => value.Contains(term, StringComparison.OrdinalIgnoreCase);
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
@@ -40,6 +44,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
             entity.Property(u => u.ListDensity).IsRequired().HasMaxLength(16).HasDefaultValue("comfortable");
             entity.Property(u => u.DefaultView).IsRequired().HasMaxLength(16).HasDefaultValue("today");
             entity.Property(u => u.PasswordHash).IsRequired();
+            entity.Property(u => u.TokenVersion).HasDefaultValue(0);
             entity.HasIndex(u => u.Email).IsUnique();
         });
 

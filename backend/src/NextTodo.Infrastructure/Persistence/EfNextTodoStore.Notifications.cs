@@ -34,31 +34,28 @@ internal sealed partial class EfNextTodoStore
             notification => notification.WorkspaceId == workspaceId && notification.UserId == userId && notification.Id == notificationId,
             cancellationToken);
 
-    public Task<List<Notification>> ListUnreadNotificationsForUpdateAsync(
-        Guid workspaceId, Guid userId, CancellationToken cancellationToken)
-        => _db.Notifications.Where(notification =>
-                notification.WorkspaceId == workspaceId && notification.UserId == userId && !notification.IsRead)
-            .ToListAsync(cancellationToken);
+    public Task MarkUnreadNotificationsReadAsync(
+        Guid workspaceId, Guid userId, DateTime now, Guid? reminderTaskId, CancellationToken cancellationToken)
+    {
+        var unread = _db.Notifications.Where(n => n.WorkspaceId == workspaceId && n.UserId == userId && !n.IsRead);
+        if (reminderTaskId is { } taskId)
+        {
+            unread = unread.Where(n => n.TaskId == taskId && n.Type == NotificationType.ReminderDue);
+        }
 
-    public Task<List<Notification>> ListUnreadTaskRemindersForUpdateAsync(
-        Guid workspaceId, Guid userId, Guid taskId, CancellationToken cancellationToken)
-        => _db.Notifications.Where(notification => notification.WorkspaceId == workspaceId
-                && notification.UserId == userId && notification.TaskId == taskId
-                && notification.Type == NotificationType.ReminderDue && !notification.IsRead)
-            .ToListAsync(cancellationToken);
+        return unread.ExecuteUpdateAsync(setters => setters
+            .SetProperty(n => n.IsRead, true)
+            .SetProperty(n => n.ReadAt, now), cancellationToken);
+    }
 
     public Task DeleteReadNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken)
         => _db.Notifications.Where(notification =>
                 notification.WorkspaceId == workspaceId && notification.UserId == userId && notification.IsRead)
             .ExecuteDeleteAsync(cancellationToken);
 
-    public async Task RemoveMemberNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken)
-    {
-        var notifications = await _db.Notifications
-            .Where(notification => notification.WorkspaceId == workspaceId && notification.UserId == userId)
-            .ToListAsync(cancellationToken);
-        _db.Notifications.RemoveRange(notifications);
-    }
+    public Task RemoveMemberNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken)
+        => _db.Notifications.Where(n => n.WorkspaceId == workspaceId && n.UserId == userId)
+            .ExecuteDeleteAsync(cancellationToken);
 
     public void Add(Notification notification) => _db.Notifications.Add(notification);
 }

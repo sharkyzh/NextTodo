@@ -119,6 +119,7 @@ interface TaskSearchState {
   items: TaskDto[];
 }
 
+const TASK_RESULT_LIMIT = 8;
 const EMPTY_TASK_SEARCH_STATE: TaskSearchState = {
   query: "",
   workspaceId: "",
@@ -217,7 +218,7 @@ export function CommandPalette({
       try {
         const res = await api.tasks.list(
           workspaceId,
-          { q: trimmed, includeCompleted: true, includeArchived: true },
+          { q: trimmed, limit: TASK_RESULT_LIMIT, includeCompleted: true, includeArchived: true },
           controller.signal,
         );
         if (!controller.signal.aborted) {
@@ -259,7 +260,7 @@ export function CommandPalette({
     const q = trimmedQuery.toLowerCase();
     const list: PaletteItem[] = [];
 
-    for (const task of freshTaskResults.slice(0, 8)) {
+    for (const task of freshTaskResults.slice(0, TASK_RESULT_LIMIT)) {
       list.push({
         id: `task-${task.id}`,
         section: "tasks",

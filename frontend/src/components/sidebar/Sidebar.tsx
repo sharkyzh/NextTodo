@@ -216,13 +216,14 @@ export function Sidebar({
     >
       {/* Workspace switcher header */}
       <div className="px-3 pt-3 pb-2">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
                 data-sidebar-trigger="workspace-switcher"
-                className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
+                title={activeWorkspace.name}
+                className="flex min-w-0 flex-1 items-center justify-between gap-1 rounded-lg py-1.5 pr-1 pl-2 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground">
@@ -571,20 +572,13 @@ export function Sidebar({
                           className="h-2.5 w-2.5 shrink-0 rounded-full"
                           style={{ backgroundColor: project.color }}
                         />
-                        <span className="truncate">{project.name}</span>
+                        <span className="truncate" title={project.name}>{project.name}</span>
                       </span>
-                      <span className="ml-2 flex items-center gap-1 tabular-nums">
-                        {project.openTaskCount > 0 && (
-                          <span
-                            className={cn(
-                              "text-xs text-muted-foreground",
-                              isAdmin && "group-hover:opacity-0",
-                            )}
-                          >
-                            {project.openTaskCount}
-                          </span>
-                        )}
-                      </span>
+                      {project.openTaskCount > 0 && (
+                        <span className="ml-2 shrink-0 text-xs text-muted-foreground tabular-nums">
+                          {project.openTaskCount}
+                        </span>
+                      )}
                     </button>
 
                     {isAdmin && (
@@ -596,7 +590,7 @@ export function Sidebar({
                             aria-label={t("sidebar.projectOptionsAria", {
                               name: project.name,
                             })}
-                            className="absolute right-1.5 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity outline-none hover:bg-card hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 max-lg:opacity-100"
+                            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-card max-lg:size-11 pointer-coarse:size-11"
                           >
                             <MoreHorizontal className="h-3.5 w-3.5" />
                           </button>
@@ -740,7 +734,7 @@ export function Sidebar({
                     key={tag.id}
                     variant={active ? "brand" : "outline"}
                     className={cn(
-                      "group gap-0 p-0 text-[11px] font-normal",
+                      "group max-w-full gap-0 p-0 text-[11px] font-normal",
                       active
                         ? "border-primary font-medium"
                         : "border-transparent bg-card/40 hover:border-input hover:bg-card",
@@ -753,7 +747,7 @@ export function Sidebar({
                         onCloseMobile();
                       }}
                       className={cn(
-                        "inline-flex items-center gap-1 rounded-full py-0.5 pl-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                        "inline-flex min-w-0 items-center gap-1 rounded-full py-0.5 pl-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/60 max-lg:min-h-9 pointer-coarse:min-h-9",
                         isAdmin ? "pr-1" : "pr-2",
                       )}
                     >
@@ -761,10 +755,10 @@ export function Sidebar({
                         className="h-2.5 w-2.5"
                         style={{ color: tag.color }}
                       />
-                      <span>{tag.name}</span>
+                      <span className="truncate">{tag.name}</span>
                     </button>
                     {isAdmin && (
-                      <span className="inline-flex items-center pr-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-lg:opacity-100">
+                      <span className="pointer-events-none inline-flex shrink-0 items-center pr-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 max-lg:pointer-events-auto max-lg:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
                         <button
                           type="button"
                           data-tag-edit-trigger={tag.id}
@@ -772,7 +766,7 @@ export function Sidebar({
                             name: tag.name,
                           })}
                           onClick={() => onEditTag(tag)}
-                          className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                          className="grid place-items-center rounded p-0.5 text-muted-foreground hover:text-foreground max-lg:size-9 pointer-coarse:size-9"
                         >
                           <Pencil className="h-2.5 w-2.5" />
                         </button>
@@ -782,7 +776,7 @@ export function Sidebar({
                             name: tag.name,
                           })}
                           onClick={() => onDeleteTag(tag)}
-                          className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                          className="grid place-items-center rounded p-0.5 text-muted-foreground hover:text-destructive max-lg:size-9 pointer-coarse:size-9"
                         >
                           <X className="h-2.5 w-2.5" />
                         </button>

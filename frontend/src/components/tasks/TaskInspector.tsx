@@ -77,6 +77,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar } from "@/components/ui/Avatar";
@@ -174,7 +175,7 @@ function SortableSubtaskRow({
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        "group flex items-center gap-2 rounded-lg border px-2 py-1.5",
+        "flex items-center gap-2 rounded-lg border px-2 py-1 max-md:gap-0.5 max-md:px-0 max-md:py-0.5 pointer-coarse:gap-0.5",
         isDragging
           ? "relative z-10 border-primary bg-popover shadow-[var(--shadow-md)]"
           : "border-transparent hover:border-border hover:bg-background",
@@ -587,22 +588,23 @@ export function TaskInspector({
       </div>
 
       {/* Scrollable body */}
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+      <div className="task-inspector-body min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
         <div>
-          <input
+          <textarea
             aria-label={t("inspector.taskTitleAria")}
-            type="text"
+            rows={2}
             value={titleDraft}
-            onChange={(e) => setTitleDraft(e.target.value)}
+            onChange={(e) => setTitleDraft(e.target.value.replace(/[\r\n]+/g, " "))}
             onBlur={() => void commitTitle()}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") {
+                e.preventDefault();
                 e.currentTarget.blur();
               }
             }}
             className={cn(
-              "w-full rounded-md bg-transparent text-lg font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:text-xl",
+              "block field-sizing-content max-h-[35dvh] w-full resize-none rounded-md bg-transparent text-lg leading-snug font-semibold tracking-tight text-pretty wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:text-xl",
               isDone ? "text-muted-foreground line-through" : "text-foreground",
             )}
           />
@@ -809,7 +811,7 @@ export function TaskInspector({
                     aria-pressed={active}
                     onClick={() => void handleToggleTag(tag.id)}
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                      "inline-flex min-h-6 max-w-full items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs wrap-anywhere transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-9 pointer-coarse:min-h-9",
                       active
                         ? "border-primary bg-brand-soft font-medium text-primary"
                         : "border-border bg-background text-text-secondary hover:border-input",
@@ -1054,16 +1056,16 @@ export function TaskInspector({
                           isCompleted: !subtask.isCompleted,
                         })
                       }
-                      className={cn(
-                        "flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                      className="group/check grid size-6 shrink-0 place-items-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-11 pointer-coarse:size-11"
+                    >
+                      <span className={cn(
+                        "grid size-4 place-items-center rounded border transition-colors max-md:size-5 pointer-coarse:size-5",
                         subtask.isCompleted
                           ? "border-primary bg-primary text-primary-foreground"
-                          : "border-input hover:border-primary",
-                      )}
-                    >
-                      {subtask.isCompleted && (
-                        <Check className="h-2.5 w-2.5 stroke-[3]" />
-                      )}
+                          : "border-task-check group-hover/check:border-primary",
+                      )}>
+                        {subtask.isCompleted && <Check className="size-3 stroke-[3]" />}
+                      </span>
                     </button>
 
                     {editingSubtaskId === subtask.id ? (
@@ -1097,7 +1099,7 @@ export function TaskInspector({
                           setEditingSubtaskTitle(subtask.title);
                         }}
                         className={cn(
-                          "min-w-0 flex-1 truncate text-left text-xs",
+                          "min-w-0 flex-1 truncate text-left text-[13px] max-md:min-h-10 pointer-coarse:min-h-10",
                           subtask.isCompleted
                             ? "text-muted-foreground line-through"
                             : "text-foreground",
@@ -1107,39 +1109,41 @@ export function TaskInspector({
                       </button>
                     )}
 
-                    <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                      <button
-                        type="button"
-                        disabled={isSavingSubtaskOrder || index === 0}
-                        aria-label={t("inspector.moveSubtaskUpAria")}
-                        onClick={() => void handleMoveSubtask(index, index - 1)}
-                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
-                      >
-                        <ArrowUp className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={
-                          isSavingSubtaskOrder ||
-                          index === subtaskIds.length - 1
-                        }
-                        aria-label={t("inspector.moveSubtaskDownAria")}
-                        onClick={() => void handleMoveSubtask(index, index + 1)}
-                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
-                      >
-                        <ArrowDown className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={t("inspector.deleteSubtaskAria", {
-                          title: subtask.title,
-                        })}
-                        onClick={() => void onDeleteSubtask(task.id, subtask.id)}
-                        className="rounded p-0.5 text-muted-foreground hover:bg-destructive-soft hover:text-destructive"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={t("inspector.subtaskActions", { title: subtask.title })}
+                          className="shrink-0 text-muted-foreground max-md:size-11 pointer-coarse:size-11"
+                        >
+                          <Ellipsis className="size-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="max-md:[&_[role=menuitem]]:min-h-11 pointer-coarse:[&_[role=menuitem]]:min-h-11">
+                        <DropdownMenuItem
+                          disabled={isSavingSubtaskOrder || index === 0}
+                          onSelect={() => void handleMoveSubtask(index, index - 1)}
+                        >
+                          <ArrowUp className="size-4" /> {t("inspector.moveSubtaskUpAria")}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          disabled={isSavingSubtaskOrder || index === subtaskIds.length - 1}
+                          onSelect={() => void handleMoveSubtask(index, index + 1)}
+                        >
+                          <ArrowDown className="size-4" /> {t("inspector.moveSubtaskDownAria")}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          aria-label={t("inspector.deleteSubtaskAria", { title: subtask.title })}
+                          onSelect={() => void onDeleteSubtask(task.id, subtask.id)}
+                        >
+                          <Trash2 className="size-4" /> {t("common.delete")}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </SortableSubtaskRow>
                 ))}
               </div>
