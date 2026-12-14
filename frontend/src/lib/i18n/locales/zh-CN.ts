@@ -426,6 +426,7 @@ export const zhCN = {
   "settings.palette.teal": "松石",
   "settings.palette.amber": "琥珀",
   "settings.palette.rose": "暮莓",
+  "settings.palette.cloud": "云蓝",
   "settings.paletteScope": "显示模式、主题配色和液态玻璃设置会随账号同步。",
   "settings.liquidGlass": "液态玻璃",
   "settings.liquidGlassDescription": "为侧栏、顶栏和弹窗等界面添加半透明效果，沿用当前配色。",

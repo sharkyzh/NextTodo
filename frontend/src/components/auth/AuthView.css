@@ -24,7 +24,8 @@
   --auth-glow: color-mix(in srgb, var(--primary) 15%, transparent);
 }
 
-/* Liquid Glass supplies its own canvas gradients on the body. */
+/* Cloud and Liquid Glass supply their own canvas gradients. */
+:root[data-theme-palette="cloud"] .auth-page::before,
 :root[data-liquid-glass] .auth-page::before {
   content: none;
 }

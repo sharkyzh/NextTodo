@@ -52,6 +52,10 @@
   }
 }
 
+:root[data-liquid-glass][data-theme-palette="cloud"] {
+  --glass-canvas-image: var(--cloud-canvas);
+}
+
 :root[data-liquid-glass] body {
   background-color: var(--background);
   background-image: var(--glass-canvas-image, none);

@@ -83,6 +83,7 @@ public sealed class UserSettingsAndProfileTests
     [InlineData("teal")]
     [InlineData("amber")]
     [InlineData("rose")]
+    [InlineData("cloud")]
     public async Task Preferences_PatchThemePaletteReturnsAndPersistsExactValue(string themePalette)
     {
         await using var factory = new TestWebApplicationFactory();
@@ -101,8 +102,8 @@ public sealed class UserSettingsAndProfileTests
     }
 
     [Theory]
-    [InlineData("zh-CN", "主题配色必须为 indigo、teal、amber 或 rose。")]
-    [InlineData(English, "Theme palette must be indigo, teal, amber, or rose.")]
+    [InlineData("zh-CN", "主题配色必须为 indigo、teal、amber、rose 或 cloud。")]
+    [InlineData(English, "Theme palette must be indigo, teal, amber, rose, or cloud.")]
     public async Task Preferences_RejectsRetiredLiquidGlassPalette(string locale, string expectedMessage)
     {
         await using var factory = new TestWebApplicationFactory();

@@ -450,6 +450,7 @@ export const en: TranslationDictionary = {
   "settings.palette.teal": "Teal",
   "settings.palette.amber": "Amber",
   "settings.palette.rose": "Rose",
+  "settings.palette.cloud": "Cloud Blue",
   "settings.paletteScope":
     "Display mode, color theme, and Liquid Glass sync across devices.",
   "settings.liquidGlass": "Liquid Glass",

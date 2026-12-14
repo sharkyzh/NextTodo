@@ -206,7 +206,7 @@ describe("Liquid Glass appearance setting", () => {
     ).not.toBeNull();
 
     const paletteOptions = within(screen.getByRole("group", { name: "主题配色" }));
-    expect(paletteOptions.getAllByRole("radio")).toHaveLength(4);
+    expect(paletteOptions.getAllByRole("radio")).toHaveLength(THEME_PALETTES.length);
     for (const palette of THEME_PALETTES) {
       expect(
         container.querySelector(`[data-theme-palette="${palette}"]`),
@@ -227,21 +227,21 @@ describe("Liquid Glass appearance setting", () => {
       API_CSRF_HEADER_VALUE,
     );
 
-    await user.click(screen.getByRole("radio", { name: "琥珀" }));
+    await user.click(screen.getByRole("radio", { name: "云蓝" }));
     expect(glassSwitch).toBeChecked();
     expect(document.documentElement).toHaveAttribute("data-liquid-glass");
-    expect(document.documentElement).toHaveAttribute("data-theme-palette", "amber");
-    expect(window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe("amber");
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "cloud");
+    expect(window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe("cloud");
 
     await user.click(glassSwitch);
     expect(glassSwitch).not.toBeChecked();
     expect(document.documentElement).not.toHaveAttribute("data-liquid-glass");
-    expect(document.documentElement).toHaveAttribute("data-theme-palette", "amber");
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "cloud");
     expect(window.localStorage.getItem(LIQUID_GLASS_STORAGE_KEY)).toBe("false");
     await waitFor(() =>
       expect(prefRequests.map(({ body }) => body)).toEqual([
         { liquidGlassEnabled: true },
-        { themePalette: "amber" },
+        { themePalette: "cloud" },
         { liquidGlassEnabled: false },
       ]),
     );

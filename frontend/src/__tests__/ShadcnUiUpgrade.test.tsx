@@ -631,7 +631,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders all four palette previews and toggles glass in standalone settings", async () => {
+  it("renders all palette previews and toggles glass in standalone settings", async () => {
     const user = userEvent.setup();
     const { container } = render(
       <I18nProvider>
@@ -656,7 +656,7 @@ describe("shadcn/ui full interactive upgrade", () => {
 
     await user.click(screen.getByRole("button", { name: "外观与语言" }));
 
-    for (const palette of ["indigo", "teal", "amber", "rose"]) {
+    for (const palette of ["indigo", "teal", "amber", "rose", "cloud"]) {
       expect(
         container.querySelector(`[data-theme-palette="${palette}"]`),
       ).not.toBeNull();

@@ -27,7 +27,7 @@ function ThemePalettePreview({ palette }: { palette: ThemePalette }) {
     <span
       aria-hidden="true"
       data-theme-palette={palette}
-      className="flex h-14 overflow-hidden rounded-lg border border-border bg-background"
+      className="theme-palette-preview flex h-14 overflow-hidden rounded-lg border border-border bg-background"
     >
       <span className="flex w-1/3 shrink-0 flex-col gap-1.5 border-r border-border bg-sidebar p-2">
         <span className="h-1.5 w-1/2 rounded-full bg-primary" />
@@ -176,7 +176,7 @@ export function AppearanceSection({
       <Separator />
 
       {/* Color Theme Palette */}
-      <div className="space-y-3">
+      <div className="@container space-y-3">
         <fieldset
           aria-describedby="settings-palette-scope"
           className="min-w-0 space-y-3"
@@ -184,7 +184,7 @@ export function AppearanceSection({
           <legend className="text-sm font-semibold text-foreground">
             {t("settings.palette")}
           </legend>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 @sm:grid-cols-3 @xl:grid-cols-5">
             {THEME_PALETTES.map((option) => {
               const selected = palette === option;
               const label = t(`settings.palette.${option}`);
