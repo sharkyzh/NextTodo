@@ -167,6 +167,23 @@ function okJson(data: unknown): Response {
   });
 }
 
+function renderTaskNotes(description: string) {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => okJson({ items: [] }));
+  const save = vi.fn().mockResolvedValue(true);
+  const close = vi.fn();
+  const noop = async () => {};
+  const inspector = (value: string) => (
+    <TaskInspector
+      task={makeTask({ description: value })} user={ADMIN_USER} workspaceRole="admin"
+      projects={[ACTIVE_PROJECT]} tags={TAGS} members={MEMBERS}
+      onClose={close} onPatchTask={save} onSnoozeTask={noop} onDeleteTask={noop}
+      onCreateSubtask={noop} onUpdateSubtask={noop} onReorderSubtasks={noop} onDeleteSubtask={noop}
+    />
+  );
+  const { rerender } = render(inspector(description));
+  return { save, close, update: (value: string) => rerender(inspector(value)) };
+}
+
 describe("Stage 4 frontend fixes", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -403,12 +420,13 @@ describe("Stage 4 frontend fixes", () => {
       );
 
       await screen.findByText("暂无附件");
-      // Markdown preview opens links in new tab and does not switch to Write mode
+      // Markdown links open independently of editing.
       const mdLink = screen.getByRole("link", { name: "NextTodo Docs" });
       expect(mdLink).toHaveAttribute("target", "_blank");
       expect(mdLink).toHaveAttribute("rel", "noopener noreferrer");
       fireEvent.click(mdLink);
       expect(screen.queryByLabelText("任务备注")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "展开全文" })).not.toBeInTheDocument();
 
       // Buffered recurrence interval: allows empty while typing, commits clamped 1..3650 on blur
       const intervalInput = screen.getByLabelText("重复间隔");
@@ -492,7 +510,7 @@ describe("Stage 4 frontend fixes", () => {
       expect(screen.queryByDisplayValue("Original subtask")).not.toBeInTheDocument();
       expect(windowEscapeSpy).not.toHaveBeenCalled();
 
-      // Type a draft subtask, then switch tasks via key -> drafts & notesTab reset cleanly
+      // Switching tasks resets drafts and returns notes to preview.
       const newSubtaskInput = screen.getByPlaceholderText("添加子任务...");
       await user.type(newSubtaskInput, "Unsaved subtask draft");
       expect(newSubtaskInput).toHaveValue("Unsaved subtask draft");
@@ -519,11 +537,110 @@ describe("Stage 4 frontend fixes", () => {
 
       await screen.findByText("暂无附件");
       expect(screen.getByPlaceholderText("添加子任务...")).toHaveValue("");
-      // Empty description starts in Write tab
-      expect(screen.getByLabelText("任务备注")).toBeInTheDocument();
+      expect(screen.queryByLabelText("任务备注")).not.toBeInTheDocument();
+      const addNotes = screen.getByRole("button", { name: "添加备注" });
+      expect(screen.getByPlaceholderText("添加子任务...")).toAppearBefore(addNotes);
+      expect(addNotes).toAppearBefore(screen.getByText("附件"));
+      await user.click(addNotes);
+      const notes = screen.getByLabelText("任务备注");
+      expect(notes).toHaveFocus();
+      expect(notes).toHaveValue("");
+      onPatchTask.mockClear();
+      await user.type(notes, "**验收说明**");
+      expect(onPatchTask).not.toHaveBeenCalled();
+      await user.tab();
+      expect(screen.queryByLabelText("任务备注")).not.toBeInTheDocument();
+      expect(screen.getByText("验收说明").tagName).toBe("STRONG");
+      expect(onPatchTask).toHaveBeenCalledTimes(1);
+      expect(onPatchTask).toHaveBeenCalledWith("t-b", { description: "**验收说明**" });
+      await user.click(screen.getByText("验收说明"));
+      expect(screen.getByLabelText("任务备注")).toHaveValue("**验收说明**");
     } finally {
       window.removeEventListener("keydown", onWindowKeyDown);
     }
+  });
+
+  it("edits notes on keyboard focus, respects composition and saves cleared notes on Escape", async () => {
+    const user = userEvent.setup();
+    const { save, close } = renderTaskNotes("**已有备注**");
+    await screen.findByText("暂无附件");
+    const subtask = screen.getByPlaceholderText("添加子任务...");
+    await user.click(subtask);
+    await user.tab();
+    const notes = screen.getByLabelText("任务备注");
+    expect(notes).toHaveFocus();
+    expect(notes).toHaveValue("**已有备注**");
+    await user.click(subtask);
+    expect(subtask).toHaveFocus();
+    expect(save).not.toHaveBeenCalled();
+
+    const preview = screen.getByText("已有备注");
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(preview);
+    fireEvent.click(preview);
+    expect(preview).toBeInTheDocument();
+    selection.removeAllRanges();
+    await user.click(preview);
+    const editor = screen.getByLabelText("任务备注");
+    await user.clear(editor);
+    fireEvent.keyDown(editor, { key: "Escape", isComposing: true });
+    expect(editor).toHaveFocus();
+    expect(save).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(close).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledExactlyOnceWith("t-1", { description: "" });
+    expect(screen.getByRole("button", { name: "添加备注" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("previews notes immediately, preserves the draft through an optimistic rollback and retries", async () => {
+    const user = userEvent.setup();
+    const { save, update } = renderTaskNotes("原文");
+    let finishSave!: (success: boolean) => void;
+    save.mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+      finishSave = resolve;
+    }));
+    await screen.findByText("暂无附件");
+    await user.click(screen.getByText("原文"));
+    const editor = screen.getByLabelText("任务备注");
+    await user.clear(editor);
+    await user.type(editor, "**新内容**");
+    await user.click(screen.getByLabelText("任务标题"));
+    expect(screen.getByText("新内容")).toBeInTheDocument();
+    expect(save).toHaveBeenCalledExactlyOnceWith("t-1", { description: "**新内容**" });
+    update("**新内容**");
+    update("原文");
+    finishSave(false);
+    const retry = await screen.findByRole("button", { name: "重试" });
+    expect(screen.getByText("新内容")).toBeInTheDocument();
+    await user.click(retry);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith("t-1", { description: "**新内容**" });
+    update("**新内容**");
+    expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
+    update("远端更新");
+    expect(screen.getByText("远端更新")).toBeInTheDocument();
+  });
+
+  it("keeps long notes expanded across edits and commits before outside dismissal", async () => {
+    const user = userEvent.setup();
+    // jsdom does not lay out the preview.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+    const text = "第一段\n\n第二段";
+    const { save, close } = renderTaskNotes(text);
+    await screen.findByText("暂无附件");
+    await user.click(screen.getByRole("button", { name: "展开全文" }));
+    await user.click(screen.getByText("第二段"));
+    await user.tab();
+    expect(screen.getByRole("button", { name: "收起全文" })).toHaveAttribute("aria-expanded", "true");
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByText("第一段"));
+    await user.type(screen.getByLabelText("任务备注"), "补充");
+    await user.click(document.querySelector('[data-slot="dialog-overlay"]')!);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledExactlyOnceWith("t-1", { description: text + "补充" });
+    expect(save.mock.invocationCallOrder[0]).toBeLessThan(close.mock.invocationCallOrder[0]);
   });
 
   it("defaults QuickAddBar to tomorrow in Upcoming view, includes selected archived project, and preserves draft on failure", async () => {

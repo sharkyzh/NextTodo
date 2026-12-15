@@ -51,8 +51,6 @@ import {
   Calendar,
   Check,
   Ellipsis,
-  Eye,
-  FileEdit,
   GripVertical,
   Hash,
   ListChecks,
@@ -94,7 +92,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   formatDateTimeShort,
@@ -201,6 +198,83 @@ function SortableSubtaskRow({
   );
 }
 
+const NOTES_PREVIEW_HEIGHT = 116; // Roughly five lines of body text.
+
+function NotesPreview({ text, expanded, setExpanded, onEdit }: {
+  text: string;
+  expanded: boolean;
+  setExpanded: (value: boolean) => void;
+  onEdit: () => void;
+}) {
+  const { t } = useI18n();
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content) return;
+    const measure = () => setOverflows(content.offsetHeight > NOTES_PREVIEW_HEIGHT);
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div className="rounded-xl border border-border bg-background/50">
+      <div
+        tabIndex={0}
+        role="group"
+        aria-label={t("inspector.notesMarkdown")}
+        className="cursor-text px-3 py-2.5"
+        onFocus={(event) => {
+          // Wait for a pointer click so dragging can select text and links stay interactive.
+          if (event.target === event.currentTarget && event.currentTarget.matches(":focus-visible")) {
+            onEdit();
+          }
+        }}
+        onClick={(event) => {
+          const selection = window.getSelection();
+          if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return;
+          onEdit();
+        }}
+      >
+        <div className="overflow-hidden" style={{ maxHeight: expanded ? undefined : NOTES_PREVIEW_HEIGHT }}>
+          <div ref={contentRef} className="prose-nexttodo">
+            <ReactMarkdown
+              components={{
+                a: ({ node: _node, ...props }) => (
+                  <a
+                    {...props}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    onFocus={() => overflows && setExpanded(true)}
+                  />
+                ),
+              }}
+            >
+              {text}
+            </ReactMarkdown>
+          </div>
+        </div>
+      </div>
+      {overflows && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="mb-2 ml-3 text-primary"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {t(expanded ? "inspector.collapseNotes" : "inspector.expandNotes")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function TaskInspector({
   task,
   placement = "center",
@@ -228,10 +302,11 @@ export function TaskInspector({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const [titleDraft, setTitleDraft] = useState(task.title);
-  const [descDraft, setDescDraft] = useState(task.description);
-  const [notesTab, setNotesTab] = useState<"write" | "preview">(
-    task.description.trim().length > 0 ? "preview" : "write",
-  );
+  const [notesDraft, setNotesDraft] = useState<string | null>(null);
+  const descDraft = notesDraft ?? task.description;
+  const [isEditingNotes, setIsEditingNotes] = useState(false);
+  const [notesExpanded, setNotesExpanded] = useState(false);
+  const [notesSaveState, setNotesSaveState] = useState<"saving" | "failed" | null>(null);
   const [recurrenceIntervalDraft, setRecurrenceIntervalDraft] = useState(() =>
     String(task.recurrenceInterval || 1),
   );
@@ -251,9 +326,12 @@ export function TaskInspector({
     pendingSaves.current++;
     setSaveState("saving");
     try {
-      if (await saveTask(id, patch) === false) saveFailed.current = true;
+      const saved = (await saveTask(id, patch)) !== false;
+      if (!saved) saveFailed.current = true;
+      return saved;
     } catch {
       saveFailed.current = true;
+      return false;
     } finally {
       if (--pendingSaves.current === 0) {
         setSaveState(saveFailed.current ? "saveFailed" : "saved");
@@ -265,6 +343,7 @@ export function TaskInspector({
   editingSubtaskIdRef.current = editingSubtaskId;
   const newSubtaskComposingRef = useRef(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const notesInputRef = useRef<HTMLTextAreaElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
 
   const activeProjects = projects.filter(
@@ -308,7 +387,10 @@ export function TaskInspector({
 
   // Reset per-task drafts cleanly if task.id changes without remounting
   useEffect(() => {
-    setNotesTab(task.description.trim().length > 0 ? "preview" : "write");
+    setIsEditingNotes(false);
+    setNotesDraft(null);
+    setNotesExpanded(false);
+    setNotesSaveState(null);
     setNewSubtaskTitle("");
     setEditingSubtaskId(null);
     setEditingSubtaskTitle("");
@@ -321,9 +403,12 @@ export function TaskInspector({
     setTitleDraft(task.title);
   }, [task.title]);
 
+  // An optimistic update can match the draft before the server accepts it.
   useEffect(() => {
-    setDescDraft(task.description);
-  }, [task.description]);
+    if (!isEditingNotes && !notesSaveState && notesDraft === task.description) {
+      setNotesDraft(null);
+    }
+  }, [isEditingNotes, notesSaveState, notesDraft, task.description]);
 
   useEffect(() => {
     setRecurrenceIntervalDraft(String(task.recurrenceInterval || 1));
@@ -374,13 +459,10 @@ export function TaskInspector({
   };
 
   const commitDescription = async () => {
-    if (descDraft === task.description) return;
-    setBusyAction("notes");
-    try {
-      await onPatchTask(task.id, { description: descDraft });
-    } finally {
-      setBusyAction(null);
-    }
+    if (descDraft === task.description && notesSaveState !== "failed") return;
+    setNotesSaveState("saving");
+    const saved = await onPatchTask(task.id, { description: descDraft });
+    setNotesSaveState(saved ? null : "failed");
   };
 
   const commitRecurrenceInterval = async () => {
@@ -513,6 +595,11 @@ export function TaskInspector({
           : "";
 
   const handleEscapeKeyDown = (event: KeyboardEvent) => {
+    if (notesInputRef.current) {
+      event.preventDefault();
+      if (!event.isComposing && event.keyCode !== 229) notesInputRef.current.blur();
+      return;
+    }
     if (draggingSubtaskRef.current || editingSubtaskIdRef.current) {
       event.preventDefault();
     }
@@ -521,6 +608,12 @@ export function TaskInspector({
   const handleOpenAutoFocus = (event: Event) => {
     event.preventDefault();
     closeButtonRef.current?.focus({ preventScroll: true });
+  };
+
+  const closeInspector = () => {
+    // Outside pointer-down can dismiss the inspector before the textarea loses focus.
+    notesInputRef.current?.blur();
+    onClose();
   };
 
   const split = placement === "center" && width === "wide";
@@ -555,7 +648,7 @@ export function TaskInspector({
             variant="outline"
             size="sm"
             className="mr-auto ml-2"
-            disabled={busyAction !== null}
+            disabled={busyAction !== null || notesSaveState === "saving"}
             onClick={async () => {
               setBusyAction("archive");
               try {
@@ -579,7 +672,7 @@ export function TaskInspector({
           type="button"
           variant="ghost"
           size="icon-sm"
-          onClick={onClose}
+          onClick={closeInspector}
           title={t("inspector.closeTitle")}
           aria-label={t("inspector.closeAria")}
         >
@@ -897,95 +990,6 @@ export function TaskInspector({
         </div>
 
         <div className={cn("min-w-0 space-y-4", split && "lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:border-r lg:border-border lg:pr-5")}>
-        {/* Markdown Notes */}
-        <Tabs
-          value={notesTab}
-          onValueChange={(next) => {
-            if (next === "preview") {
-              void commitDescription();
-            }
-            setNotesTab(next as "write" | "preview");
-          }}
-        >
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {t("inspector.notesMarkdown")}
-            </span>
-            <TabsList className="h-auto border border-border bg-background p-0.5">
-              <TabsTrigger
-                value="write"
-                className="gap-1 rounded px-2 py-0.5 text-[11px]"
-              >
-                <FileEdit className="h-3 w-3" />
-                {t("inspector.write")}
-              </TabsTrigger>
-              <TabsTrigger
-                value="preview"
-                className="gap-1 rounded px-2 py-0.5 text-[11px]"
-              >
-                <Eye className="h-3 w-3" />
-                {t("inspector.preview")}
-              </TabsTrigger>
-            </TabsList>
-          </div>
-
-          <TabsContent value="write">
-            <Textarea
-              aria-label={t("inspector.taskNotesAria")}
-              rows={5}
-              value={descDraft}
-              onChange={(e) => setDescDraft(e.target.value)}
-              onBlur={() => void commitDescription()}
-              placeholder={t("inspector.notesPlaceholder")}
-              className="resize-y rounded-xl py-2.5"
-            />
-            {descDraft !== task.description && (
-              <div className="mt-1.5 flex justify-end">
-                <Button
-                  size="xs"
-                  disabled={busyAction === "notes"}
-                  onClick={() => void commitDescription()}
-                >
-                  {busyAction === "notes" && (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  )}
-                  {t("inspector.saveNotes")}
-                </Button>
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="preview">
-            <div
-              onClick={() => setNotesTab("write")}
-              className="min-h-[84px] cursor-text rounded-xl border border-border bg-background/50 px-3 py-2.5"
-            >
-              {descDraft.trim() ? (
-                <div className="prose-nexttodo">
-                  <ReactMarkdown
-                    components={{
-                      a: ({ node: _node, ...props }) => (
-                        <a
-                          {...props}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                        />
-                      ),
-                    }}
-                  >
-                    {descDraft}
-                  </ReactMarkdown>
-                </div>
-              ) : (
-                <p className="text-xs italic text-muted-foreground">
-                  {t("inspector.clickToAddNotes")}
-                </p>
-              )}
-            </div>
-          </TabsContent>
-        </Tabs>
-
         {/* Subtasks Checklist */}
         <div>
           <div className="mb-2 flex items-center justify-between">
@@ -1187,6 +1191,55 @@ export function TaskInspector({
             </Button>
           </form>
         </div>
+
+        {/* Markdown Notes */}
+        {!isEditingNotes && !descDraft.trim() ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start text-muted-foreground"
+            onClick={() => setIsEditingNotes(true)}
+          >
+            <Plus className="h-4 w-4" />
+            {t("inspector.addNotes")}
+          </Button>
+        ) : (
+          <div>
+            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {t("inspector.notesMarkdown")}
+            </div>
+            {isEditingNotes ? (
+              <Textarea
+                ref={notesInputRef}
+                autoFocus
+                aria-label={t("inspector.taskNotesAria")}
+                rows={5}
+                value={descDraft}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                onBlur={() => {
+                  setIsEditingNotes(false);
+                  if (!descDraft.trim()) setNotesExpanded(false);
+                  void commitDescription();
+                }}
+                placeholder={t("inspector.notesPlaceholder")}
+                className="field-sizing-content max-h-[40dvh] resize-y rounded-xl py-2.5"
+              />
+            ) : (
+              <NotesPreview
+                text={descDraft}
+                expanded={notesExpanded}
+                setExpanded={setNotesExpanded}
+                onEdit={() => setIsEditingNotes(true)}
+              />
+            )}
+          </div>
+        )}
+        {!isEditingNotes && notesSaveState === "failed" && (
+          <Button type="button" variant="outline" size="xs" onClick={() => void commitDescription()}>
+            {t("common.retry")}
+          </Button>
+        )}
 
         <TaskAttachments key={`${task.workspaceId}/${task.id}`} workspaceId={task.workspaceId} taskId={task.id} canManage={canDelete} />
         </div>
@@ -1477,7 +1530,7 @@ export function TaskInspector({
       <Sheet
         open
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) onClose();
+          if (!nextOpen) closeInspector();
         }}
       >
         <SheetContent
@@ -1507,7 +1560,7 @@ export function TaskInspector({
     <Dialog
       open
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose();
+        if (!nextOpen) closeInspector();
       }}
     >
       <DialogContent
