@@ -9,8 +9,7 @@ public interface IUserStore
     Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken);
     Task<User?> FindUserForUpdateAsync(Guid userId, CancellationToken cancellationToken);
     Task<bool> UserExistsAsync(Guid userId, CancellationToken cancellationToken);
-    Task<bool> EmailExistsAsync(string email, CancellationToken cancellationToken);
-    Task<int?> GetTokenVersionAsync(Guid userId, CancellationToken cancellationToken);
+    Task<(int? Version, bool Maintenance)> GetSessionStateAsync(Guid userId, CancellationToken cancellationToken);
     Task<bool> ChangePasswordHashAsync(Guid userId, string oldHash, string newHash, bool revokeSessions, CancellationToken cancellationToken);
     Task<string?> GetUserDisplayNameAsync(Guid userId, CancellationToken cancellationToken);
     Task<string?> GetUserLocaleAsync(Guid userId, CancellationToken cancellationToken);

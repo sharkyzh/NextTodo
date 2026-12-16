@@ -477,7 +477,9 @@ public sealed class LocalizationTests
         Assert.Equal("#4F46E5", user.AvatarColor);
         Assert.Equal("legacy-hash", user.PasswordHash);
         Assert.Equal(0, user.TokenVersion);
-        Assert.Equal(2L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
+        Assert.Equal("active", user.Status);
+        Assert.Equal("none", user.AdminRole);
+        Assert.Equal(3L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
         Assert.Equal(createdAt, user.CreatedAt);
         Assert.Equal(hasLocale ? "en" : "zh-CN", user.Locale);
         Assert.Equal("system", user.ThemeMode);

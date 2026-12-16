@@ -40,6 +40,25 @@ afterEach(() => {
 });
 
 describe("task attachments", () => {
+  it("shows the current file limit and blocks uploads when storage is full", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({
+      items: [photo], upload: { enabled: true, fileMb: 2, limited: true, nearLimit: true, full: true },
+    })));
+    render(inspector("right"));
+    expect(await screen.findByText(/存储空间已用完/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "上传附件" })).toBeDisabled();
+    expect(screen.getByText(photo.fileName)).toBeVisible();
+  });
+
+  it("warns at the configured threshold without blocking uploads", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({
+      items: [], upload: { enabled: true, fileMb: 2, limited: true, nearLimit: true, full: false },
+    })));
+    render(inspector("right"));
+    expect(await screen.findByText(/每个不超过 2 MB.*预警/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "上传附件" })).toBeEnabled();
+  });
+
   it.each(["center", "right"] as const)("uploads a batch, previews, downloads and confirms deletion in %s details", async (placement) => {
     const user = userEvent.setup();
     let resolveFirstUpload: (response: Response) => void = () => {};

@@ -1,0 +1,17 @@
+{
+  "ConnectionStrings": {
+    "Default": "Data Source=D:/NextTodo/data/nexttodo.db"
+  },
+  "Attachments": {
+    "RootPath": "D:/NextTodo/data/attachments"
+  },
+  "Cors": {
+    "AllowedOrigins": ["https://todo.example.com"]
+  },
+  "Registration": {
+    "Mode": "Open"
+  },
+  "Seed": {
+    "EnableDemoData": false
+  }
+}

@@ -7,6 +7,9 @@ namespace NextTodo.Infrastructure.Persistence;
 public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> options) : DbContext(options)
 {
     public DbSet<User> Users => Set<User>();
+    public DbSet<SiteConfiguration> SiteConfigurations => Set<SiteConfiguration>();
+    public DbSet<AdminEvent> AdminEvents => Set<AdminEvent>();
+    public DbSet<InviteUse> InviteUses => Set<InviteUse>();
     public DbSet<Workspace> Workspaces => Set<Workspace>();
     public DbSet<WorkspaceMember> WorkspaceMembers => Set<WorkspaceMember>();
     public DbSet<Project> Projects => Set<Project>();

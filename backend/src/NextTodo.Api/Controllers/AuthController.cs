@@ -5,6 +5,8 @@ using NextTodo.Api.Infrastructure;
 using NextTodo.Application.Accounts;
 using NextTodo.Application.Common;
 using NextTodo.Application.Contracts;
+using NextTodo.Application.Persistence;
+using NextTodo.Infrastructure.Persistence;
 
 namespace NextTodo.Api.Controllers;
 
@@ -12,9 +14,27 @@ namespace NextTodo.Api.Controllers;
 [Route("api/auth")]
 public sealed class AuthController(
     AccountUseCases useCases,
+    ISitePolicy policy,
     JwtTokenService jwtTokenService,
     AuthCookieService authCookieService) : ControllerBase
 {
+    [HttpGet("config")]
+    [AllowAnonymous]
+    public async Task<ActionResult<AuthConfigResponse>> Config(CancellationToken ct)
+    {
+        var settings = await policy.ReadAsync(ct);
+        return Ok(settings.PublicConfig());
+    }
+
+    [HttpPost("reset")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Reset([FromBody] ResetRequest request,
+        [FromServices] AdministrationService administration, CancellationToken ct)
+    {
+        await administration.ResetAsync(request, ct);
+        return NoContent();
+    }
+
     [HttpPost("register")]
     [AllowAnonymous]
     public async Task<ActionResult<AuthResponse>> Register(
@@ -22,6 +42,7 @@ public sealed class AuthController(
         CancellationToken cancellationToken)
     {
         var result = await useCases.RegisterAsync(request, RequestLocale.Resolve(HttpContext), cancellationToken);
+        if (result is null) return Accepted(new { pending = true });
         SetAuthCookie(result.User, tokenVersion: 0);
         return StatusCode(StatusCodes.Status201Created, result);
     }

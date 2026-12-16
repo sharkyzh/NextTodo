@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NextTodo.Api.Infrastructure;
 
 namespace NextTodo.Api.Tests;
 
@@ -26,13 +27,19 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
         $"nexttodo-test-{Guid.NewGuid():N}.db");
 
     private readonly bool _enableDemoSeed;
+    private readonly string _registrationMode;
+    private readonly bool _reviewRequired;
     private readonly TimeProvider? _customTimeProvider;
 
     public TestWebApplicationFactory(
         bool enableDemoSeed = false,
-        TimeProvider? customTimeProvider = null)
+        TimeProvider? customTimeProvider = null,
+        string registrationMode = "Open",
+        bool reviewRequired = false)
     {
         _enableDemoSeed = enableDemoSeed;
+        _registrationMode = registrationMode;
+        _reviewRequired = reviewRequired;
         _customTimeProvider = customTimeProvider;
     }
 
@@ -52,6 +59,9 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
                 ["Jwt:SigningKey"] = "test-suite-jwt-signing-key-with-more-than-32-bytes-0123456789",
                 ["Reminders:EnableBackgroundScanner"] = "false",
                 ["Seed:EnableDemoData"] = _enableDemoSeed ? "true" : "false",
+                ["Registration:Mode"] = _registrationMode,
+                ["Registration:ReviewRequired"] = _reviewRequired.ToString(),
+                ["Smtp:Host"] = "",
                 ["Cors:AllowedOrigins:0"] = "http://localhost:15173"
             });
         });
@@ -62,6 +72,8 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton(_customTimeProvider);
+                // HttpClient's cookie container uses wall time even when JWT and task clocks are simulated.
+                services.AddSingleton(sp => ActivatorUtilities.CreateInstance<AuthCookieService>(sp, TimeProvider.System));
             });
         }
     }

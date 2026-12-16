@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { AuthResponse, WorkspaceRole } from "@contracts/api";
+import type { AuthConfigResponse, AuthResponse, WorkspaceRole } from "@contracts/api";
 import {
   AlertCircle,
   Check,
@@ -14,7 +14,7 @@ import {
   User as UserIcon,
 } from "lucide-react";
 import { api } from "@/api/endpoints";
-import { getErrorMessage } from "@/api/client";
+import { ApiError, getErrorMessage } from "@/api/client";
 import { useI18n, type TranslationKey } from "@/lib/i18n";
 import { getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { isThemePalette, THEME_PALETTES, useTheme } from "@/lib/theme";
@@ -95,7 +95,12 @@ export function AuthView({
 }: AuthViewProps) {
   const { locale, toggleLocale, t } = useI18n();
   const { theme, cycleTheme, palette, setPalette } = useTheme();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "reset">("login");
+  const [config, setConfig] = useState<AuthConfigResponse>({ registrationMode: "disabled" });
+  const [reason, setReason] = useState("");
+  const [code, setCode] = useState("");
+  const [notice, setNotice] = useState<TranslationKey | null>(null);
+  const [inviteCode, setInviteCode] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -107,12 +112,25 @@ export function AuthView({
 
   useEffect(() => {
     isMountedRef.current = true;
+    let active = true;
+    api.auth
+      .config()
+      .then((result) => {
+        if (active) setConfig(result);
+      })
+      .catch(() => {
+        // Keep login available and registration hidden if configuration is unavailable.
+      });
     return () => {
+      active = false;
       isMountedRef.current = false;
     };
   }, []);
 
   const registering = mode === "register";
+  const resetting = mode === "reset";
+  const inviteOnly = config.registrationMode === "invite_only";
+  const canRegister = !config.maintenance && (config.registrationMode === "open" || inviteOnly);
   const ThemeIcon =
     theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
   const themeLabel = t(`theme.${theme}`);
@@ -129,9 +147,11 @@ export function AuthView({
     e.preventDefault();
     if (submitting) return;
     setErrorState(null);
+    setNotice(null);
 
     const trimmedEmail = email.trim();
-    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+    const adminLogin = mode === "login" && trimmedEmail.toLowerCase() === "admin";
+    if (!adminLogin && !trimmedEmail.includes("@")) {
       setErrorState({ kind: "key", key: "auth.errorInvalidEmail" });
       return;
     }
@@ -148,8 +168,19 @@ export function AuthView({
       return;
     }
 
+    if (registering && inviteOnly && !inviteCode.trim()) {
+      setErrorState({ kind: "key", key: "teamModal.joinCodeInvalid" });
+      return;
+    }
+
     setSubmitting(true);
     try {
+      if (resetting) {
+        await api.auth.reset({ email: trimmedEmail, code: code.trim(), password });
+        changeMode("login");
+        setNotice("auth.resetDone");
+        return;
+      }
       await beforeAuthenticate?.();
       if (!isMountedRef.current) return;
       const response =
@@ -159,15 +190,25 @@ export function AuthView({
               email: trimmedEmail,
               password,
               displayName: trimmedDisplayName,
+              reason: config.reviewRequired ? reason.trim() : undefined,
+              inviteCode: inviteOnly ? inviteCode.trim() : undefined,
               locale,
             });
       if (!isMountedRef.current) return;
+      if ("pending" in response) {
+        changeMode("login");
+        setPassword("");
+        setNotice("auth.pending");
+        return;
+      }
       onAuthenticated(response);
     } catch (err) {
       if (!isMountedRef.current) return;
       setErrorState({
         kind: "message",
-        message: getErrorMessage(err, t("auth.errorFailed")),
+        message: getErrorMessage(err, t("auth.errorFailed")) +
+          (err instanceof ApiError && err.code === "ACCOUNT_REJECTED" && config.allowReapply && canRegister
+            ? ` ${t("auth.reapply")}` : ""),
       });
     } finally {
       if (isMountedRef.current) {
@@ -180,15 +221,20 @@ export function AuthView({
   const demoAccounts = import.meta.env.DEV ? getDemoAccounts() : [];
   const applyDemoAccount = (demoEmail: string, demoPassword: string) => {
     if (submitting) return;
-    setMode("login");
+    changeMode("login");
     setEmail(demoEmail);
     setPassword(demoPassword);
     setShowPassword(false);
     setErrorState(null);
   };
 
-  const switchMode = () => {
-    setMode(registering ? "login" : "register");
+  const changeMode = (next: typeof mode) => {
+    setMode(next);
+    setNotice(null);
+    setReason("");
+    setCode("");
+    if (resetting || next === "reset") setPassword("");
+    setInviteCode("");
     setShowPassword(false);
     setErrorState(null);
     if (registering) emailInput.current?.focus();
@@ -324,22 +370,26 @@ export function AuthView({
               id="auth-title"
               className="text-2xl font-semibold tracking-tight lg:text-[28px] lg:leading-9"
             >
-              {registering ? t("auth.createAccount") : t("auth.welcome")}
+              {resetting ? t("auth.reset") : registering ? t("auth.createAccount") : t("auth.welcome")}
             </h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
-              {registering
-                ? t("auth.registerDescription")
+              {resetting ? t("auth.resetHelp") : registering && config.reviewRequired ? t("auth.review") : registering
+                ? t(inviteOnly ? "auth.inviteDescription" : "auth.registerDescription")
                 : t("auth.loginDescription")}
             </p>
           </div>
 
-          {sessionNotice && !errorText && (
+          {config.announcement && (
+            <p className="mt-4 max-h-36 overflow-auto border-l-2 border-primary pl-3 text-sm whitespace-pre-wrap wrap-anywhere">{config.announcement}</p>
+          )}
+          {config.maintenance && <p className="mt-4 text-sm text-destructive">{t("auth.maintenance")}</p>}
+          {(notice || sessionNotice) && !errorText && (
             <div
               role="status"
               className="mt-4 flex items-start gap-2 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-text-secondary"
             >
               <AlertCircle className="mt-0.5 size-4 shrink-0 text-primary" />
-              <span>{sessionNotice}</span>
+              <span>{notice ? t(notice) : sessionNotice}</span>
             </div>
           )}
 
@@ -375,12 +425,14 @@ export function AuthView({
             )}
 
             <div className="space-y-1.5">
-              <Label htmlFor="auth-email">{t("auth.email")}</Label>
+              <Label htmlFor="auth-email">{t(mode === "login" ? "auth.loginId" : "auth.email")}</Label>
               <Input
                 ref={emailInput}
                 id="auth-email"
-                type="email"
-                autoComplete="email"
+                type={mode === "login" ? "text" : "email"}
+                autoComplete={mode === "login" ? "username" : "email"}
+                autoCapitalize="none"
+                spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder={t("auth.emailPlaceholder")}
@@ -388,12 +440,12 @@ export function AuthView({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="auth-password">{t("auth.password")}</Label>
+              <Label htmlFor="auth-password">{t(resetting ? "auth.newPassword" : "auth.password")}</Label>
               <div className="relative">
                 <Input
                   id="auth-password"
                   type={showPassword ? "text" : "password"}
-                  autoComplete={registering ? "new-password" : "current-password"}
+                  autoComplete={registering || resetting ? "new-password" : "current-password"}
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -401,7 +453,7 @@ export function AuthView({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={
-                    registering
+                    registering || resetting
                       ? t("auth.passwordPlaceholder")
                       : t("auth.loginPasswordPlaceholder")
                   }
@@ -427,30 +479,67 @@ export function AuthView({
               </div>
             </div>
 
+            {registering && inviteOnly && (
+              <div className="space-y-1.5">
+                <Label htmlFor="auth-invite-code">{t("teamModal.joinCodeLabel")}</Label>
+                <Input
+                  id="auth-invite-code"
+                  autoComplete="off"
+                  spellCheck={false}
+                  required
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  placeholder={t("teamModal.joinCodePlaceholder")}
+                />
+              </div>
+            )}
+
+            {registering && config.reviewRequired && (
+              <div className="space-y-1.5">
+                <Label htmlFor="auth-reason">{t("auth.reason")}</Label>
+                <Input id="auth-reason" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+              </div>
+            )}
+            {resetting && (
+              <div className="space-y-1.5">
+                <Label htmlFor="auth-code">{t("auth.resetCode")}</Label>
+                <Input id="auth-code" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
+              </div>
+            )}
             <Button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (resetting && !code.trim())}
               aria-busy={submitting}
               className="mt-1.5 h-auto min-h-12 w-full px-2 text-sm font-semibold whitespace-normal sm:text-[15px]"
             >
               {submitting && <Loader2 className="size-4 animate-spin" />}
-              {registering ? t("auth.submitRegister") : t("auth.signIn")}
+              {resetting ? t("auth.reset") : registering && config.reviewRequired ? t("auth.apply") : registering
+                ? t(inviteOnly ? "auth.submitInvite" : "auth.submitRegister")
+                : t("auth.signIn")}
             </Button>
           </form>
 
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-1 text-sm text-text-secondary">
-            {registering ? t("auth.hasAccount") : t("auth.noAccount")}
-            <Button
-              variant="link"
-              aria-controls="auth-form"
-              disabled={submitting}
-              onClick={switchMode}
-              className="h-auto px-1 py-1 text-sm font-semibold pointer-coarse:min-h-11"
-            >
-              {registering ? t("auth.backToLogin") : t("auth.createAccount")}
-            </Button>
-          </div>
+          {canRegister && !resetting && (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-1 text-sm text-text-secondary">
+              {registering ? t("auth.hasAccount") : t("auth.noAccount")}
+              <Button
+                variant="link"
+                aria-controls="auth-form"
+                disabled={submitting}
+                onClick={() => changeMode(registering ? "login" : "register")}
+                className="h-auto px-1 py-1 text-sm font-semibold pointer-coarse:min-h-11"
+              >
+                {registering ? t("auth.backToLogin") : t("auth.createAccount")}
+              </Button>
+            </div>
+          )}
 
+          {!registering && (
+            <Button variant="link" disabled={submitting} className="mx-auto mt-2 flex text-xs"
+              onClick={() => changeMode(resetting ? "login" : "reset")}>
+              {t(resetting ? "auth.backToLogin" : "auth.reset")}
+            </Button>
+          )}
           {/* T1: Subtle local demo quick-fill shortcuts (dev builds only) */}
           {import.meta.env.DEV && demoAccounts.length > 0 && (
             <div className="mt-5 border-t border-border pt-4">

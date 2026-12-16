@@ -1,43 +1,78 @@
 #Requires -Version 5.1
 
+param(
+    [ValidateSet('Release', 'Debug')]
+    [string]$Configuration = 'Release',
+    [ValidateSet('Frontend', 'Backend', 'All')]
+    [string]$Component = 'All',
+    [switch]$SkipInstall,
+    [switch]$SkipRestore,
+    [string]$StagingDirectory
+)
+
 $ErrorActionPreference = 'Stop'
 
-$pnpm = (Get-Command pnpm -CommandType Application -TotalCount 1).Source
-$dotnet = (Get-Command dotnet -CommandType Application -TotalCount 1).Source
+$buildFrontend = $Component -in @('Frontend', 'All')
+$buildBackend = $Component -in @('Backend', 'All')
+if ($buildFrontend) {
+    $pnpm = (Get-Command pnpm -CommandType Application -TotalCount 1).Source
+}
+if ($buildBackend) {
+    $dotnet = (Get-Command dotnet -CommandType Application -TotalCount 1).Source
+}
 $frontendDirectory = Join-Path $PSScriptRoot 'frontend'
 $backendProject = Join-Path $PSScriptRoot 'backend/src/NextTodo.Api/NextTodo.Api.csproj'
-$publishDirectory = Join-Path $PSScriptRoot 'artifacts/publish'
-$releaseName = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$stagingDirectory = Join-Path $publishDirectory ".pending-$releaseName"
-$frontendOutput = Join-Path $stagingDirectory 'frontend'
-$backendOutput = Join-Path $stagingDirectory 'backend'
+$publishRelease = [string]::IsNullOrWhiteSpace($StagingDirectory)
+if ($publishRelease) {
+    $publishDirectory = Join-Path $PSScriptRoot 'artifacts/publish'
+    $releaseName = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+    $StagingDirectory = Join-Path $publishDirectory ".pending-$releaseName"
+} else {
+    $StagingDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StagingDirectory)
+}
+$frontendOutput = Join-Path $StagingDirectory 'frontend'
+$backendOutput = Join-Path $StagingDirectory 'backend'
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    New-Item -Path $publishDirectory -ItemType Directory -Force | Out-Null
-    New-Item -Path $stagingDirectory -ItemType Directory | Out-Null
+    New-Item -Path $StagingDirectory -ItemType Directory | Out-Null
 
-    Write-Host 'Installing frontend dependencies...'
-    & $pnpm --dir $frontendDirectory install --frozen-lockfile --prod=false
-    if ($LASTEXITCODE -ne 0) {
-        throw "Frontend dependency installation failed (exit code $LASTEXITCODE)."
+    if ($buildFrontend -and -not $SkipInstall) {
+        Write-Host 'Installing frontend dependencies...'
+        & $pnpm --dir $frontendDirectory install --frozen-lockfile --prod=false
+        if ($LASTEXITCODE -ne 0) {
+            throw "Frontend dependency installation failed (exit code $LASTEXITCODE)."
+        }
     }
 
-    Write-Host 'Building frontend...'
-    & $pnpm --dir $frontendDirectory run build --outDir $frontendOutput --no-emptyOutDir
-    if ($LASTEXITCODE -ne 0) {
-        throw "Frontend build failed (exit code $LASTEXITCODE)."
+    if ($buildFrontend) {
+        Write-Host 'Building frontend...'
+        & $pnpm --dir $frontendDirectory run build --outDir $frontendOutput --no-emptyOutDir
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $frontendOutput 'index.html') -PathType Leaf)) {
+            throw "Frontend build failed (exit code $LASTEXITCODE)."
+        }
     }
 
-    Write-Host 'Publishing backend...'
-    & $dotnet publish $backendProject --configuration Release --output $backendOutput --self-contained false -p:UseAppHost=false
-    if ($LASTEXITCODE -ne 0) {
-        throw "Backend publish failed (exit code $LASTEXITCODE)."
+    if ($buildBackend) {
+        Write-Host 'Publishing backend...'
+        $publishArguments = @('publish', $backendProject, '--configuration', $Configuration,
+            '--output', $backendOutput, '--self-contained', 'false', '-p:UseAppHost=false')
+        # Avoid overwriting assemblies loaded by a running development server.
+        $publishArguments += "-p:OutputPath=bin/Package/$Configuration/"
+        if ($SkipRestore) {
+            $publishArguments += '--no-restore'
+        }
+        & $dotnet @publishArguments
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $backendOutput 'NextTodo.Api.dll') -PathType Leaf)) {
+            throw "Backend publish failed (exit code $LASTEXITCODE)."
+        }
     }
 
-    Rename-Item -LiteralPath $stagingDirectory -NewName $releaseName
-    $releaseDirectory = Join-Path $publishDirectory $releaseName
-    Write-Host "Publish completed: $releaseDirectory"
+    if ($publishRelease) {
+        Rename-Item -LiteralPath $StagingDirectory -NewName $releaseName
+        $releaseDirectory = Join-Path $publishDirectory $releaseName
+        Write-Host "Publish completed: $releaseDirectory"
+    }
 }
 finally {
     Pop-Location

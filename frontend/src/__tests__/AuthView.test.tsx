@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -11,6 +11,7 @@ import {
 import { I18nProvider } from "@/lib/i18n";
 import { THEME_PALETTE_STORAGE_KEY, ThemeProvider } from "@/lib/theme";
 import { AuthView } from "@/components/auth/AuthView";
+import { api } from "@/api/endpoints";
 
 const MOCK_AUTH_RESPONSE: AuthResponse = {
   user: {
@@ -41,9 +42,88 @@ const MOCK_AUTH_RESPONSE: AuthResponse = {
 };
 
 describe("AuthView", () => {
+  beforeEach(() => {
+    vi.spyOn(api.auth, "config").mockResolvedValue({ registrationMode: "open" });
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+  });
+
+  it.each(["disabled", "unavailable"])("hides registration but allows login when registration is %s", async (mode) => {
+    if (mode === "disabled") {
+      vi.mocked(api.auth.config).mockResolvedValue({ registrationMode: "disabled" });
+    } else {
+      vi.mocked(api.auth.config).mockRejectedValue(new Error("Offline"));
+    }
+    const user = userEvent.setup();
+    const login = vi.spyOn(api.auth, "login").mockResolvedValue(MOCK_AUTH_RESPONSE);
+    render(
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={vi.fn()} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: /^陈宇（管理员）/ }));
+    expect(screen.queryByRole("button", { name: "注册账号" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    expect(login).toHaveBeenCalledOnce();
+  });
+
+  it("accepts admin only as a login identifier and still rejects other non-email names", async () => {
+    const user = userEvent.setup();
+    const login = vi.spyOn(api.auth, "login").mockResolvedValue(MOCK_AUTH_RESPONSE);
+    const register = vi.spyOn(api.auth, "register").mockResolvedValue(MOCK_AUTH_RESPONSE);
+    render(
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={vi.fn()} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+    const identifier = screen.getByLabelText("邮箱或管理员账号");
+    const password = "fixture-" + "only";
+    await user.type(identifier, "other");
+    await user.type(screen.getByLabelText("密码"), password);
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    expect(login).not.toHaveBeenCalled();
+    await user.clear(identifier);
+    await user.type(identifier, "admin");
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    expect(login).toHaveBeenCalledWith({ email: "admin", password });
+    await user.click(screen.getByRole("button", { name: "注册账号" }));
+    await user.type(screen.getByLabelText("显示名称"), "New");
+    await user.click(screen.getByRole("button", { name: "创建工作区并继续" }));
+    expect(register).not.toHaveBeenCalled();
+  });
+
+  it("requires a team invite code and sends it only when registering by invitation", async () => {
+    vi.mocked(api.auth.config).mockResolvedValue({ registrationMode: "invite_only" });
+    const register = vi.spyOn(api.auth, "register").mockResolvedValue(MOCK_AUTH_RESPONSE);
+    const user = userEvent.setup();
+    const onAuthenticated = vi.fn();
+    render(
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={onAuthenticated} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+    expect(screen.queryByLabelText("团队邀请码")).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "注册账号" }));
+    await user.type(screen.getByLabelText("显示名称"), "新成员");
+    await user.type(screen.getByLabelText("邮箱"), "new@example.com");
+    await user.type(screen.getByLabelText("密码"), "test-only");
+    const submit = screen.getByRole("button", { name: "注册并加入团队" });
+    await user.click(submit);
+    expect(screen.getByText("请输入有效的邀请码。")).toBeInTheDocument();
+    expect(register).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("团队邀请码"), " NEXTTEAM01 ");
+    await user.click(submit);
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({ inviteCode: "NEXTTEAM01" }));
+    expect(onAuthenticated).toHaveBeenCalledWith(MOCK_AUTH_RESPONSE);
   });
 
   it("supports T1 demo quick-fill and submits login with CSRF header", async () => {
@@ -67,7 +147,7 @@ describe("AuthView", () => {
 
     await user.click(screen.getByRole("button", { name: /^陈宇（管理员）/ }));
 
-    expect(screen.getByLabelText(/^邮箱$/i)).toHaveValue("alex@nexttodo.dev");
+    expect(screen.getByLabelText("邮箱或管理员账号")).toHaveValue("alex@nexttodo.dev");
     expect(screen.getByLabelText(/^密码$/i)).toHaveValue("Password123!");
 
     await user.click(screen.getByRole("button", { name: /^登录$/i }));
@@ -99,7 +179,7 @@ describe("AuthView", () => {
       </I18nProvider>,
     );
 
-    await user.type(screen.getByLabelText(/^邮箱$/i), "maya@nexttodo.dev");
+    await user.type(screen.getByLabelText("邮箱或管理员账号"), "maya@nexttodo.dev");
     await user.type(screen.getByLabelText(/^密码$/i), "short");
     await user.click(screen.getByRole("button", { name: /^登录$/i }));
 
@@ -125,7 +205,7 @@ describe("AuthView", () => {
     const password = screen.getByLabelText("密码");
     expect(password).toHaveAttribute("type", "password");
     expect(password).toHaveAttribute("autocomplete", "current-password");
-    await user.type(screen.getByLabelText("邮箱"), "user@example.com");
+    await user.type(screen.getByLabelText("邮箱或管理员账号"), "user@example.com");
     await user.type(password, "test-only");
     await user.click(screen.getByRole("button", { name: "显示密码" }));
     expect(password).toHaveAttribute("type", "text");
@@ -163,6 +243,7 @@ describe("AuthView", () => {
 
   it("hides T1 local demo quick-fill UI when import.meta.env.DEV is false", () => {
     vi.stubEnv("DEV", false);
+    vi.mocked(api.auth.config).mockResolvedValue({ registrationMode: "disabled" });
 
     render(
       <I18nProvider>

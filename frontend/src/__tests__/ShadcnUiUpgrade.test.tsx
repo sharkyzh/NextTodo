@@ -1336,6 +1336,7 @@ describe("shadcn/ui full interactive upgrade", () => {
 
   it("I7: switches AuthView with the keyboard and keeps one labelled form with unique input IDs", async () => {
     const user = userEvent.setup();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(okJson({ registrationMode: "open" }));
     render(
       <I18nProvider>
         <ThemeProvider>
@@ -1354,6 +1355,7 @@ describe("shadcn/ui full interactive upgrade", () => {
       return toggle;
     };
 
+    await screen.findByRole("button", { name: "注册账号" });
     assertAuthForm("欢迎回来", "注册账号").focus();
     await user.keyboard("{Enter}");
     const back = assertAuthForm("注册账号", "返回登录");
@@ -1363,7 +1365,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     back.focus();
     await user.keyboard(" ");
     assertAuthForm("欢迎回来", "注册账号");
-    expect(screen.getByLabelText("邮箱")).toHaveFocus();
+    expect(screen.getByLabelText("邮箱或管理员账号")).toHaveFocus();
     expect(screen.queryByLabelText("显示名称")).not.toBeInTheDocument();
   });
 

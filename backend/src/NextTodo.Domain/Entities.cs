@@ -16,6 +16,18 @@ public sealed class User
     public string DefaultView { get; set; } = "today";
     public string PasswordHash { get; set; } = string.Empty;
     public int TokenVersion { get; set; }
+    public string Status { get; set; } = "active";
+    public string AdminRole { get; set; } = "none";
+    public DateTime? LastLoginAt { get; set; }
+    public DateTime? ReviewedAt { get; set; }
+    public string Reason { get; set; } = "";
+    public string Rejection { get; set; } = "";
+    public Guid? InvitedTeamId { get; set; }
+    public string? PendingInviteHash { get; set; }
+    public int? CreateLimit { get; set; }
+    public int? UserMb { get; set; }
+    public string? ResetHash { get; set; }
+    public DateTime? ResetExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; }
 
     public ICollection<WorkspaceMember> Memberships { get; set; } = [];
@@ -26,6 +38,14 @@ public sealed class Workspace
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public string InviteCode { get; set; } = string.Empty;
+    public bool Disabled { get; set; }
+    public int? MemberLimit { get; set; }
+    public int? TeamMb { get; set; }
+    public bool InviteRevoked { get; set; }
+    public DateTime? InviteExpiresAt { get; set; }
+    public int InviteUses { get; set; }
+    public int InviteLimit { get; set; } = -1;
+    public bool AllowRegistration { get; set; } = true;
     public Guid CreatedByUserId { get; set; }
     public DateTime CreatedAt { get; set; }
 

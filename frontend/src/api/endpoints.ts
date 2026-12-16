@@ -1,5 +1,6 @@
 import { API_BASE_PATH } from "@contracts/api";
 import type {
+  AuthConfigResponse,
   AuthResponse,
   ChangePasswordRequest,
   CreateProjectRequest,
@@ -23,6 +24,7 @@ import type {
   SubtaskDto,
   TagDto,
   TaskAttachmentDto,
+  UploadPolicy,
   TaskDto,
   TaskMutationResponse,
   TaskQueryParams,
@@ -40,19 +42,29 @@ import type {
   WorkspaceSummaryDto,
 } from "@contracts/api";
 import { apiRequest, getTzOffsetMinutes } from "./client";
+import type { AdminActions, AdminSnapshot } from "@contracts/api";
 
 function taskAttachmentsPath(workspaceId: string, taskId: string) {
   return `/workspaces/${workspaceId}/tasks/${taskId}/attachments`;
 }
 
 export const api = {
+  admin: {
+    load: (signal?: AbortSignal) => apiRequest<AdminSnapshot>("/admin", { signal }),
+    save: <K extends keyof AdminActions>(action: K, body: AdminActions[K]) =>
+      apiRequest<void>(`/admin/${action}`, { method: "POST", body }),
+  },
   health: {
     check: () => apiRequest<HealthResponse>("/health", { skipAuthExpired: true }),
   },
 
   auth: {
+    config: () =>
+      apiRequest<AuthConfigResponse>("/auth/config", { skipAuthExpired: true }),
+    reset: (body: { email: string; code: string; password: string }) =>
+      apiRequest<void>("/auth/reset", { method: "POST", body, skipAuthExpired: true }),
     register: (body: RegisterRequest) =>
-      apiRequest<AuthResponse>("/auth/register", {
+      apiRequest<AuthResponse | { pending: true }>("/auth/register", {
         method: "POST",
         body,
         skipAuthExpired: true,
@@ -284,7 +296,7 @@ export const api = {
 
   attachments: {
     list: (workspaceId: string, taskId: string, signal?: AbortSignal) =>
-      apiRequest<ListResponse<TaskAttachmentDto>>(taskAttachmentsPath(workspaceId, taskId), { signal }),
+      apiRequest<ListResponse<TaskAttachmentDto> & { upload?: UploadPolicy }>(taskAttachmentsPath(workspaceId, taskId), { signal }),
     upload: (workspaceId: string, taskId: string, file: File, signal?: AbortSignal) => {
       const body = new FormData();
       body.append("file", file);

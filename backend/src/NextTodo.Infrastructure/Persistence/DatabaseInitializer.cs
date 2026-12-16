@@ -3,12 +3,15 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using NextTodo.Application.Accounts;
+using NextTodo.Application.Contracts;
+using NextTodo.Domain;
 
 namespace NextTodo.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    private const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
 
     public static string ResolveConnectionString(string? configuredConnectionString, string contentRootPath)
     {
@@ -57,7 +60,7 @@ public static class DatabaseInitializer
 
         try
         {
-            await db.Database.EnsureCreatedAsync(cancellationToken);
+            var created = await db.Database.EnsureCreatedAsync(cancellationToken);
             var storageId = await EnsureSchemaUpgradesAsync(db, cancellationToken);
 
             if (scope.ServiceProvider.GetService<LocalAttachmentFileStore>() is { } attachmentFiles)
@@ -77,6 +80,29 @@ public static class DatabaseInitializer
                 var seeder = scope.ServiceProvider.GetRequiredService<DemoDataSeeder>();
                 await seeder.SeedIfEmptyAsync(cancellationToken);
             }
+
+            if (created)
+            {
+                var admin = new User
+                {
+                    Id = Guid.NewGuid(),
+                    Email = "admin",
+                    DisplayName = "admin",
+                    AdminRole = "root",
+                    PasswordHash = "AQAAAAIAAYagAAAAEB2tBWlEoxKu3o09apHtSbZw13LoUFyk41/rITS2Cuct3NTM84TdaO6dEhialkxqMg==",
+                    CreatedAt = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime
+                };
+                db.Users.Add(admin);
+                var accounts = scope.ServiceProvider.GetRequiredService<AccountUseCases>();
+                await accounts.ActivateAsync(admin, scope.ServiceProvider.GetRequiredService<SiteDefaults>().Settings, cancellationToken);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            // Maintenance access and administrator protection also check the configured root IDs.
+            var adminId = await db.Users.Where(u => u.Email == "admin" && u.AdminRole == "root")
+                .Select(u => (Guid?)u.Id).SingleOrDefaultAsync(cancellationToken);
+            if (adminId is Guid id)
+                scope.ServiceProvider.GetRequiredService<SiteDefaults>().Roots.Add(id);
         }
         finally
         {
@@ -120,6 +146,11 @@ public static class DatabaseInitializer
                 """, ct);
         }
 
+        if (version < 3)
+        {
+            await UpgradeAdministrationAsync(db, ct);
+        }
+
         command.CommandText = """SELECT "StorageId" FROM "AttachmentStorage" WHERE "Id" = 1;""";
         if (await command.ExecuteScalarAsync(ct) is not string storageId || !Guid.TryParseExact(storageId, "N", out _))
         {
@@ -134,6 +165,39 @@ public static class DatabaseInitializer
 
         await transaction.CommitAsync(ct);
         return storageId;
+    }
+
+    private static async Task UpgradeAdministrationAsync(NextTodoDbContext db, CancellationToken ct)
+    {
+        // EnsureCreated already includes these columns on a new database.
+        async Task AddColumns(string table, params string[] definitions)
+        {
+            var columns = await ReadColumnNamesAsync(db, $"PRAGMA table_info('{table}');", ct);
+            await using var command = db.Database.GetDbConnection().CreateCommand();
+            command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+            foreach (var definition in definitions)
+            {
+                if (columns.Contains(definition.Split(' ')[0])) continue;
+                command.CommandText = $"ALTER TABLE [{table}] ADD COLUMN {definition};";
+                await command.ExecuteNonQueryAsync(ct);
+            }
+        }
+
+        await AddColumns("Users", "Status TEXT NOT NULL DEFAULT 'active'", "AdminRole TEXT NOT NULL DEFAULT 'none'",
+            "LastLoginAt TEXT", "ReviewedAt TEXT", "Reason TEXT NOT NULL DEFAULT ''", "Rejection TEXT NOT NULL DEFAULT ''",
+            "InvitedTeamId TEXT", "PendingInviteHash TEXT", "CreateLimit INTEGER", "UserMb INTEGER",
+            "ResetHash TEXT", "ResetExpiresAt TEXT");
+        await AddColumns("Workspaces", "Disabled INTEGER NOT NULL DEFAULT 0", "MemberLimit INTEGER", "TeamMb INTEGER",
+            "InviteRevoked INTEGER NOT NULL DEFAULT 0", "InviteExpiresAt TEXT", "InviteUses INTEGER NOT NULL DEFAULT 0",
+            "InviteLimit INTEGER NOT NULL DEFAULT -1", "AllowRegistration INTEGER NOT NULL DEFAULT 1");
+        await AddColumns("TaskAttachments", "UploadedByUserId TEXT");
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS SiteConfigurations (Id INTEGER PRIMARY KEY, Json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS AdminEvents (Id INTEGER PRIMARY KEY AUTOINCREMENT, At TEXT NOT NULL,
+                ActorId TEXT NOT NULL, Action TEXT NOT NULL, Target TEXT NOT NULL, Detail TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS InviteUses (Id INTEGER PRIMARY KEY AUTOINCREMENT, At TEXT NOT NULL,
+                WorkspaceId TEXT NOT NULL, UserId TEXT NOT NULL);
+            """, ct);
     }
 
     private static async Task UpgradeLegacySchemaAsync(NextTodoDbContext db, CancellationToken ct)

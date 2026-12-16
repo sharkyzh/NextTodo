@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Net;
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -26,6 +27,92 @@ public sealed class AuthAndSecurityTests
         var health = await TestApiClient.ReadJsonAsync<HealthResponse>(response);
         Assert.Equal("ok", health.Status);
         Assert.Equal(DateTimeKind.Utc, health.Timestamp.Kind);
+    }
+
+    [Fact]
+    public async Task UnknownRegistrationMode_StopsStartup()
+    {
+        await using var factory = new TestWebApplicationFactory(registrationMode: "InvteOnly");
+        var error = Assert.Throws<InvalidOperationException>(() => factory.CreateApiClient());
+        Assert.Contains("Registration:Mode", error.Message);
+        Assert.False(File.Exists(factory.DatabasePath));
+    }
+
+    [Theory]
+    [InlineData("Open", "open")]
+    [InlineData("InviteOnly", "invite_only")]
+    [InlineData("Disabled", "disabled")]
+    public async Task AuthConfig_ReturnsPublicModeWithoutLogin(string mode, string expected)
+    {
+        await using var factory = new TestWebApplicationFactory(registrationMode: mode);
+        var client = factory.CreateApiClient(includeCsrfHeader: false);
+        var config = await TestApiClient.ReadJsonAsync<JsonElement>(await client.GetAsync("/api/auth/config"));
+        Assert.Equal(expected, config.GetProperty("registrationMode").GetString());
+    }
+
+    [Fact]
+    public async Task InviteOnly_RequiresCurrentCodeAndRegistersAsMemberWithoutStarterWorkspace()
+    {
+        await using var factory = new TestWebApplicationFactory(enableDemoSeed: true, registrationMode: "InviteOnly");
+        var admin = factory.CreateApiClient();
+        var team = Assert.Single((await admin.LoginAsync("alex@nexttodo.dev", DemoDataSeeder.DemoPassword)).Workspaces);
+        var rotated = await TestApiClient.ReadJsonAsync<RegenerateInviteCodeResponse>(
+            await admin.PostEmptyAsync($"/api/workspaces/{team.Id}/invite-code/regenerate"));
+
+        var client = factory.CreateApiClient();
+        var request = new RegisterRequest
+        {
+            Email = "invited@example.com", Password = DemoDataSeeder.DemoPassword, DisplayName = "Invited"
+        };
+        var missing = await client.PostJsonAsync("/api/auth/register", request);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.True((await TestApiClient.ReadErrorAsync(missing)).Error.Details!.ContainsKey("inviteCode"));
+
+        request.InviteCode = team.InviteCode;
+        var expired = await client.PostJsonAsync("/api/auth/register", request);
+        Assert.Equal(HttpStatusCode.NotFound, expired.StatusCode);
+        Assert.Equal("INVALID_INVITE_CODE", (await TestApiClient.ReadErrorAsync(expired)).Error.Code);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
+
+        request.InviteCode = $" {rotated.InviteCode.ToLowerInvariant()} ";
+        var registration = await client.PostJsonAsync("/api/auth/register", request);
+        Assert.Equal(HttpStatusCode.Created, registration.StatusCode);
+        var joined = Assert.Single((await TestApiClient.ReadJsonAsync<AuthResponse>(registration)).Workspaces);
+        Assert.Equal(team.Id, joined.Id);
+        Assert.Equal(WorkspaceRole.Member, joined.Role);
+        Assert.Null(joined.InviteCode);
+        Assert.Equal(team.MemberCount + 1, joined.MemberCount);
+        var me = await TestApiClient.ReadJsonAsync<AuthResponse>(await client.GetAsync("/api/auth/me"));
+        Assert.Equal(joined, Assert.Single(me.Workspaces));
+
+        var created = await client.PostJsonAsync("/api/workspaces", new { name = "New team" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal(WorkspaceRole.Admin, (await TestApiClient.ReadJsonAsync<WorkspaceSummaryDto>(created)).Role);
+    }
+
+    [Fact]
+    public async Task Disabled_RejectsRegistrationEvenWithCodeButAllowsLoginCreationAndJoining()
+    {
+        await using var factory = new TestWebApplicationFactory(enableDemoSeed: true, registrationMode: "Disabled");
+        var client = factory.CreateApiClient();
+        var response = await client.PostJsonAsync("/api/auth/register", new
+        {
+            email = "blocked@example.com", password = DemoDataSeeder.DemoPassword, displayName = "Blocked",
+            inviteCode = DemoDataSeeder.DemoWorkspaceInviteCode
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("REGISTRATION_DISABLED", (await TestApiClient.ReadErrorAsync(response)).Error.Code);
+        Assert.False(response.Headers.Contains("Set-Cookie"));
+
+        await client.LoginAsync("maya@nexttodo.dev", DemoDataSeeder.DemoPassword);
+        var created = await TestApiClient.ReadJsonAsync<WorkspaceSummaryDto>(
+            await client.PostJsonAsync("/api/workspaces", new { name = "Another team" }));
+        var other = factory.CreateApiClient();
+        await other.LoginAsync("alex@nexttodo.dev", DemoDataSeeder.DemoPassword);
+        var joined = await TestApiClient.ReadJsonAsync<WorkspaceSummaryDto>(
+            await other.PostJsonAsync("/api/workspaces/join", new { created.InviteCode }));
+        Assert.Equal(created.Id, joined.Id);
+        Assert.Equal(WorkspaceRole.Member, joined.Role);
     }
 
     [Fact]
@@ -244,12 +331,12 @@ public sealed class AuthAndSecurityTests
     public async Task DemoDataSeeder_ConcurrentAndRepeatedCallsSeedOnlyOnce()
     {
         await using var factory = new TestWebApplicationFactory();
-        using var scope = factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
         var options = new DbContextOptionsBuilder<NextTodoDbContext>()
-            .UseSqlite(db.Database.GetConnectionString())
+            .UseSqlite($"Data Source={factory.DatabasePath}")
             .AddInterceptors(new ConcurrentSeedReads())
             .Options;
+        await using var db = new NextTodoDbContext(options);
+        await db.Database.EnsureCreatedAsync();
 
         async Task SeedAsync()
         {

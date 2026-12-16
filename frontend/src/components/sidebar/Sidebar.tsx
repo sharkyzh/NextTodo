@@ -8,6 +8,7 @@ import type {
   WorkspaceSummaryCountsDto,
   WorkspaceSummaryDto,
 } from "@contracts/api";
+import { useSiteAccess } from "@/components/admin/SiteAccess";
 import {
   Archive,
   Bell,
@@ -157,6 +158,7 @@ export function Sidebar({
   onDeleteTag,
   onLogout,
 }: SidebarProps) {
+  const { admin } = useSiteAccess();
   const { locale, t } = useI18n();
   const isDesktopViewport = useIsDesktop();
   const [showArchived, setShowArchived] = useState(false);
@@ -844,6 +846,11 @@ export function Sidebar({
                 <SlidersHorizontal className="h-3.5 w-3.5" />
                 {t("settings.title")}
               </DropdownMenuItem>
+              {admin && (
+                <DropdownMenuItem asChild>
+                  <a href="/admin">{t("admin.title")}</a>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onSelect={onLogout}>
                 <LogOut className="h-3.5 w-3.5" />

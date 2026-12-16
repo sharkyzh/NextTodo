@@ -5,6 +5,7 @@ import type {
   WorkspaceRole,
   WorkspaceSummaryDto,
 } from "@contracts/api";
+import { TeamUsage, useSiteAccess } from "@/components/admin/SiteAccess";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -98,6 +99,7 @@ export function TeamSettingsModal({
   onOpenSettings,
   onSettingsFocus,
 }: TeamSettingsModalProps) {
+  const { teamCreated, atCapacity } = useSiteAccess();
   const { locale, t } = useI18n();
   const { pushToast } = useToast();
   const [tab, setTab] = useState<TeamModalTab>(initialTab);
@@ -291,6 +293,7 @@ export function TeamSettingsModal({
     setBusyKey("create");
     try {
       const created = await api.workspaces.create({ name: trimmed });
+      teamCreated?.();
       onWorkspaceCreatedOrJoined(created);
       pushToast({
         title: t("teamModal.createdWorkspace", { name: created.name }),
@@ -686,6 +689,7 @@ export function TeamSettingsModal({
 
               <TabsContent value="create">
                 <form onSubmit={handleCreateWorkspace} className="space-y-4">
+                  <TeamUsage />
                   <div className="space-y-1.5">
                     <Label htmlFor="new-team-name">
                       {t("teamModal.newTeamNameLabel")}
@@ -706,7 +710,7 @@ export function TeamSettingsModal({
                     <Button type="button" variant="outline" onClick={onClose}>
                       {t("common.cancel")}
                     </Button>
-                    <Button type="submit" disabled={busyKey === "create"}>
+                    <Button type="submit" disabled={atCapacity || busyKey === "create"}>
                       {busyKey === "create" && (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       )}

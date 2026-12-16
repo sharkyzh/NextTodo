@@ -221,6 +221,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(okJson({ registrationMode: "open" }))
       .mockResolvedValueOnce(okJson(registerResp, 201));
 
     render(
@@ -260,7 +261,8 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       expect(onAuthenticated).toHaveBeenCalledWith(registerResp);
     });
 
-    const [url, init] = fetchMock.mock.calls[0];
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/auth/config");
+    const [url, init] = fetchMock.mock.calls[1];
     expect(url).toBe("/api/auth/register");
     expect((init?.headers as Record<string, string>)[API_LOCALE_HEADER]).toBe(
       "en",
@@ -728,7 +730,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     // 4. Sign in again, start PATCH 2, log out, log in as fresh session, start active PATCH 3,
     //    then settle stale PATCH 2 with 401 -> MUST NOT expire new session or break PATCH 3
-    await user.type(screen.getByLabelText("Email"), "alex@nexttodo.dev");
+    await user.type(screen.getByLabelText("Email or admin username"), "alex@nexttodo.dev");
     await user.type(screen.getByLabelText("Password"), "Password123!");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
@@ -742,7 +744,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     ).toBeInTheDocument();
 
     // Re-authenticate as a new session
-    await user.type(screen.getByLabelText("Email"), "alex@nexttodo.dev");
+    await user.type(screen.getByLabelText("Email or admin username"), "alex@nexttodo.dev");
     await user.type(screen.getByLabelText("Password"), "Password123!");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
@@ -934,7 +936,9 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     const onAuthenticated = vi.fn();
     const registerDeferred = createDeferred<Response>();
 
-    vi.spyOn(globalThis, "fetch").mockReturnValueOnce(registerDeferred.promise);
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(okJson({ registrationMode: "open" }))
+      .mockReturnValueOnce(registerDeferred.promise);
 
     render(
       <I18nProvider>
@@ -944,7 +948,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       </I18nProvider>,
     );
 
-    await user.click(screen.getByRole("button", { name: "注册账号" }));
+    await user.click(await screen.findByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "林晚");
     await user.type(screen.getByLabelText("邮箱"), "lin@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
@@ -1204,15 +1208,17 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     // 1. 1-char CJK display name in AuthView
     const onAuthenticated = vi.fn();
-    const registerFetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      okJson(
-        {
-          user: { ...ADMIN_USER_ZH, displayName: "李" },
-          workspaces: [WORKSPACE],
-        } satisfies AuthResponse,
-        201,
-      ),
-    );
+    const registerFetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(okJson({ registrationMode: "open" }))
+      .mockResolvedValueOnce(
+        okJson(
+          {
+            user: { ...ADMIN_USER_ZH, displayName: "李" },
+            workspaces: [WORKSPACE],
+          } satisfies AuthResponse,
+          201,
+        ),
+      );
 
     const { unmount: unmountAuth } = render(
       <I18nProvider>
@@ -1221,13 +1227,13 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
         </ThemeProvider>
       </I18nProvider>,
     );
-    await user.click(screen.getByRole("button", { name: "注册账号" }));
+    await user.click(await screen.findByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "李");
     await user.type(screen.getByLabelText("邮箱"), "li@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     await user.click(screen.getByRole("button", { name: "创建工作区并继续" }));
     await waitFor(() => expect(onAuthenticated).toHaveBeenCalledTimes(1));
-    expect(JSON.parse(String(registerFetch.mock.calls[0][1]?.body)).displayName).toBe("李");
+    expect(JSON.parse(String(registerFetch.mock.calls[1][1]?.body)).displayName).toBe("李");
     unmountAuth();
 
     // 2. 1-char CJK workspace name in TeamSettingsModal

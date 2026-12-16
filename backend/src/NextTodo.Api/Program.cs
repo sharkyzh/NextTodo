@@ -11,6 +11,7 @@ using NextTodo.Api.Contracts;
 using NextTodo.Api.Infrastructure;
 using NextTodo.Application.Accounts;
 using NextTodo.Application.Common;
+using NextTodo.Application.Contracts;
 using NextTodo.Application.Notifications;
 using NextTodo.Application.Persistence;
 using NextTodo.Application.Projects;
@@ -29,6 +30,27 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddNextTodoInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<AuthCookieService>();
+builder.Services.AddSingleton(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    var mode = configuration["Registration:Mode"]?.Trim().ToLowerInvariant() switch
+    {
+        null or "open" => RegistrationMode.Open,
+        "inviteonly" => RegistrationMode.InviteOnly,
+        "disabled" => RegistrationMode.Disabled,
+        _ => throw new InvalidOperationException("Registration:Mode must be Open, InviteOnly or Disabled.")
+    };
+    return new SiteDefaults(new SiteSettings
+    {
+        RegistrationMode = mode,
+        ReviewRequired = configuration.GetValue("Registration:ReviewRequired", true)
+    }, configuration.GetSection("SystemAdmin:UserIds").Get<Guid[]>()?.ToHashSet() ?? []);
+});
+builder.Services.AddScoped<SitePolicy>();
+builder.Services.AddScoped<ISitePolicy>(sp => sp.GetRequiredService<SitePolicy>());
+builder.Services.AddScoped<AdministrationService>();
+builder.Services.AddScoped<AdminDashboard>();
+builder.Services.AddSingleton<IAdminMail, AdminMail>();
 builder.Services.AddScoped<AccountUseCases>();
 builder.Services.AddScoped<WorkspaceAccessService>();
 builder.Services.AddScoped<WorkspaceUseCases>();
@@ -163,7 +185,8 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                 }
 
                 var users = http.RequestServices.GetRequiredService<IUserStore>();
-                var version = await users.GetTokenVersionAsync(userId, http.RequestAborted);
+                var (version, maintenance) = await users.GetSessionStateAsync(userId, http.RequestAborted);
+                if (maintenance) http.Items[typeof(SiteSettings)] = true;
                 if (version != CurrentUser.TokenVersion(principal))
                 {
                     if (HttpMethods.IsGet(http.Request.Method) && http.Request.Path == "/api/auth/me")
@@ -215,6 +238,7 @@ var app = builder.Build();
 
 var resolvedJwtOptions = app.Services.GetRequiredService<IOptions<JwtOptions>>().Value;
 resolvedJwtOptions.ValidateOrThrow(app.Environment.IsDevelopment());
+_ = app.Services.GetRequiredService<SiteDefaults>();
 
 var resolvedConnectionString = DatabaseInitializer.ResolveConnectionString(
     app.Configuration.GetConnectionString("Default"),
@@ -258,6 +282,18 @@ app.UseCors("NextTodoCors");
 app.UseMiddleware<CsrfHeaderMiddleware>();
 app.UseAuthentication();
 app.UseAuthorization();
+app.Use(async (context, next) =>
+{
+    if (context.Items.ContainsKey(typeof(SiteSettings)) && context.User.Identity?.IsAuthenticated == true
+        && CurrentUser.FindId(context.User) is Guid id
+        && context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAllowAnonymous>() is null
+        && !context.Request.Path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase)
+        && !context.RequestServices.GetRequiredService<SiteDefaults>().Roots.Contains(id))
+    {
+        throw UseCaseException.Forbidden("MAINTENANCE", new("系统维护中，请稍后再试。", "Maintenance in progress. Try again later."));
+    }
+    await next(context);
+});
 app.MapControllers();
 
 app.Run();

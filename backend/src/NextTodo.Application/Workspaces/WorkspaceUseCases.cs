@@ -7,6 +7,7 @@ namespace NextTodo.Application.Workspaces;
 
 public sealed class WorkspaceUseCases(
     IWorkspaceStore workspaces,
+    ISitePolicy policy,
     WorkspaceAccessService access,
     InviteCodeGenerator inviteCodeGenerator,
     IUnitOfWork unitOfWork,
@@ -35,6 +36,8 @@ public sealed class WorkspaceUseCases(
 
         await using var tx = await unitOfWork.BeginWriteAsync(cancellationToken);
 
+        var settings = await policy.ReadAsync(cancellationToken);
+        await policy.CheckCreationAsync(userId, settings, cancellationToken);
         var inviteCode = await inviteCodeGenerator.GenerateUniqueAsync(cancellationToken);
 
         var workspace = new Workspace
@@ -54,6 +57,7 @@ public sealed class WorkspaceUseCases(
             JoinedAt = now
         };
 
+        settings.ApplyInvite(workspace, now);
         workspaces.Add(workspace);
         workspaces.Add(membership);
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -122,6 +126,8 @@ public sealed class WorkspaceUseCases(
             else
             {
                 role = WorkspaceRole.Member;
+                await policy.CheckInviteAsync(workspace, userId, await policy.ReadAsync(cancellationToken),
+                    registration: false, consume: true, cancellationToken);
                 workspaces.Add(new WorkspaceMember
                 {
                     WorkspaceId = workspace.Id,
@@ -176,7 +182,10 @@ public sealed class WorkspaceUseCases(
         }
         while (string.Equals(nextCode, workspace.InviteCode, StringComparison.Ordinal));
 
+        if (workspace.InviteRevoked)
+            throw UseCaseException.Forbidden("INVITE_REVOKED", new("系统管理员已停用邀请。", "Invitations were revoked by the site administrator."));
         workspace.InviteCode = nextCode;
+        (await policy.ReadAsync(cancellationToken)).ApplyInvite(workspace, timeProvider.GetUtcNow().UtcDateTime);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 

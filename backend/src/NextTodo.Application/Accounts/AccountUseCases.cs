@@ -9,6 +9,8 @@ namespace NextTodo.Application.Accounts;
 
 public sealed class AccountUseCases(
     IUserStore users,
+    ISitePolicy policy,
+    SiteDefaults defaults,
     IWorkspaceStore workspaces,
     IAccountPasswordHasher passwordHasher,
     InviteCodeGenerator inviteCodeGenerator,
@@ -29,9 +31,25 @@ public sealed class AccountUseCases(
 
     private static readonly EmailAddressAttribute EmailValidator = new();
 
-    public async Task<AuthResponse> RegisterAsync(RegisterRequest request, string requestLocale, CancellationToken cancellationToken)
+    public async Task<AuthResponse?> RegisterAsync(RegisterRequest request, string requestLocale, CancellationToken cancellationToken)
     {
+        var config = await policy.ReadAsync(cancellationToken);
+        CheckMaintenance(config, false);
+        if (config.PublicConfig().RegistrationMode == RegistrationMode.Disabled)
+        {
+            throw UseCaseException.Forbidden("REGISTRATION_DISABLED", BackendMessages.RegistrationDisabled);
+        }
+
         var errors = new Dictionary<string, List<BackendMessage>>();
+        if (request.Reason?.Length > 500)
+            InputValidation.AddError(errors, "reason", BackendMessages.InvalidValue);
+        var inviteOnly = config.RegistrationMode == RegistrationMode.InviteOnly;
+        var inviteCode = request.InviteCode?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (inviteOnly && inviteCode.Length == 0)
+        {
+            InputValidation.AddError(errors, "inviteCode", BackendMessages.InviteCodeRequired);
+        }
+
         var email = request.Email?.Trim().ToLowerInvariant() ?? string.Empty;
         var password = request.Password ?? string.Empty;
         var displayName = request.DisplayName?.Trim() ?? string.Empty;
@@ -72,42 +90,45 @@ public sealed class AccountUseCases(
         };
         user.PasswordHash = passwordHasher.HashPassword(user, password);
 
-        var starterWorkspaceName = BackendMessages.Truncate(BackendMessages.StarterWorkspaceName(displayName).In(locale), 100);
-        Workspace workspace;
-
         try
         {
             await using var tx = await unitOfWork.BeginWriteAsync(cancellationToken);
+            if (config != await policy.ReadAsync(cancellationToken))
+                throw UseCaseException.Conflict("POLICY_CHANGED", new("注册设置已更改，请刷新。", "Registration settings changed. Refresh and try again."));
 
-            var emailTaken = await users.EmailExistsAsync(email, cancellationToken);
-
-            if (emailTaken)
+            var previous = await users.FindUserByEmailAsync(email, cancellationToken);
+            if (previous is not null)
             {
-                throw UseCaseException.Conflict("EMAIL_ALREADY_EXISTS", BackendMessages.EmailAlreadyExists);
+                if (!config.AllowReapply || previous.Status != "rejected"
+                    || passwordHasher.VerifyHashedPassword(previous, previous.PasswordHash, password) == PasswordHashVerification.Failed)
+                    throw UseCaseException.Conflict("EMAIL_ALREADY_EXISTS", BackendMessages.EmailAlreadyExists);
+                user = previous;
+                user.DisplayName = displayName;
+                user.Locale = locale;
+                user.Rejection = "";
+                user.ReviewedAt = null;
             }
 
-            var inviteCode = await inviteCodeGenerator.GenerateUniqueAsync(cancellationToken);
+            var team = inviteOnly
+                ? await workspaces.FindWorkspaceByInviteCodeAsync(inviteCode, cancellationToken)
+                    ?? throw UseCaseException.NotFound("INVALID_INVITE_CODE", BackendMessages.InvalidInviteCode)
+                : null;
+            user.InvitedTeamId = team?.Id;
+            user.PendingInviteHash = team is null ? null : HashCodeValue(team.InviteCode);
+            user.Reason = request.Reason?.Trim() ?? "";
+            if (previous is null) users.Add(user);
 
-            workspace = new Workspace
+            if (config.NeedsReview())
             {
-                Id = Guid.NewGuid(),
-                Name = starterWorkspaceName,
-                InviteCode = inviteCode,
-                CreatedByUserId = user.Id,
-                CreatedAt = now
-            };
-
-            var membership = new WorkspaceMember
+                if (team is not null)
+                    await policy.CheckInviteAsync(team, user.Id, config, true, false, cancellationToken);
+                user.Status = "pending";
+            }
+            else
             {
-                WorkspaceId = workspace.Id,
-                UserId = user.Id,
-                Role = WorkspaceRole.Admin,
-                JoinedAt = now
-            };
-
-            users.Add(user);
-            workspaces.Add(workspace);
-            workspaces.Add(membership);
+                await ActivateAsync(user, config, cancellationToken);
+                user.LastLoginAt = now;
+            }
             await unitOfWork.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
         }
@@ -116,10 +137,58 @@ public sealed class AccountUseCases(
             throw UseCaseException.Conflict("EMAIL_ALREADY_EXISTS", BackendMessages.EmailAlreadyExists);
         }
 
-        return new AuthResponse(
-            user.ToDto(),
-            [workspace.ToSummaryDto(WorkspaceRole.Admin, memberCount: 1)]);
+        return user.Status == "pending" ? null : await SessionAsync(user, config, cancellationToken);
     }
+
+    public static string HashCodeValue(string value)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
+
+    // Both direct registration and approval provision membership inside the caller's write transaction.
+    public async Task ActivateAsync(User user, SiteSettings settings, CancellationToken ct)
+    {
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        user.Status = "active";
+        Workspace team;
+        if (user.InvitedTeamId is Guid teamId)
+        {
+            team = await workspaces.FindWorkspaceForUpdateAsync(teamId, ct)
+                ?? throw UseCaseException.NotFound("INVALID_INVITE_CODE", BackendMessages.InvalidInviteCode);
+            if (HashCodeValue(team.InviteCode) != user.PendingInviteHash)
+                throw UseCaseException.NotFound("INVALID_INVITE_CODE", BackendMessages.InvalidInviteCode);
+            await policy.CheckInviteAsync(team, user.Id, settings, true, true, ct);
+            user.PendingInviteHash = null;
+        }
+        else
+        {
+            if ((user.CreateLimit ?? settings.CreateLimit) == 0) return;
+            team = new Workspace
+            {
+                Id = Guid.NewGuid(),
+                Name = BackendMessages.Truncate(BackendMessages.StarterWorkspaceName(user.DisplayName).In(user.Locale), 100),
+                InviteCode = await inviteCodeGenerator.GenerateUniqueAsync(ct),
+                CreatedByUserId = user.Id,
+                CreatedAt = now
+            };
+            settings.ApplyInvite(team, now);
+            workspaces.Add(team);
+        }
+        workspaces.Add(new WorkspaceMember
+        {
+            WorkspaceId = team.Id, UserId = user.Id, JoinedAt = now,
+            Role = user.InvitedTeamId is null ? WorkspaceRole.Admin : WorkspaceRole.Member
+        });
+    }
+
+    private static void CheckMaintenance(SiteSettings settings, bool root)
+    {
+        if (settings.Maintenance && !root)
+            throw UseCaseException.Forbidden("MAINTENANCE", new("系统维护中，请稍后再试。", "Maintenance in progress. Try again later."));
+    }
+
+    private async Task<AuthResponse> SessionAsync(User user, SiteSettings settings, CancellationToken ct)
+        => new(user.ToDto(), await workspaces.ListUserWorkspacesAsync(user.Id, ct), defaults.Role(user),
+            await policy.CountCreatedAsync(user.Id, ct), user.CreateLimit ?? settings.CreateLimit,
+            settings.Banner, settings.Popup);
 
     public async Task<(AuthResponse Response, int TokenVersion)> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
     {
@@ -144,14 +213,29 @@ public sealed class AccountUseCases(
             throw UseCaseException.Unauthorized("INVALID_CREDENTIALS", BackendMessages.InvalidCredentials);
         }
 
+        var settings = await policy.ReadAsync(cancellationToken);
+        CheckMaintenance(settings, defaults.Roots.Contains(user.Id));
+        switch (user.Status)
+        {
+            case "pending":
+                throw UseCaseException.Forbidden("ACCOUNT_PENDING", new("注册申请待审核。", "Registration is awaiting review."));
+            case "rejected":
+                throw UseCaseException.Forbidden("ACCOUNT_REJECTED", new($"申请已拒绝。{user.Rejection}", $"Application declined. {user.Rejection}"));
+            case "active":
+                break;
+            default:
+                throw UseCaseException.Forbidden("ACCOUNT_DISABLED", new("账号已禁用。", "Account disabled."));
+        }
+
         if (verification == PasswordHashVerification.RehashNeeded)
         {
             var rehashed = passwordHasher.HashPassword(user, password);
             await users.ChangePasswordHashAsync(user.Id, existingPasswordHash, rehashed, revokeSessions: false, cancellationToken);
         }
 
-        var userWorkspaces = await workspaces.ListUserWorkspacesAsync(user.Id, cancellationToken);
-        return (new AuthResponse(user.ToDto(), userWorkspaces), user.TokenVersion);
+        user.LastLoginAt = timeProvider.GetUtcNow().UtcDateTime;
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return (await SessionAsync(user, settings, cancellationToken), user.TokenVersion);
     }
 
     public async Task<AuthResponse?> MeAsync(Guid userId, CancellationToken cancellationToken)
@@ -163,8 +247,7 @@ public sealed class AccountUseCases(
             return null;
         }
 
-        var userWorkspaces = await workspaces.ListUserWorkspacesAsync(user.Id, cancellationToken);
-        return new AuthResponse(user.ToDto(), userWorkspaces);
+        return await SessionAsync(user, await policy.ReadAsync(cancellationToken), cancellationToken);
     }
 
     public async Task<UserDto> UpdatePreferencesAsync(

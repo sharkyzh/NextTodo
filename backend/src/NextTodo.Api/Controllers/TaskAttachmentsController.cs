@@ -16,7 +16,7 @@ public sealed class TaskAttachmentsController(AttachmentUseCases useCases) : Con
     private static readonly BackendMessage InvalidForm = new("每次请求请选择一个文件。", "Select one file per request.");
 
     [HttpGet]
-    public async Task<ActionResult<ListResponse<TaskAttachmentDto>>> List(Guid wid, Guid tid, CancellationToken ct)
+    public async Task<ActionResult<AttachmentListResponse>> List(Guid wid, Guid tid, CancellationToken ct)
         => Ok(await useCases.ListAsync(CurrentUser.RequireId(User), wid, tid, ct));
 
     [HttpPost]

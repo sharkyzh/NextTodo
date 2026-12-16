@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent } from "react";
-import type { TaskAttachmentDto } from "@contracts/api";
+import type { TaskAttachmentDto, UploadPolicy } from "@contracts/api";
 import { Download, File, Paperclip, Trash2, Upload } from "lucide-react";
 import { getErrorMessage } from "@/api/client";
 import { api } from "@/api/endpoints";
@@ -17,7 +17,6 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useI18n } from "@/lib/i18n";
 
 const maxAttachments = 10;
-const maxFileBytes = 10_000_000;
 
 interface TaskAttachmentsProps {
   workspaceId: string;
@@ -38,6 +37,11 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
   const requestController = useRef<AbortController | null>(null);
   const dialogOpener = useRef<HTMLButtonElement | null>(null);
   const [items, setItems] = useState<TaskAttachmentDto[]>([]);
+  const [policy, setPolicy] = useState<UploadPolicy>();
+  const mb = policy?.fileMb ?? 10;
+  const uploadBlocked = policy && (!policy.enabled || policy.full);
+  const limits = policy && !policy.enabled ? t("attachments.disabled")
+    : policy?.full ? t("attachments.full") : t("attachments.limits", { mb });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
@@ -59,6 +63,7 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
       if (signal.aborted) return;
       if (Array.isArray(response?.items)) {
         setItems(response.items);
+        setPolicy(response.upload);
       } else {
         setLoadError(getErrorMessage(null));
       }
@@ -83,7 +88,7 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
     const selected = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
     const signal = requestController.current?.signal;
-    if (!signal || !canManage || selected.length === 0) return;
+    if (!signal || !canManage || uploadBlocked || selected.length === 0) return;
 
     let slots = maxAttachments - items.length;
     const failures: UploadFailure[] = [];
@@ -94,8 +99,8 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
       for (const [index, file] of selected.entries()) {
         if (signal.aborted) break;
         setUploadProgress({ current: index + 1, total: selected.length });
-        if (file.size === 0 || file.size > maxFileBytes) {
-          failures.push({ fileName: file.name, message: t("attachments.invalidSize") });
+        if (file.size === 0 || file.size > mb * 1_000_000) {
+          failures.push({ fileName: file.name, message: t("attachments.invalidSize", { mb }) });
           continue;
         }
         if (slots <= 0) {
@@ -117,6 +122,7 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
       if (!signal.aborted) {
         setUploadProgress(null);
         setUploadFailures(failures);
+        if (policy?.limited) void load(signal);
       }
     }
   }
@@ -152,6 +158,7 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
       await api.attachments.delete(workspaceId, taskId, attachment.id, signal);
       if (signal.aborted) return;
       setItems((current) => current.filter((item) => item.id !== attachment.id));
+      if (policy?.limited) void load(signal);
       setPendingDelete(null);
     } catch (error) {
       if (!signal.aborted) setDeleteError(getErrorMessage(error));
@@ -182,7 +189,7 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
         {canManage && (
           <>
             <input ref={fileInput} type="file" hidden multiple aria-label={t("attachments.upload")} onChange={(event) => void uploadSelected(event)} />
-            <Button type="button" variant="outline" size="xs" className="max-md:h-11" title={t("attachments.limits")} aria-describedby={`${headingId}-limits`} disabled={loading || !!loadError || !!uploadProgress || items.length >= maxAttachments} onClick={() => fileInput.current?.click()}>
+            <Button type="button" variant="outline" size="xs" className="max-md:h-11" title={limits} aria-describedby={`${headingId}-limits`} disabled={uploadBlocked || loading || !!loadError || !!uploadProgress || items.length >= maxAttachments} onClick={() => fileInput.current?.click()}>
               <Upload aria-hidden="true" className="size-3.5" />
               {t("attachments.upload")}
             </Button>
@@ -204,8 +211,8 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
         <p className={canManage ? "sr-only" : "text-xs text-muted-foreground"}>{t("attachments.empty")}</p>
       )}
       {canManage && (
-        <p id={`${headingId}-limits`} className={items.length ? "text-xs text-muted-foreground" : "sr-only"}>
-          {t("attachments.limits")}
+        <p id={`${headingId}-limits`} className={items.length || uploadBlocked || mb !== 10 || policy?.nearLimit ? "text-xs text-muted-foreground" : "sr-only"}>
+          {limits} {policy?.nearLimit && !uploadBlocked && t("admin.storageWarning")}
         </p>
       )}
       {uploadProgress && <p className="text-xs text-muted-foreground" role="status">{t("attachments.progress", uploadProgress)}</p>}

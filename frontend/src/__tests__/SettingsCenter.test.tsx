@@ -1116,7 +1116,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     ).toBeInTheDocument();
 
     // Sign in as Account B: login MUST wait until Account A's pending cookie writes settle
-    await user.type(screen.getByLabelText("邮箱"), "b@nexttodo.dev");
+    await user.type(screen.getByLabelText("邮箱或管理员账号"), "b@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     await user.click(screen.getByRole("button", { name: "登录" }));
     await act(async () => {
@@ -1981,7 +1981,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     ).toBeInTheDocument();
 
     // Submit Account B login -> button disables (submitting) and POST /api/auth/login MUST NOT fire yet
-    await user.type(screen.getByLabelText("邮箱"), "b@nexttodo.dev");
+    await user.type(screen.getByLabelText("邮箱或管理员账号"), "b@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     const loginSubmitBtn = screen.getByRole("button", { name: "登录" });
     await user.click(loginSubmitBtn);
@@ -2033,6 +2033,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
         eventsB.push("password-start");
         return passwordWriteA.promise;
       }
+      if (url === "/api/auth/config") return okJson({ registrationMode: "open" });
       if (url === "/api/auth/register" && method === "POST") {
         registerCalls += 1;
         eventsB.push("register-called");
@@ -2076,7 +2077,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     ).toBeInTheDocument();
 
     // Switch to registration and submit Account C registration
-    await user.click(screen.getByRole("button", { name: "注册账号" }));
+    await user.click(await screen.findByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "Account C");
     await user.type(screen.getByLabelText("邮箱"), "c@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
@@ -2197,7 +2198,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
       await screen.findByRole("heading", { name: "欢迎回来" }),
     ).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("邮箱"), "b@nexttodo.dev");
+    await user.type(screen.getByLabelText("邮箱或管理员账号"), "b@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     await user.click(screen.getByRole("button", { name: "登录" }));
     expect(

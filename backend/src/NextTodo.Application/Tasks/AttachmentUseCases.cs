@@ -10,6 +10,7 @@ namespace NextTodo.Application.Tasks;
 
 public sealed class AttachmentUseCases(
     ITaskAttachmentStore attachments,
+    ISitePolicy policy,
     IAttachmentFileStore files,
     WorkspaceAccessService access,
     IUnitOfWork unitOfWork,
@@ -28,11 +29,11 @@ public sealed class AttachmentUseCases(
     private static readonly BackendMessage MissingAttachment = new("附件不存在或文件已丢失。", "The attachment or its file could not be found.");
     private static readonly BackendMessage PreviewUnavailable = new("此文件无法预览。", "This file cannot be previewed.");
 
-    public async Task<ListResponse<TaskAttachmentDto>> ListAsync(Guid userId, Guid wid, Guid tid, CancellationToken ct)
+    public async Task<AttachmentListResponse> ListAsync(Guid userId, Guid wid, Guid tid, CancellationToken ct)
     {
         await RequireTaskAccessAsync(userId, wid, tid, false, ct);
         var items = await attachments.ListAsync(tid, ct);
-        return new ListResponse<TaskAttachmentDto>(items.Select(ToDto).ToList());
+        return new AttachmentListResponse(items.Select(ToDto).ToList(), await policy.GetUploadPolicyAsync(userId, wid, 0, ct));
     }
 
     public Task RequireUploadPermissionAsync(Guid userId, Guid wid, Guid tid, CancellationToken ct)
@@ -69,6 +70,7 @@ public sealed class AttachmentUseCases(
 
             await using var transaction = await unitOfWork.BeginWriteAsync(ct);
             await RequireTaskAccessAsync(userId, wid, tid, true, ct);
+            await policy.GetUploadPolicyAsync(userId, wid, length, ct);
             if (await attachments.CountAsync(tid, ct) >= MaxAttachments)
             {
                 throw UseCaseException.Conflict("ATTACHMENT_LIMIT_REACHED", LimitReached);
@@ -78,6 +80,7 @@ public sealed class AttachmentUseCases(
             {
                 Id = id,
                 TaskId = tid,
+                UploadedByUserId = userId,
                 FileName = fileName,
                 StoragePath = storagePath,
                 SizeBytes = staged.SizeBytes,

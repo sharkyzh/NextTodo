@@ -33,14 +33,27 @@ public sealed record WorkspaceSummaryDto(
 
 public sealed record AuthResponse(
     UserDto User,
-    IReadOnlyList<WorkspaceSummaryDto> Workspaces);
+    IReadOnlyList<WorkspaceSummaryDto> Workspaces,
+    string AdminRole, int CreatedCount, int CreateLimit, string Announcement, string Popup);
+
+public enum RegistrationMode
+{
+    Open,
+    InviteOnly,
+    Disabled
+}
+
+public sealed record AuthConfigResponse(RegistrationMode RegistrationMode, bool ReviewRequired,
+    bool AllowReapply, string Announcement, bool Maintenance);
 
 public sealed class RegisterRequest
 {
+    public string? Reason { get; set; }
     public string? Email { get; set; }
     public string? Password { get; set; }
     public string? DisplayName { get; set; }
     public string? Locale { get; set; }
+    public string? InviteCode { get; set; }
 }
 
 public sealed class UpdateUserPreferencesRequest

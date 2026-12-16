@@ -1,3 +1,4 @@
+import { SiteNotice } from "@/components/admin/SiteAccess";
 import {
   useCallback,
   useEffect,
@@ -2702,6 +2703,7 @@ export function WorkspaceShell({
             settingsPageOpen ? undefined : "flex min-w-0 flex-1 flex-col overflow-hidden"
           }
         >
+          <SiteNotice userId={user.id} />
           <WorkspaceHeader
             navigation={navigation}
             activeProject={activeProject}

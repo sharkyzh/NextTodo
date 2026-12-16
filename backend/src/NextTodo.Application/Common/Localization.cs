@@ -66,6 +66,7 @@ public static class BackendMessages
     public static readonly BackendMessage WorkspaceAccessDenied = new("你无权访问此工作区。", "You do not have access to this workspace.");
     public static readonly BackendMessage AdminRequired = new("此操作需要工作区管理员权限。", "Workspace admin permissions are required for this action.");
     public static readonly BackendMessage InvalidWorkspaceName = new("请输入工作区名称，最多 100 个字符。", "Workspace name is required and must be at most 100 characters.");
+    public static readonly BackendMessage RegistrationDisabled = new("当前系统已关闭注册，请联系管理员。", "Registration is disabled. Please contact an administrator.");
     public static readonly BackendMessage InviteCodeRequired = new("请输入邀请码。", "Invite code is required.");
     public static readonly BackendMessage InvalidInviteCode = new("工作区邀请码无效。", "Workspace invite code is invalid.");
     public static readonly BackendMessage RoleRequired = new("请选择成员角色。", "Role is required.");

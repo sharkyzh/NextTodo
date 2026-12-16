@@ -13,14 +13,15 @@ internal sealed partial class EfNextTodoStore
         => _db.Workspaces.AsNoTracking().AnyAsync(workspace => workspace.InviteCode == inviteCode, cancellationToken);
 
     public Task<Workspace?> FindWorkspaceByInviteCodeAsync(string inviteCode, CancellationToken cancellationToken)
-        => _db.Workspaces.AsNoTracking().FirstOrDefaultAsync(workspace => workspace.InviteCode == inviteCode, cancellationToken);
+        => _db.Workspaces.FirstOrDefaultAsync(workspace => workspace.InviteCode == inviteCode && !workspace.Disabled, cancellationToken);
 
     public Task<Workspace?> FindWorkspaceForUpdateAsync(Guid workspaceId, CancellationToken cancellationToken)
         => _db.Workspaces.FirstOrDefaultAsync(workspace => workspace.Id == workspaceId, cancellationToken);
 
     public Task<WorkspaceMember?> FindMembershipAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken)
         => _db.WorkspaceMembers.AsNoTracking()
-            .FirstOrDefaultAsync(member => member.WorkspaceId == workspaceId && member.UserId == userId, cancellationToken);
+            .FirstOrDefaultAsync(member => member.WorkspaceId == workspaceId && member.UserId == userId
+                && !member.Workspace.Disabled, cancellationToken);
 
     public Task<bool> MemberExistsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken)
         => _db.WorkspaceMembers.AsNoTracking()
@@ -62,7 +63,7 @@ internal sealed partial class EfNextTodoStore
     {
         var rows = await _db.WorkspaceMembers
             .AsNoTracking()
-            .Where(m => m.UserId == userId)
+            .Where(m => m.UserId == userId && !m.Workspace.Disabled)
             .OrderBy(m => m.JoinedAt)
             .Select(m => new
             {

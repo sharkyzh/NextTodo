@@ -17,12 +17,16 @@ internal sealed partial class EfNextTodoStore
     public Task<bool> UserExistsAsync(Guid userId, CancellationToken cancellationToken)
         => _db.Users.AsNoTracking().AnyAsync(user => user.Id == userId, cancellationToken);
 
-    public Task<bool> EmailExistsAsync(string email, CancellationToken cancellationToken)
-        => _db.Users.AsNoTracking().AnyAsync(user => user.Email == email, cancellationToken);
-
-    public Task<int?> GetTokenVersionAsync(Guid userId, CancellationToken cancellationToken)
-        => _db.Users.Where(user => user.Id == userId)
-            .Select(user => (int?)user.TokenVersion).SingleOrDefaultAsync(cancellationToken);
+    public async Task<(int? Version, bool Maintenance)> GetSessionStateAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var session = await _db.Users.Where(user => user.Id == userId && user.Status == "active")
+            .Select(user => new
+            {
+                user.TokenVersion,
+                Settings = _db.SiteConfigurations.Where(s => s.Id == 1).Select(s => s.Json).FirstOrDefault()
+            }).SingleOrDefaultAsync(cancellationToken);
+        return (session?.TokenVersion, session?.Settings is { } json && SitePolicy.Parse(json).Maintenance);
+    }
 
     public async Task<bool> ChangePasswordHashAsync(
         Guid userId, string oldHash, string newHash, bool revokeSessions, CancellationToken cancellationToken)
@@ -30,6 +34,8 @@ internal sealed partial class EfNextTodoStore
             .Where(user => user.Id == userId && user.PasswordHash == oldHash)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(user => user.PasswordHash, newHash)
+                .SetProperty(user => user.ResetHash, (string?)null)
+                .SetProperty(user => user.ResetExpiresAt, (DateTime?)null)
                 .SetProperty(user => user.TokenVersion, user => user.TokenVersion + (revokeSessions ? 1 : 0)),
                 cancellationToken) == 1;
 

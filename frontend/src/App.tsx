@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   DEFAULT_LOCALE,
   type AppLocale,
@@ -58,6 +58,9 @@ import {
 } from "@/components/ui/tooltip";
 import { AuthView } from "@/components/auth/AuthView";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
+import { SiteContext, SiteNotice, TeamUsage, type SiteAccess } from "@/components/admin/SiteAccess";
+
+const AdminPage = lazy(() => import("@/components/admin/AdminPage"));
 
 const LAST_WORKSPACE_KEY = "nexttodo_workspace_id";
 
@@ -181,6 +184,7 @@ function AppContent() {
   const { pushToast } = useToast();
   const [bootstrapping, setBootstrapping] = useState(true);
   const [user, setUser] = useState<UserDto | null>(null);
+  const [site, setSite] = useState<SiteAccess>({});
   const [workspaces, setWorkspaces] = useState<WorkspaceSummaryDto[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(
     null,
@@ -288,6 +292,7 @@ function AppContent() {
       confirmedPrefsRef.current = null;
       userRef.current = null;
       setUser(null);
+      setSite({});
       setWorkspaces([]);
       setActiveWorkspaceId(null);
       setSessionExpired(expired);
@@ -305,6 +310,8 @@ function AppContent() {
       const normalizedUser: UserDto = { ...auth.user, ...confirmed };
       userRef.current = normalizedUser;
       setUser(normalizedUser);
+      const { adminRole, createLimit, createdCount, announcement, popup } = auth;
+      setSite({ adminRole, createLimit, createdCount, announcement, popup });
       setWorkspaces(auth.workspaces);
       setSessionExpired(false);
 
@@ -926,6 +933,7 @@ function AppContent() {
       const created = await api.workspaces.create({
         name: starterName,
       });
+      teamCreated();
       handleWorkspaceCreatedOrJoined(created);
     } catch (err) {
       pushToast({
@@ -962,6 +970,10 @@ function AppContent() {
     }
   };
 
+  function teamCreated() {
+    setSite((current) => ({ ...current, createdCount: (current.createdCount ?? 0) + 1 }));
+  }
+
   if (bootstrapping) {
     return (
       <div
@@ -986,6 +998,15 @@ function AppContent() {
         beforeAuthenticate={waitForPendingAccountCookieWrites}
         sessionNotice={sessionExpired ? t("app.sessionExpired") : null}
       />
+    );
+  }
+
+  const admin = site.adminRole && site.adminRole !== "none";
+  if (admin && /^\/admin\/?$/.test(window.location.pathname)) {
+    return (
+      <Suspense fallback={<p role="status" className="p-6">{t("app.loading")}</p>}>
+        <AdminPage user={user} onLogout={() => void handleLogout()} />
+      </Suspense>
     );
   }
 
@@ -1045,15 +1066,20 @@ function AppContent() {
         </div>
 
         <Card data-glass-surface="auth-card" className="w-full max-w-sm p-6">
+          <SiteContext.Provider value={site}>
+            <SiteNotice userId={user.id} />
+          </SiteContext.Provider>
+          {admin && <a href="/admin" className="mb-3 block text-sm text-primary">{t("admin.title")}</a>}
           <h1 className="text-base font-semibold text-foreground">
             {t("app.noWorkspacesTitle")}
           </h1>
-          <p className="mt-1.5 text-xs text-text-secondary">
+          {site.createLimit !== 0 && <p className="mt-1.5 text-xs text-text-secondary">
             {t("app.noWorkspacesDesc")}
-          </p>
+          </p>}
+          <SiteContext.Provider value={site}><TeamUsage /></SiteContext.Provider>
           <Button
             type="button"
-            disabled={creatingStarter}
+            disabled={creatingStarter || (site.createLimit !== undefined && site.createLimit >= 0 && (site.createdCount ?? 0) >= site.createLimit)}
             onClick={() => void handleCreateStarterWorkspace()}
             className="mt-4 w-full"
           >
@@ -1122,6 +1148,7 @@ function AppContent() {
   }
 
   return (
+    <SiteContext.Provider value={{ ...site, teamCreated }}>
     <WorkspaceShell
       key={activeWorkspace.id}
       user={user}
@@ -1142,6 +1169,7 @@ function AppContent() {
       onUserUpdated={handleUserUpdated}
       onLogout={() => void handleLogout()}
     />
+    </SiteContext.Provider>
   );
 }
 

@@ -127,12 +127,28 @@ export interface WorkspaceSummaryDto {
 export interface AuthResponse {
   user: UserDto;
   workspaces: WorkspaceSummaryDto[];
+  adminRole?: AdminRole;
+  createdCount?: number;
+  createLimit?: number;
+  announcement?: string;
+  popup?: string;
+}
+
+export interface AuthConfigResponse {
+  registrationMode: "open" | "invite_only" | "disabled";
+  reviewRequired?: boolean;
+  allowReapply?: boolean;
+  announcement?: string;
+  maintenance?: boolean;
 }
 
 export interface RegisterRequest {
+  reason?: string;
   email: string;
   password: string;
   displayName: string;
+  /** Required only for invite-only registration. */
+  inviteCode?: string;
   /** Optional preferred locale; when omitted or null, backend resolves from Accept-Language (default "zh-CN"). */
   locale?: AppLocale | null;
 }
@@ -140,6 +156,104 @@ export interface RegisterRequest {
 export interface LoginRequest {
   email: string;
   password: string;
+}
+
+export type AdminRole = "root" | "operator" | "auditor" | "none";
+
+/** Limits use -1 for unlimited. Individual null values inherit the site setting. */
+export interface SiteSettings {
+  registrationMode: AuthConfigResponse["registrationMode"];
+  reviewRequired: boolean;
+  inviteExempt: boolean;
+  allowReapply: boolean;
+  allowInvitedRegistration: boolean;
+  uploadsEnabled: boolean;
+  maintenance: boolean;
+  emailNotifications: boolean;
+  createLimit: number;
+  joinLimit: number;
+  memberLimit: number;
+  inviteDays: number;
+  inviteUses: number;
+  fileMb: number;
+  userMb: number;
+  teamMb: number;
+  totalMb: number;
+  warningPercent: number;
+  loginNotice: string;
+  banner: string;
+  popup: string;
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  displayName: string;
+  status: "pending" | "active" | "rejected" | "disabled";
+  role: AdminRole;
+  createdAt: string;
+  lastLoginAt: string | null;
+  reviewedAt: string | null;
+  reason: string;
+  rejection: string;
+  invitedTeam: string | null;
+  createLimit: number | null;
+  userMb: number | null;
+  bytes: number;
+}
+
+export interface AdminTeam {
+  id: string;
+  name: string;
+  ownerId: string;
+  createdAt: string;
+  disabled: boolean;
+  memberLimit: number | null;
+  teamMb: number | null;
+  taskCount: number;
+  bytes: number;
+  memberIds: string[];
+  inviteRevoked: boolean;
+  inviteExpiresAt: string | null;
+  inviteUses: number;
+  inviteLimit: number;
+  allowRegistration: boolean;
+  inviteHistory: { userId: string; at: string }[];
+}
+
+export interface AdminSnapshot {
+  settings: SiteSettings;
+  users: AdminUser[];
+  teams: AdminTeam[];
+  logs: { at: string; actorId: string; action: string; target: string; detail: string }[];
+  trend: { date: string; users: number; tasks: number }[];
+  diagnostics: {
+    version: string;
+    schemaVersion: number;
+    uptimeSeconds: number;
+    databaseBytes: number;
+    attachmentBytes: number;
+    mailConfigured: boolean;
+    lastBackupAt: string | null;
+    healthy: boolean;
+  };
+}
+
+export interface AdminActions {
+  settings: SiteSettings;
+  review: { ids: string[]; approve: boolean; reason?: string };
+  user: { id: string } & (
+    | { action: "disable" | "enable" | "logout" | "reset" }
+    | { action: "quota"; createLimit: number | null; userMb: number | null }
+    | { action: "role"; role: Exclude<AdminRole, "root"> }
+  );
+  team: { id: string } & (
+    | { action: "disable" | "enable" | "revoke" }
+    | { action: "quota"; memberLimit: number | null; teamMb: number | null }
+    | { action: "registration"; allowRegistration: boolean }
+    | { action: "transfer"; ownerId: string }
+    | { action: "rotate"; inviteDays: number; inviteUses: number }
+  );
 }
 
 /**
@@ -273,6 +387,14 @@ export interface SubtaskDto {
   isCompleted: boolean;
   position: number;
   createdAt: string;
+}
+
+export interface UploadPolicy {
+  enabled: boolean;
+  fileMb: number;
+  limited: boolean;
+  nearLimit: boolean;
+  full: boolean;
 }
 
 export interface TaskAttachmentDto {
