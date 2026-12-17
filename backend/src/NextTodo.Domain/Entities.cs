@@ -111,6 +111,16 @@ public sealed class TodoTask
     public TaskPriority Priority { get; set; } = TaskPriority.None;
     public int Position { get; set; }
     public DateTime? DueAt { get; set; }
+    public DateTime? DeletedAt { get; set; }
+    public DateTime? PlannedStartAt { get; set; }
+    public DateTime? PlannedEndAt { get; set; }
+    public string? ReminderOffsets { get; set; }
+    public DateTime? NextRelativeReminderAt { get; set; }
+    public bool EmailReminder { get; set; }
+    public string? RecurrenceWeekdays { get; set; }
+    public string? RecurrenceTimeZone { get; set; }
+    public bool RepeatFromCompletion { get; set; }
+    public int? RecurrenceRemaining { get; set; }
     public DateTime? RemindAt { get; set; }
     public DateTime? ReminderSentAt { get; set; }
     public RecurrenceRule RecurrenceRule { get; set; } = RecurrenceRule.None;

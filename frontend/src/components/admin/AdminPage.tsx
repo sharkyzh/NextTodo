@@ -97,17 +97,10 @@ export default function AdminPage({
   const { t } = useI18n();
   const { pushToast } = useToast();
 
-  const { section, selectedId, canonicalPath } = useMemo(
+  const location = useMemo(
     () => parseAdminLocation(pathname, search),
     [pathname, search],
   );
-
-  useEffect(() => {
-    const currentUrl = `${pathname}${search}`;
-    if (currentUrl !== canonicalPath) {
-      onNavigatePath(canonicalPath, true);
-    }
-  }, [pathname, search, canonicalPath, onNavigatePath]);
 
   const [data, setData] = useState<AdminSnapshot>();
   const hasDataRef = useRef(false);
@@ -152,7 +145,18 @@ export default function AdminPage({
   const byId = useMemo(() => new Map(data?.users.map((item) => [item.id, item])), [data]);
   const teamsById = useMemo(() => new Map(data?.teams.map((item) => [item.id, item])), [data]);
   const current = byId.get(user.id);
+  const canViewSettings = current?.role === "root" || current?.role === "auditor";
+  const { selectedId } = location;
+  const hideSettings = location.section === "settings" && !canViewSettings;
+  const section = hideSettings ? "overview" : location.section;
+  const canonicalPath = hideSettings && current ? buildAdminPath("overview") : location.canonicalPath;
   const pending = data?.users.filter((item) => item.status === "pending").length ?? 0;
+
+  useEffect(() => {
+    if (`${pathname}${search}` !== canonicalPath) {
+      onNavigatePath(canonicalPath, true);
+    }
+  }, [pathname, search, canonicalPath, onNavigatePath]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -590,6 +594,7 @@ export default function AdminPage({
         {...account}
         section={section}
         current={current}
+        canViewSettings={canViewSettings}
         data={allowed ? data : undefined}
         pending={allowed ? pending : 0}
         busy={busy}
@@ -699,7 +704,11 @@ export default function AdminPage({
 
         <div
           key={section}
-          className="flex-1 overflow-y-auto px-4 py-4 [scrollbar-gutter:stable] sm:px-6 md:py-6"
+          data-admin-scroll={section}
+          className={cn(
+            "flex-1 overflow-y-auto px-4 pb-4 [scrollbar-gutter:stable] sm:px-6 md:pb-6",
+            section === "settings" ? "relative" : "pt-4 md:pt-6",
+          )}
         >
           <div className="mx-auto max-w-6xl">
             {reloadError && data && (
@@ -773,6 +782,7 @@ export default function AdminPage({
               <AdminDeniedCard onExitAdmin={exitAdmin} />
             ) : (
               <AdminContext.Provider
+                key={current.role}
                 value={{
                   data,
                   current,

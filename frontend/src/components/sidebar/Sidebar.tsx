@@ -72,7 +72,7 @@ interface SidebarProps {
   projects: ProjectDto[];
   tags: TagDto[];
   navigation: NavigationSelection;
-  savedViews?: Pick<SavedTaskView, "id" | "name">[];
+  savedViews?: Pick<SavedTaskView, "id" | "name" | "shared">[];
   activePersonalViewId?: string | null;
   onSelectPersonalView?: (id: string) => void;
   selectedTagFilterId: string | null;
@@ -457,7 +457,7 @@ export function Sidebar({
             <div className="mb-1 px-2 text-xs font-semibold tracking-wide text-muted-foreground">
               {t("savedViews.section")}
             </div>
-            {savedViews.map(({ id, name }) => (
+            {savedViews.map(({ id, name, shared }) => (
               <button
                 key={id}
                 type="button"
@@ -468,7 +468,8 @@ export function Sidebar({
                 }}
                 className={PINNED_VIEW_CLASS}
               >
-                <Bookmark className="size-4 shrink-0 text-muted-foreground group-aria-[current=page]:text-primary" aria-hidden="true" />
+                {shared ? <Users className="size-4 shrink-0 text-muted-foreground" aria-label={locale === "zh-CN" ? "团队共享" : "Team view"} />
+                  : <Bookmark className="size-4 shrink-0 text-muted-foreground group-aria-[current=page]:text-primary" aria-hidden="true" />}
                 <span className="min-w-0 truncate" title={name}>{name}</span>
               </button>
             ))}

@@ -51,7 +51,8 @@ export const en: TranslationDictionary = {
   "savedViews.save": "Save view",
   "savedViews.edit": "Edit view",
   "savedViews.name": "View name",
-  "savedViews.dialogDescription": "Save the current filters and pin the view to the sidebar in this browser.",
+  "savedViews.dialogDescription": "Pin these filters to the sidebar. Only the owner can change a shared view.",
+  "savedViews.syncError": "Could not sync this view. Check your connection and access.",
   "savedViews.duplicate": "A view with this name already exists. Choose another name.",
   "savedViews.storageError": "Could not save the view. Check your browser’s local storage settings.",
   "savedViews.remove": "Delete view",
@@ -644,7 +645,7 @@ export const en: TranslationDictionary = {
   "inspector.archiveTask": "Archive task",
   "inspector.deleteDialogTitle": "Delete task",
   "inspector.deleteDialogDesc":
-    "Are you sure you want to delete \"{title}\"? This action cannot be undone.",
+    "Move \"{title}\" to the trash? You can restore the task and its attachments for 30 days.",
   "inspector.deleteRestricted": "Only admins or creator can delete",
 
   // ProjectModal

@@ -104,9 +104,12 @@ import {
   TASK_REMINDER_TIME_ZONE,
 } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
-import { canArchiveTask, getPriorityOptions, getStatusOptions } from "@/lib/taskMeta";
+import { canArchiveTask, formatRecurrenceSummary, getPriorityOptions, getStatusOptions } from "@/lib/taskMeta";
+import { PlannedTime, ReminderOptions, RepeatOptions } from "./TaskScheduleFields";
 import { cn } from "@/lib/utils";
 import { TaskAttachments } from "./TaskAttachments";
+import { TemplateActions } from "./TaskTemplates";
+import { TaskDiscussion } from "./TaskDiscussion";
 
 export type { TaskDetailsPlacement, TaskDetailsWidth };
 
@@ -132,6 +135,7 @@ interface TaskInspectorProps {
   onArchiveTask?: (taskId: string) => Promise<void>;
   onSnoozeTask: (taskId: string, minutes: number) => Promise<void>;
   onDeleteTask: (taskId: string) => Promise<void>;
+  onCopied?: (task: TaskDto) => void;
   onCreateSubtask: (taskId: string, title: string) => Promise<void>;
   onUpdateSubtask: (
     taskId: string,
@@ -289,6 +293,7 @@ export function TaskInspector({
   onArchiveTask,
   onSnoozeTask,
   onDeleteTask,
+  onCopied,
   onCreateSubtask,
   onUpdateSubtask,
   onReorderSubtasks,
@@ -580,13 +585,17 @@ export function TaskInspector({
             ? "inspector.recurrenceUnitDailySingular"
             : "inspector.recurrenceUnitDaily",
         )
-      : task.recurrenceRule === "weekly"
+      : task.recurrenceRule === "weekly" || task.recurrenceRule === "weekly_days"
         ? t(
             isSingularInterval
               ? "inspector.recurrenceUnitWeeklySingular"
               : "inspector.recurrenceUnitWeekly",
           )
-        : task.recurrenceRule === "monthly"
+        : task.recurrenceRule === "yearly"
+          ? locale === "zh-CN" ? "年" : isSingularInterval ? "year" : "years"
+        : task.recurrenceRule === "weekdays"
+          ? locale === "zh-CN" ? "工作日" : isSingularInterval ? "weekday" : "weekdays"
+        : task.recurrenceRule !== "none"
           ? t(
               isSingularInterval
                 ? "inspector.recurrenceUnitMonthlySingular"
@@ -985,6 +994,8 @@ export function TaskInspector({
               {t("quickAdd.dueNextWeek")}
             </Button>
           </div>
+          <PlannedTime key={`${task.id}:${task.plannedStartAt}:${task.plannedEndAt}`}
+            task={task} patch={onPatchTask} busy={saveState === "saving"} />
         </div>
 
         </div>
@@ -1242,6 +1253,8 @@ export function TaskInspector({
         )}
 
         <TaskAttachments key={`${task.workspaceId}/${task.id}`} workspaceId={task.workspaceId} taskId={task.id} canManage={canDelete} />
+        {onCopied && <TemplateActions task={task} onCreated={onCopied} />}
+        <TaskDiscussion key={task.id} task={task} members={members} />
         </div>
 
         <section aria-labelledby="inspector-schedule" className="min-w-0 space-y-2 border-t border-border pt-4">
@@ -1330,6 +1343,7 @@ export function TaskInspector({
                 </Button>
               )}
             </div>
+            <ReminderOptions key={task.id} task={task} userId={user.id} patch={onPatchTask} busy={saveState === "saving"} />
           </div>
 
           {/* Recurrence Editor */}
@@ -1359,6 +1373,8 @@ export function TaskInspector({
                         }
                       : {
                           recurrenceRule: rule,
+                          recurrenceTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                          recurrenceWeekdays: rule === "weekly_days" ? [new Date(task.dueAt ?? Date.now()).getDay()] : [],
                           recurrenceInterval: Math.max(
                             1,
                             Math.min(3650, task.recurrenceInterval || 1),
@@ -1386,6 +1402,11 @@ export function TaskInspector({
                   <SelectItem value="monthly">
                     {t("inspector.recurrenceMonthly")}
                   </SelectItem>
+                  {(["yearly", "weekdays", "weekly_days", "month_end", "last_weekday", "first_monday"] as const).map(rule => (
+                    <SelectItem key={rule} value={rule}>
+                      {formatRecurrenceSummary(rule, 1, locale)}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
 
@@ -1418,6 +1439,9 @@ export function TaskInspector({
               )}
             </div>
 
+            {task.recurrenceRule !== "none" && (
+              <RepeatOptions key={task.id} task={task} patch={onPatchTask} busy={saveState === "saving"} />
+            )}
             {task.recurrenceRule !== "none" && (
               <div className="flex items-center gap-2 pt-0.5">
                 <Label

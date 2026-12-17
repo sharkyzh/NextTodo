@@ -31,6 +31,7 @@ import {
   getTomorrowEndOfDayIso,
 } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
+import { parseQuickCapture, type CaptureField } from "@/lib/quickCapture";
 import {
   getPriorityOptions,
   getSmartViewMeta,
@@ -51,6 +52,7 @@ interface QuickAddBarProps {
   defaultStatus?: TaskStatus;
   defaultDueAt?: string | null;
   defaultAssigneeId?: string;
+  defaultPriority?: TaskPriority;
   columnStatus?: TaskStatus;
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
   onCancel?: () => void;
@@ -64,6 +66,7 @@ export function QuickAddBar({
   defaultStatus = "todo",
   defaultDueAt,
   defaultAssigneeId = "",
+  defaultPriority = "none",
   columnStatus,
   onCreateTask,
   onCancel,
@@ -76,8 +79,12 @@ export function QuickAddBar({
   const view = navigation.kind === "view" ? navigation.view : undefined;
 
   const [title, setTitle] = useState("");
+  const [pendingLines, setPendingLines] = useState<string[]>([]);
+  const [ignored, setIgnored] = useState<CaptureField[]>([]);
+  const capture = useMemo(() => parseQuickCapture(title, projects, members, ignored), [title, projects, members, ignored]);
+  const ignore = (field: CaptureField) => setIgnored(prev => [...prev, field]);
   const [draftStatus, setDraftStatus] = useState<TaskStatus>();
-  const [priority, setPriority] = useState<TaskPriority>("none");
+  const [priority, setPriority] = useState<TaskPriority>(defaultPriority);
   const [draftDueAt, setDraftDueAt] = useState<string | null>();
   const [assigneeId, setAssigneeId] = useState(defaultAssigneeId);
   const [projectId, setProjectId] = useState<string>(defaultProjectId);
@@ -158,20 +165,29 @@ export function QuickAddBar({
     const trimmed = title.trim();
     if (!trimmed || submitting) return;
 
+    const lines = [trimmed, ...pendingLines.map(line => line.trim()).filter(Boolean)];
+    let saved = 0;
     setSubmitting(true);
     try {
-      await onCreateTask({
-        title: trimmed,
-        ...(columnStatus || status !== "todo" ? { status } : {}),
-        priority,
-        projectId: effectiveProjectId || null,
-        assigneeId: effectiveAssigneeId || null,
-        dueAt,
-      });
+      for (const line of lines) {
+        const parsed = saved === 0 ? capture : parseQuickCapture(line, projects, members);
+        await onCreateTask({
+          title: parsed.title,
+          ...(columnStatus || status !== "todo" ? { status } : {}),
+          priority,
+          projectId: effectiveProjectId || null,
+          assigneeId: effectiveAssigneeId || null,
+          dueAt,
+          ...parsed.patch,
+        });
+        saved++;
+      }
       setTitle("");
+      setIgnored([]);
+      setPendingLines([]);
       setMoreOpen(false);
       setDraftStatus(undefined);
-      setPriority("none");
+      setPriority(defaultPriority);
       setAssigneeId(defaultAssigneeId);
       setDraftDueAt(undefined);
       setProjectId(
@@ -180,7 +196,12 @@ export function QuickAddBar({
           : "",
       );
     } catch {
-      // Error toast is already handled by WorkspaceShell; preserve user's draft text
+      // Keep only unsaved lines so retrying never creates duplicate tasks.
+      if (saved > 0) {
+        setTitle(lines[saved]);
+        setIgnored([]);
+        setPendingLines(lines.slice(saved + 1));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -206,10 +227,22 @@ export function QuickAddBar({
               ? t("kanban.addTaskToColumnAria", { label: columnLabel })
               : t("inspector.taskTitleAria")
           }
-          autoFocus={Boolean(columnStatus)}
+          autoFocus={Boolean(columnStatus || onCancel)}
+          disabled={submitting}
           value={title}
           onFocus={() => setExpanded(true)}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            if (!e.target.value) setIgnored([]);
+          }}
+          onPaste={(event) => {
+            if (columnStatus || onCancel || title || pendingLines.length) return;
+            const lines = event.clipboardData.getData("text/plain").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+            if (lines.length < 2) return;
+            event.preventDefault();
+            setTitle(lines[0]);
+            setPendingLines(lines.slice(1));
+          }}
           onCompositionStart={() => {
             isComposingRef.current = true;
           }}
@@ -263,12 +296,39 @@ export function QuickAddBar({
           className={cn("shrink-0 max-md:h-11", !title.trim() && !submitting && "hidden")}
         >
           {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
-          {t("common.add")}
+          {t("common.add")}{pendingLines.length > 0 && ` (${pendingLines.length + 1})`}
         </Button>
       </div>
 
+      {pendingLines.length > 0 && (
+        <div className="px-3.5 pb-2 text-xs text-muted-foreground">
+          <label>
+            {locale === "zh-CN" ? "其余任务（每行一项，逐行识别）" : "More tasks (one per line, parsed individually)"}
+            <textarea className="mt-1 block max-h-40 min-h-20 w-full rounded-md border border-border bg-background p-2"
+              disabled={submitting} value={pendingLines.join("\n")}
+              onChange={e => setPendingLines(e.target.value.split("\n"))}
+              onBlur={e => setPendingLines(e.target.value.split("\n").map(line => line.trim()).filter(Boolean))} />
+          </label>
+          <button type="button" disabled={submitting} className="mt-1 text-primary" onClick={() => setPendingLines([])}>
+            {locale === "zh-CN" ? "仅添加第一项" : "Keep first only"}
+          </button>
+        </div>
+      )}
+      {Object.keys(capture.tokens).length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-2 text-xs">
+          <span className="truncate text-text-secondary">{capture.title}</span>
+          {Object.entries(capture.tokens).map(([field, token]) => (
+            <button key={field} type="button" disabled={submitting} onClick={() => ignore(field as CaptureField)}
+              aria-label={locale === "zh-CN" ? `取消识别 ${token}` : `Keep literal ${token}`}
+              className="rounded-md bg-active-surface px-2 py-1 text-primary hover:bg-accent">{token} ×</button>
+          ))}
+        </div>
+      )}
       {(columnStatus || expanded) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border bg-background/60 px-3.5 py-2 text-xs max-md:gap-1 max-md:px-1.5">
+          {!title && <p className="w-full text-[11px] text-muted-foreground">
+            {locale === "zh-CN" ? "试试 明天下午3点 评审 #项目 @成员 !高" : "Try Review #project @name !high"}
+          </p>}
           {!columnStatus && (
             <Select value={status} onValueChange={(next) => setDraftStatus(next as TaskStatus)}>
               <SelectTrigger
@@ -288,8 +348,8 @@ export function QuickAddBar({
             </Select>
           )}
           <Select
-            value={priority}
-            onValueChange={(next) => setPriority(next as TaskPriority)}
+            value={capture.patch.priority ?? priority}
+            onValueChange={(next) => { ignore("priority"); setPriority(next as TaskPriority); }}
           >
             <SelectTrigger
               size="sm"
@@ -315,8 +375,8 @@ export function QuickAddBar({
           </Select>
 
           <DateTimePicker
-            value={dueAt}
-            onCommit={setDraftDueAt}
+            value={capture.patch.dueAt ?? dueAt}
+            onCommit={next => { ignore("dueAt"); setDraftDueAt(next); }}
             placeholder={t("quickAdd.dueNone")}
             ariaLabel={t(columnStatus ? "inspector.dueDate" : "quickAdd.dueAria")}
             disabled={submitting}
@@ -330,10 +390,11 @@ export function QuickAddBar({
           </Button>
 
           <Select
-            value={effectiveAssigneeId || UNASSIGNED_SENTINEL}
-            onValueChange={(next) =>
-              setAssigneeId(next === UNASSIGNED_SENTINEL ? "" : next)
-            }
+            value={capture.patch.assigneeId || effectiveAssigneeId || UNASSIGNED_SENTINEL}
+            onValueChange={(next) => {
+              ignore("assigneeId");
+              setAssigneeId(next === UNASSIGNED_SENTINEL ? "" : next);
+            }}
           >
             <SelectTrigger
               size="sm"
@@ -369,10 +430,11 @@ export function QuickAddBar({
           </Select>
 
           <Select
-            value={effectiveProjectId || INBOX_SENTINEL}
-            onValueChange={(next) =>
-              setProjectId(next === INBOX_SENTINEL ? "" : next)
-            }
+            value={capture.patch.projectId || effectiveProjectId || INBOX_SENTINEL}
+            onValueChange={(next) => {
+              ignore("projectId");
+              setProjectId(next === INBOX_SENTINEL ? "" : next);
+            }}
           >
             <SelectTrigger
               size="sm"

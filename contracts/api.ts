@@ -71,9 +71,10 @@ export const AVATAR_COLORS: readonly string[] = [
 export type WorkspaceRole = "admin" | "member";
 export type TaskStatus = "todo" | "in_progress" | "done";
 export type TaskPriority = "none" | "low" | "medium" | "high" | "urgent";
-export type RecurrenceRule = "none" | "daily" | "weekly" | "monthly";
+export type RecurrenceRule = "none" | "daily" | "weekly" | "monthly" | "yearly"
+  | "weekdays" | "weekly_days" | "month_end" | "last_weekday" | "first_monday";
 export type SmartView = "inbox" | "today" | "upcoming" | "all" | "completed" | "archived";
-export type NotificationType = "reminder_due" | "task_assigned";
+export type NotificationType = "reminder_due" | "task_assigned" | "task_comment";
 
 export interface ApiErrorBody {
   code: string;
@@ -436,7 +437,19 @@ export interface TaskAssigneeDto {
   email: string;
 }
 
-export interface TaskDto {
+export interface TaskSchedule {
+  plannedStartAt?: string | null;
+  plannedEndAt?: string | null;
+  reminderOffsets?: number[];
+  emailReminder?: boolean;
+  recurrenceWeekdays?: number[];
+  recurrenceTimeZone?: string | null;
+  repeatFromCompletion?: boolean;
+  recurrenceRemaining?: number | null;
+}
+
+export interface TaskDto extends TaskSchedule {
+  nextRelativeReminderAt?: string | null;
   id: string;
   workspaceId: string;
   projectId: string | null;
@@ -485,7 +498,8 @@ export interface TaskQueryParams {
   includeArchived?: boolean;
 }
 
-export interface CreateTaskRequest {
+export interface CreateTaskRequest extends TaskSchedule {
+  subtaskTitles?: string[];
   title: string;
   description?: string;
   projectId?: string | null;
@@ -505,7 +519,9 @@ export interface CreateTaskRequest {
  * - Omitted key: field remains unchanged.
  * - Explicit `null` on a nullable key: clears the field.
  */
-export interface UpdateTaskRequest {
+export interface UpdateTaskRequest extends TaskSchedule {
+  /** Advance an open recurring task without completing or cloning it. */
+  skipOccurrence?: boolean;
   title?: string;
   description?: string;
   projectId?: string | null;

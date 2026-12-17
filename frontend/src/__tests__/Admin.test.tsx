@@ -312,14 +312,72 @@ describe("site administration", () => {
     });
   });
 
-  it("disables mutations for auditors even in team detail", async () => {
+  it("redirects operators away from settings and hides the entry in both menus", async () => {
+    const user = await openAdmin("operator", session.user, undefined, "/admin/settings");
+    expect(await screen.findByText("1 份申请等待审核")).toBeVisible();
+    expect(window.location.pathname).toBe("/admin");
+    expect(screen.queryByRole("button", { name: "系统设置" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "打开导航栏" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "系统管理" }));
+    expect(drawer.queryByRole("button", { name: "系统设置" })).toBeNull();
+    await user.click(drawer.getByRole("button", { name: "用户" }));
+    await user.click(await screen.findByRole("button", { name: /Chen chen@example.com/ }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Chen" }));
+    expect(dialog.getByLabelText("可创建团队数")).toBeEnabled();
+    expect(dialog.queryByRole("combobox", { name: "系统角色" })).toBeNull();
+  });
+
+  it("removes the settings page when a refresh changes the current role to operator", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/settings");
+    expect(await screen.findByRole("switch", { name: "审核新用户注册" })).toBeEnabled();
+    vi.mocked(api.admin.load).mockResolvedValueOnce(snapshot("operator"));
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/admin"));
+    expect(screen.queryByRole("button", { name: "系统设置" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "审核新用户注册" })).toBeNull();
+  });
+
+  it("shows auditors the configured settings as text without editing controls", async () => {
+    const base = snapshot("auditor");
+    const user = await openAdmin("auditor", session.user, {
+      ...base,
+      settings: { ...base.settings, banner: "维护公告", createLimit: 0 },
+    });
+    await user.click(screen.getByRole("button", { name: "系统设置" }));
+    expect(screen.getByText("开放注册")).toBeVisible();
+    expect(screen.getByText("维护公告")).toBeVisible();
+    expect(screen.getByText("0")).toBeVisible();
+    expect(screen.getAllByText("不限").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    expect(api.admin.save).not.toHaveBeenCalled();
+  });
+
+  it("shows auditors user quotas without offering changes", async () => {
+    const base = snapshot("auditor");
+    base.users[2].userMb = 25;
+    await openAdmin("auditor", session.user, base, "/admin/users?id=member");
+    const dialog = within(await screen.findByRole("dialog", { name: "Chen" }));
+    expect(dialog.getByText("继承全局 (3)")).toBeVisible();
+    expect(dialog.getByText("25")).toBeVisible();
+    expect(dialog.queryByRole("spinbutton")).toBeNull();
+    expect(dialog.queryByRole("button", { name: "保存" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "禁用" })).toBeNull();
+  });
+
+  it("shows auditors team quotas and registration status without mutation controls", async () => {
     const user = await openAdmin("auditor");
     await user.click(screen.getByRole("button", { name: "团队" }));
     await user.click(screen.getByRole("button", { name: "Engineering" }));
     const dialog = within(screen.getByRole("dialog"));
-    expect(
-      dialog.getByRole("switch", { name: "允许此团队邀请新用户注册" }),
-    ).toBeDisabled();
+    expect(dialog.getByText("允许此团队邀请新用户注册")).toBeVisible();
+    expect(dialog.getByText("已开启")).toBeVisible();
+    expect(dialog.queryByRole("switch")).toBeNull();
+    expect(dialog.queryByRole("spinbutton")).toBeNull();
+    expect(dialog.queryByRole("button", { name: "保存" })).toBeNull();
     expect(dialog.queryByRole("button", { name: "撤销邀请码" })).toBeNull();
     expect(api.admin.save).not.toHaveBeenCalled();
   });
@@ -420,6 +478,7 @@ describe("site administration", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     const zhouDialog = within(await screen.findByRole("dialog", { name: "Zhou" }));
+    expect(zhouDialog.queryByRole("spinbutton")).toBeNull();
     expect(zhouDialog.getByRole("combobox", { name: "系统角色" })).toHaveTextContent("审计员");
     expect(zhouDialog.getByText(/运营管理员和审计员需先降级为普通用户/)).toBeVisible();
   });
@@ -466,6 +525,33 @@ describe("site administration", () => {
     expect(screen.getByText("系统当前处于维护模式")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "前往关闭" }));
     expect(window.location.pathname).toBe("/admin/settings");
+  });
+
+  it("keeps unsaved counts per settings section while navigating and reverting edits", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/settings");
+    const nav = within(await screen.findByRole("navigation", { name: "设置分类导航" }));
+    const registration = nav.getByRole("button", { name: "注册策略" });
+    const quotas = nav.getByRole("button", { name: "团队配额" });
+    expect(registration).toHaveAttribute("aria-current", "location");
+
+    const review = screen.getByRole("switch", { name: "审核新用户注册" });
+    await user.click(review);
+    await user.click(quotas);
+    expect(quotas).toHaveAttribute("aria-current", "location");
+    expect(registration).not.toHaveAttribute("aria-current");
+    expect(registration).toHaveAccessibleDescription("有 1 项未保存更改");
+    expect(quotas).not.toHaveAccessibleDescription();
+
+    const limit = screen.getByLabelText("可创建团队数");
+    await user.clear(limit);
+    expect(quotas).toHaveAccessibleDescription("有 1 项未保存更改");
+    expect(screen.getByText("有 2 项未保存更改")).toBeVisible();
+    await user.type(limit, "3");
+    expect(quotas).not.toHaveAccessibleDescription();
+    expect(registration).toHaveAccessibleDescription("有 1 项未保存更改");
+    await user.click(review);
+    expect(registration).not.toHaveAccessibleDescription();
+    expect(api.admin.save).not.toHaveBeenCalled();
   });
 
   it("enforces settings SMTP guard, invite-only conflict warning, exact dirty reset, and maintenance AlertDialog", async () => {
@@ -1161,10 +1247,13 @@ describe("site administration", () => {
     const deniedAfterRefresh = await screen.findByRole("alert");
     expect(deniedAfterRefresh).toHaveTextContent("无权访问系统管理");
     expect(screen.queryByRole("button", { name: "导出 CSV" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "用户" })).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: "搜索用户或团队" })).toBeNull();
 
     // Recover and then hit 403 MAINTENANCE on refresh -> clears snapshot & renders Retry + Back buttons
     await user.click(screen.getByRole("button", { name: "刷新" }));
     expect(await screen.findByRole("button", { name: "导出 CSV" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "系统设置" })).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "刷新" }));
     const maintenanceCard = await screen.findByRole("alert");

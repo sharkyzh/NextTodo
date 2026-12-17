@@ -313,6 +313,20 @@ export function formatRecurrenceSummary(
 ): string | null {
   if (rule === "none") return null;
   const safeInterval = Math.max(1, interval || 1);
+  const zh = locale === "zh-CN";
+  if (rule === "yearly") return safeInterval === 1 ? (zh ? "每年" : "Yearly")
+    : zh ? `每 ${safeInterval} 年` : `Every ${safeInterval} years`;
+  if (rule === "weekdays") return safeInterval === 1 ? (zh ? "周一至周五" : "Weekdays")
+    : zh ? `每 ${safeInterval} 个工作日（周一至周五）` : `Every ${safeInterval} weekdays`;
+  if (rule === "weekly_days") return safeInterval === 1 ? (zh ? "每周指定日" : "Selected weekdays")
+    : zh ? `每 ${safeInterval} 周指定日` : `Selected days every ${safeInterval} weeks`;
+  if (rule === "first_monday" || rule === "last_weekday" || rule === "month_end") {
+    const name = rule === "first_monday" ? (zh ? "首个周一" : "First Monday")
+      : rule === "last_weekday" ? (zh ? "最后一个周内工作日" : "Last weekday")
+      : (zh ? "最后一天" : "Last day");
+    if (safeInterval === 1) return zh ? `每月${name}` : `${name} of each month`;
+    return zh ? `每 ${safeInterval} 个月的${name}` : `${name} every ${safeInterval} months`;
+  }
 
   if (locale === "zh-CN") {
     if (safeInterval === 1) {

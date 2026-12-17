@@ -9,12 +9,19 @@ public interface IReminderScanner
     Task<int> ScanDueRemindersAsync(CancellationToken cancellationToken = default);
 }
 
+public interface IReminderMail
+{
+    bool Configured { get; }
+    Task SendAsync(Notification reminder, CancellationToken cancellationToken);
+}
+
 public sealed class ReminderScanner(
     ITaskStore tasks,
     IWorkspaceStore workspaces,
     INotificationStore notifications,
     IUnitOfWork unitOfWork,
-    TimeProvider timeProvider) : IReminderScanner
+    TimeProvider timeProvider,
+    IReminderMail mail) : IReminderScanner
 {
     private const int BatchSize = 128;
 
@@ -24,8 +31,11 @@ public sealed class ReminderScanner(
         var total = 0;
         while (await tasks.HasDueRemindersAsync(utcNow, cancellationToken))
         {
-            var (processed, sent) = await ScanBatchAsync(utcNow, cancellationToken);
+            var (processed, sent, emails) = await ScanBatchAsync(utcNow, cancellationToken);
             total += sent;
+            // Mail is best effort and outside the write transaction. Do not resend on the next scan.
+            foreach (var notification in emails)
+                await mail.SendAsync(notification, cancellationToken);
             if (processed < BatchSize)
             {
                 break;
@@ -37,7 +47,7 @@ public sealed class ReminderScanner(
         return total;
     }
 
-    private async Task<(int Processed, int Sent)> ScanBatchAsync(DateTime utcNow, CancellationToken cancellationToken)
+    private async Task<(int Processed, int Sent, List<Notification> Emails)> ScanBatchAsync(DateTime utcNow, CancellationToken cancellationToken)
     {
         await using var tx = await unitOfWork.BeginWriteAsync(cancellationToken);
 
@@ -46,7 +56,7 @@ public sealed class ReminderScanner(
 
         if (dueTasks.Count == 0)
         {
-            return (0, 0);
+            return (0, 0, []);
         }
 
         var recipientCandidates = dueTasks
@@ -60,17 +70,21 @@ public sealed class ReminderScanner(
         var recipientLocales = await workspaces.GetMemberLocalesAsync(workspaceIds, userIds, cancellationToken);
 
         var sentCount = 0;
+        var emails = new List<Notification>();
 
         foreach (var task in dueTasks)
         {
             var recipientId = task.AssigneeId ?? task.CreatedByUserId;
-            task.ReminderSentAt = utcNow;
+            if (task.RemindAt <= utcNow) task.ReminderSentAt ??= utcNow;
+            if (task.NextRelativeReminderAt <= utcNow)
+                task.NextRelativeReminderAt = utcNow == DateTime.MaxValue ? null
+                    : RecurrenceSchedule.NextReminder(task, utcNow.AddTicks(1));
 
             if (recipientLocales.TryGetValue((task.WorkspaceId, recipientId), out var recipientLocale))
             {
                 var locale = LocaleHelper.NormalizeStoredLocale(recipientLocale);
                 var hasDueAt = task.DueAt is not null;
-                notifications.Add(new Notification
+                var reminder = new Notification
                 {
                     Id = Guid.NewGuid(),
                     WorkspaceId = task.WorkspaceId,
@@ -89,7 +103,9 @@ public sealed class ReminderScanner(
                     HasDueAt = hasDueAt,
                     IsRead = false,
                     CreatedAt = utcNow
-                });
+                };
+                notifications.Add(reminder);
+                if (task.EmailReminder) emails.Add(reminder);
                 sentCount++;
             }
         }
@@ -97,6 +113,6 @@ public sealed class ReminderScanner(
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
-        return (dueTasks.Count, sentCount);
+        return (dueTasks.Count, sentCount, emails);
     }
 }

@@ -376,10 +376,11 @@ function TeamDetails({ team }: { team: AdminTeam }) {
       )}
 
       <Panel title={t("admin.quota")}>
-        <p className="text-xs text-text-secondary">{t("admin.quotaHelp")}</p>
+        {canEdit && <p className="text-xs text-text-secondary">{t("admin.quotaHelp")}</p>}
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (!canEdit) return;
             const form = new FormData(e.currentTarget);
             void save("team", {
               id,
@@ -389,13 +390,14 @@ function TeamDetails({ team }: { team: AdminTeam }) {
             });
           }}
         >
-          <fieldset className="grid grid-cols-2 gap-3" disabled={!canEdit || busy}>
+          <fieldset className="grid grid-cols-2 gap-3" disabled={busy}>
             <LimitField
               name="memberLimit"
               value={team.memberLimit}
               inherit={settings.memberLimit}
+              readOnly={!canEdit}
             />
-            <LimitField name="teamMb" value={team.teamMb} inherit={settings.teamMb} />
+            <LimitField name="teamMb" value={team.teamMb} inherit={settings.teamMb} readOnly={!canEdit} />
             {canEdit && (
               <Button type="submit" className="col-span-2 justify-self-end">
                 {t("common.save")}
@@ -498,14 +500,18 @@ function Invitations({ team }: { team: AdminTeam }) {
 
       <div className="flex min-h-9 items-center justify-between gap-4 text-sm">
         <span>{t("admin.registration")}</span>
-        <Switch
-          aria-label={t("admin.registration")}
-          checked={allowRegistration}
-          disabled={!canEdit || busy}
-          onCheckedChange={(checked) =>
-            void save("team", { id, action: "registration", allowRegistration: checked })
-          }
-        />
+        {canEdit ? (
+          <Switch
+            aria-label={t("admin.registration")}
+            checked={allowRegistration}
+            disabled={busy}
+            onCheckedChange={(checked) =>
+              void save("team", { id, action: "registration", allowRegistration: checked })
+            }
+          />
+        ) : (
+          <span>{t(allowRegistration ? "admin.maintenanceOn" : "admin.maintenanceOff")}</span>
+        )}
       </div>
 
       {!settings.allowInvitedRegistration && (

@@ -1,8 +1,9 @@
 import { addDays, addMonths, addWeeks, endOfMonth, startOfDay, startOfMonth, startOfWeek } from "date-fns";
 
-export type TaskCalendarMode = "month" | "week";
+export type TaskCalendarMode = "month" | "week" | "day" | "agenda";
 
 export function getTaskCalendarRange(date: Date, mode: TaskCalendarMode) {
+  if (mode === "day") return { start: startOfDay(date), end: startOfDay(addDays(date, 1)) };
   const first = mode === "month" ? startOfMonth(date) : date;
   const last = mode === "month" ? endOfMonth(date) : date;
   return {
@@ -21,6 +22,7 @@ export function getTaskCalendarDays(date: Date, mode: TaskCalendarMode): Date[] 
 }
 
 export function stepTaskCalendar(date: Date, mode: TaskCalendarMode, step: -1 | 1) {
+  if (mode === "day") return addDays(date, step);
   return mode === "month" ? addMonths(date, step) : addWeeks(date, step);
 }
 

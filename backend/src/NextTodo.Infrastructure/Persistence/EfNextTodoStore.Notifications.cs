@@ -57,5 +57,9 @@ internal sealed partial class EfNextTodoStore
         => _db.Notifications.Where(n => n.WorkspaceId == workspaceId && n.UserId == userId)
             .ExecuteDeleteAsync(cancellationToken);
 
+    public Task UnlinkTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken)
+        => _db.Notifications.Where(n => n.WorkspaceId == workspaceId && n.TaskId == taskId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(n => n.TaskId, (Guid?)null), cancellationToken);
+
     public void Add(Notification notification) => _db.Notifications.Add(notification);
 }

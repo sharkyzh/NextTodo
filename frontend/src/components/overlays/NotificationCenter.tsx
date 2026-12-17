@@ -8,6 +8,7 @@ import {
   BellRing,
   Check,
   CheckCheck,
+  MessageSquare,
   Trash2,
   UserCheck,
   X,
@@ -276,7 +277,7 @@ export function NotificationCenter({
         ) : (
           visibleNotifications.map((item) => {
             const Icon =
-              item.type === "reminder_due" ? AlarmClock : UserCheck;
+              item.type === "reminder_due" ? AlarmClock : item.type === "task_comment" ? MessageSquare : UserCheck;
             const content = formatNotificationContent(item, t);
             return (
               <div key={item.id} className="px-4 py-3 lg:px-5">

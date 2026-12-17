@@ -27,7 +27,13 @@ public enum RecurrenceRule
     None,
     Daily,
     Weekly,
-    Monthly
+    Monthly,
+    Yearly,
+    Weekdays,
+    WeeklyDays,
+    MonthEnd,
+    LastWeekday,
+    FirstMonday
 }
 
 public enum SmartView
@@ -43,5 +49,6 @@ public enum SmartView
 public enum NotificationType
 {
     ReminderDue,
-    TaskAssigned
+    TaskAssigned,
+    TaskComment
 }

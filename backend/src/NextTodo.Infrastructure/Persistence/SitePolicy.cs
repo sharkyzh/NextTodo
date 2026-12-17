@@ -52,7 +52,8 @@ public sealed class SitePolicy(NextTodoDbContext db, SiteDefaults defaults, Time
 
     internal IQueryable<StorageUsage> Usage =>
         from file in db.TaskAttachments
-        join task in db.Tasks on file.TaskId equals task.Id
+        // Trash retains files until expiry and must continue consuming the same quota.
+        join task in db.Tasks.IgnoreQueryFilters() on file.TaskId equals task.Id
         select new StorageUsage
         {
             UserId = file.UploadedByUserId ?? task.CreatedByUserId,

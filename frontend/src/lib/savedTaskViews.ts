@@ -1,5 +1,6 @@
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 import type { TaskFilters } from "@/components/tasks/WorkspaceHeader";
+import { validRules } from "./taskRules";
 
 export const MY_TASKS_VIEW_ID = "my-tasks";
 export const SAVED_VIEW_NAME_LIMIT = 60;
@@ -8,6 +9,8 @@ export type SavedTaskViewPresentation = "list" | "calendar";
 export type SavedTaskViewScope = Exclude<NavigationSelection, { kind: "calendar" }>;
 
 export interface SavedTaskView {
+  ownerId?: string;
+  shared?: boolean;
   id: string;
   name: string;
   scope: SavedTaskViewScope;
@@ -22,7 +25,7 @@ export function savedTaskViewsKey(userId: string, workspaceId: string) {
   return `nexttodo_saved_views_${userId}_${workspaceId}`;
 }
 
-function isSavedTaskView(value: unknown): value is SavedTaskView {
+export function isSavedTaskView(value: unknown): value is SavedTaskView {
   if (!value || typeof value !== "object") return false;
   const view = value as Partial<SavedTaskView>;
   const { scope, filters } = view;
@@ -34,6 +37,7 @@ function isSavedTaskView(value: unknown): value is SavedTaskView {
     validScope &&
     (view.presentation === "list" || view.presentation === "calendar") &&
     typeof view.includeCompleted === "boolean" && Boolean(filters &&
+      (filters.advanced === undefined || validRules(filters.advanced)) &&
       typeof filters.assigneeId === "string" && typeof filters.tagId === "string" &&
       ["", "todo", "in_progress", "done"].includes(filters.status) &&
       ["", "none", "low", "medium", "high", "urgent"].includes(filters.priority));

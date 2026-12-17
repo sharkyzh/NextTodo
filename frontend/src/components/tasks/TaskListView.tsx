@@ -361,7 +361,7 @@ function TaskRowView({
             </Tooltip>
           )}
 
-          {task.remindAt && (
+          {(task.remindAt || task.nextRelativeReminderAt) && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="inline-flex items-center text-muted-foreground">

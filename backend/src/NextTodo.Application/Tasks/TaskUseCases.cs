@@ -1,5 +1,6 @@
 using NextTodo.Application.Common;
 using NextTodo.Application.Contracts;
+using NextTodo.Application.Notifications;
 using NextTodo.Application.Persistence;
 using NextTodo.Application.Workspaces;
 using NextTodo.Domain;
@@ -8,9 +9,8 @@ namespace NextTodo.Application.Tasks;
 
 public sealed class TaskUseCases(
     ITaskStore tasks,
-    ITaskAttachmentStore attachments,
-    IAttachmentFileStore attachmentFiles,
     IUserStore users,
+    IReminderMail mail,
     INotificationStore notifications,
     WorkspaceAccessService access,
     RecurrenceService recurrenceService,
@@ -107,6 +107,15 @@ public sealed class TaskUseCases(
         var priority = request.Priority ?? TaskPriority.None;
         var recurrenceRule = request.RecurrenceRule ?? RecurrenceRule.None;
         var recurrenceInterval = request.RecurrenceInterval ?? 1;
+        var subtaskTitles = request.SubtaskTitles ?? [];
+        if (subtaskTitles.Length > 200)
+        {
+            InputValidation.AddError(errors, "subtaskTitles", new("最多添加 200 个子任务。", "Up to 200 subtasks are allowed."));
+        }
+        if (subtaskTitles.Any(item => string.IsNullOrWhiteSpace(item) || item.Trim().Length > 200))
+        {
+            InputValidation.AddError(errors, "subtaskTitles", BackendMessages.SubtaskTitleRequired);
+        }
 
         if (string.IsNullOrWhiteSpace(title) || title.Length > 200)
         {
@@ -146,6 +155,12 @@ public sealed class TaskUseCases(
             Priority = priority,
             Position = (maxPosition ?? -1) + 1,
             DueAt = request.DueAt?.UtcDateTime,
+            PlannedStartAt = request.PlannedStartAt?.UtcDateTime,
+            PlannedEndAt = request.PlannedEndAt?.UtcDateTime,
+            EmailReminder = request.EmailReminder,
+            RecurrenceTimeZone = request.RecurrenceTimeZone,
+            RepeatFromCompletion = request.RepeatFromCompletion,
+            RecurrenceRemaining = request.RecurrenceRemaining,
             RemindAt = request.RemindAt?.UtcDateTime,
             ReminderSentAt = null,
             RecurrenceRule = recurrenceRule,
@@ -159,6 +174,17 @@ public sealed class TaskUseCases(
             UpdatedAt = now
         };
 
+        TaskScheduling.Validate(task, request.ReminderOffsets ?? [], request.RecurrenceWeekdays ?? [], now);
+        if (task.EmailReminder) EnsureEmailAvailable(task, userId);
+        foreach (var item in subtaskTitles)
+        {
+            task.Subtasks.Add(new Subtask
+            {
+                Id = Guid.NewGuid(), TaskId = task.Id, Title = item.Trim(),
+                Position = task.Subtasks.Count, CreatedAt = now
+            });
+        }
+
         foreach (var tagId in validTagIds)
         {
             task.TaskTags.Add(new TaskTag { TaskId = task.Id, TagId = tagId });
@@ -171,6 +197,7 @@ public sealed class TaskUseCases(
             await AddTaskAssignedNotificationAsync(wid, userId, task.AssigneeId.Value, task, now, cancellationToken);
         }
 
+        tasks.RecordActivity(userId, now);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
@@ -249,6 +276,9 @@ public sealed class TaskUseCases(
             ?? throw UseCaseException.NotFound("TASK_NOT_FOUND", BackendMessages.TaskNotFound);
 
         var previousAssigneeId = task.AssigneeId;
+        if (request.SkipOccurrence && (request.Status.HasValue || task.Status == TodoTaskStatus.Done))
+            throw UseCaseException.ValidationField("skipOccurrence",
+                new("仅可跳过未完成的重复任务，不能同时更改状态。", "Only open recurring tasks can be skipped, without changing status."));
 
         if (request.Title.HasValue)
         {
@@ -270,10 +300,7 @@ public sealed class TaskUseCases(
             task.Priority = request.Priority.Value;
         }
 
-        if (request.DueAt.HasValue)
-        {
-            task.DueAt = request.DueAt.Value?.UtcDateTime;
-        }
+        TaskScheduling.Apply(task, request, now);
 
         if (request.RemindAt.HasValue)
         {
@@ -285,11 +312,6 @@ public sealed class TaskUseCases(
             }
         }
 
-        if (request.RecurrenceRule.HasValue)
-        {
-            task.RecurrenceRule = request.RecurrenceRule.Value;
-        }
-
         if (request.RecurrenceInterval.HasValue)
         {
             task.RecurrenceInterval = request.RecurrenceInterval.Value;
@@ -299,11 +321,16 @@ public sealed class TaskUseCases(
         {
             task.RecurrenceEndAt = request.RecurrenceEndAt.Value?.UtcDateTime;
         }
+        if (request.SkipOccurrence) RecurrenceService.SkipOccurrence(task, now);
 
         if (request.AssigneeId.HasValue)
         {
             task.AssigneeId = request.AssigneeId.Value;
         }
+        if (request.EmailReminder is { HasValue: true, Value: true })
+            EnsureEmailAvailable(task, userId);
+        else if (task.AssigneeId != previousAssigneeId)
+            task.EmailReminder = false;
 
         if (validatedTagIds is not null)
         {
@@ -355,6 +382,7 @@ public sealed class TaskUseCases(
 
         task.UpdatedAt = now;
 
+        tasks.RecordActivity(userId, now);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
@@ -368,6 +396,16 @@ public sealed class TaskUseCases(
         }
 
         return new TaskMutationResponse(updatedTask.ToDto(now), spawnedDto);
+    }
+
+    private void EnsureEmailAvailable(TodoTask task, Guid userId)
+    {
+        if ((task.AssigneeId ?? task.CreatedByUserId) != userId)
+            throw UseCaseException.Forbidden("EMAIL_RECIPIENT_ONLY",
+                new("只能为自己开启邮件提醒。", "You may only enable email reminders for yourself."));
+        if (!mail.Configured)
+            throw UseCaseException.ValidationField("emailReminder",
+                new("尚未配置 SMTP，请联系管理员。", "Ask your administrator to configure SMTP first."));
     }
 
     public async Task<ReorderTasksResponse> ReorderAsync(
@@ -479,6 +517,7 @@ public sealed class TaskUseCases(
             position++;
         }
 
+        tasks.RecordActivity(userId, now);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
 
@@ -525,6 +564,7 @@ public sealed class TaskUseCases(
         {
             task.ManuallyArchivedAt = now;
             task.UpdatedAt = now;
+            tasks.RecordActivity(userId, now);
             await unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
@@ -585,15 +625,13 @@ public sealed class TaskUseCases(
             throw UseCaseException.Forbidden("FORBIDDEN", BackendMessages.CannotDeleteTask);
         }
 
-        var taskAttachments = await attachments.ListAsync(tid, cancellationToken);
-        tasks.Remove(task);
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        task.DeletedAt = now;
+        task.UpdatedAt = now;
+        await notifications.UnlinkTaskAsync(wid, tid, cancellationToken);
+        tasks.RecordActivity(userId, now);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
-
-        foreach (var attachment in taskAttachments)
-        {
-            attachmentFiles.TryDelete(attachment.StoragePath);
-        }
     }
 
     private async Task AddTaskAssignedNotificationAsync(

@@ -175,6 +175,7 @@ function okJson(data: unknown): Response {
 }
 
 describe("Personal task views", () => {
+  let shared: unknown[];
   const otherWorkspace = { ...ADMIN_WORKSPACE, id: "workspace-other" };
   const ownTask = { ...RECURRING_TASK, title: "自己的待办" };
   const otherTask = {
@@ -208,6 +209,7 @@ describe("Personal task views", () => {
   beforeEach(() => {
     queries = [];
     created = [];
+    shared = [];
     const originalMatchMedia = window.matchMedia;
     vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
       ...originalMatchMedia(query),
@@ -216,6 +218,15 @@ describe("Personal task views", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const { pathname, searchParams } = new URL(String(input), window.location.origin);
       if (pathname.endsWith("/summary")) return okJson(SUMMARY);
+      if (pathname.endsWith("/library/views")) {
+        if (init?.method === "POST") {
+          const { name, shared: team, view } = JSON.parse(String(init.body));
+          const row = { id: "remote-1", ownerId: ADMIN_USER.id, name, shared: team, data: view };
+          shared.push(row);
+          return okJson(row);
+        }
+        return okJson({ items: shared });
+      }
       if (pathname.endsWith("/members")) return okJson({ items: MEMBERS });
       if (pathname.endsWith("/projects")) return okJson({ items: PROJECTS });
       if (pathname.endsWith("/tags")) return okJson({ items: TAGS });
@@ -233,6 +244,42 @@ describe("Personal task views", () => {
   });
 
   afterEach(() => vi.restoreAllMocks());
+
+  it("applies exclusions and reads a team view as a different member without edit access", async () => {
+    const user = userEvent.setup();
+    const first = render(workspace());
+    await screen.findByText(otherTask.title);
+    await user.click(screen.getByRole("button", { name: "高级筛选" }));
+    const filters = within(screen.getByRole("dialog", { name: "高级筛选" }));
+    await user.click(filters.getByRole("button", { name: "排除由我负责" }));
+    await user.click(filters.getByRole("button", { name: "应用筛选" }));
+    await screen.findByText(otherTask.title);
+    expect(screen.queryByText(ownTask.title)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "保存视图" }));
+    const form = within(screen.getByRole("dialog", { name: "保存视图" }));
+    await user.type(form.getByRole("textbox"), "委派跟进");
+    await user.selectOptions(form.getByRole("combobox"), "team");
+    await user.click(form.getByRole("button", { name: "保存" }));
+    expect(await screen.findByRole("heading", { name: "委派跟进" })).toBeVisible();
+    expect(shared).toMatchObject([{ shared: true, data: { filters: { advanced: { exclude: ["mine"] } } } }]);
+    first.unmount();
+    render(workspace(MEMBER_USER));
+    await user.click(await screen.findByRole("button", { name: /委派跟进/ }));
+    await screen.findByText(ownTask.title);
+    expect(screen.queryByText(otherTask.title)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "编辑视图" })).not.toBeInTheDocument();
+  });
+
+  it("copies a task with reset steps and without sending its schedule or assignee", async () => {
+    const user = userEvent.setup();
+    render(workspace());
+    await user.click(await screen.findByText(ownTask.title));
+    await user.click(await screen.findByRole("button", { name: "复制任务" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0]).toMatchObject({ title: ownTask.title, priority: "high", subtaskTitles: ownTask.subtasks.map(s => s.title) });
+    expect(created[0]).not.toHaveProperty("assigneeId");
+    expect(created[0]).not.toHaveProperty("dueAt");
+  });
 
   it("opens my tasks without changing workspace filters, and assigns additions to me", async () => {
     const user = userEvent.setup();

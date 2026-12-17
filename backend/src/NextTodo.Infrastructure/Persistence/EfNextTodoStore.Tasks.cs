@@ -170,20 +170,22 @@ internal sealed partial class EfNextTodoStore
             .OrderBy(task => task.Position).ThenBy(task => task.CreatedAt).ToListAsync(cancellationToken);
 
     public Task UnassignMemberTasksAsync(Guid workspaceId, Guid userId, DateTime now, CancellationToken cancellationToken)
-        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.AssigneeId == userId)
+        => _db.Tasks.IgnoreQueryFilters().Where(task => task.WorkspaceId == workspaceId && task.AssigneeId == userId)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(t => t.AssigneeId, (Guid?)null)
+                .SetProperty(t => t.EmailReminder, false)
                 .SetProperty(t => t.UpdatedAt, now), cancellationToken);
 
     public Task MoveProjectTasksToInboxAsync(Guid workspaceId, Guid projectId, DateTime now, CancellationToken cancellationToken)
-        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.ProjectId == projectId)
+        => _db.Tasks.IgnoreQueryFilters().Where(task => task.WorkspaceId == workspaceId && task.ProjectId == projectId)
             .ExecuteUpdateAsync(setters => setters
                 .SetProperty(t => t.ProjectId, (Guid?)null)
                 .SetProperty(t => t.UpdatedAt, now), cancellationToken);
 
     private IQueryable<TodoTask> DueReminders(DateTime utcNow)
         => _db.Tasks.Where(task => task.Status != TodoTaskStatus.Done
-                && task.RemindAt != null && task.RemindAt <= utcNow && task.ReminderSentAt == null);
+                && ((task.RemindAt <= utcNow && task.ReminderSentAt == null)
+                    || task.NextRelativeReminderAt <= utcNow));
 
     public Task<bool> HasDueRemindersAsync(DateTime utcNow, CancellationToken cancellationToken)
         => DueReminders(utcNow).AnyAsync(cancellationToken);
@@ -204,7 +206,7 @@ internal sealed partial class EfNextTodoStore
             .OrderBy(subtask => subtask.Position).ThenBy(subtask => subtask.CreatedAt).ToListAsync(cancellationToken);
 
     public void Add(TodoTask task) => _db.Tasks.Add(task);
-    public void Remove(TodoTask task) => _db.Tasks.Remove(task);
+    public void RecordActivity(Guid userId, DateTime now) => TaskCollaboration.RecordActivity(_db, userId, now);
     public void Add(TaskTag link) => _db.TaskTags.Add(link);
     public void Remove(TaskTag link) => _db.TaskTags.Remove(link);
     public void Add(Subtask subtask) => _db.Subtasks.Add(subtask);

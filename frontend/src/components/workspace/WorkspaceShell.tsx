@@ -38,7 +38,10 @@ import type {
 } from "@contracts/api";
 import { AlertCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "@/api/endpoints";
-import { ApiError, getErrorMessage, isAbortError } from "@/api/client";
+import { ApiError, apiRequest, getErrorMessage, isAbortError } from "@/api/client";
+import { filterTasks, hasRules } from "@/lib/taskRules";
+import type { ViewStorage } from "@/components/tasks/SavedTaskViewDialog";
+import { WorkspaceTools } from "@/components/tasks/WorkspaceTools";
 import { fromDateInputEndOfDay, toDateInputValue } from "@/lib/dates";
 import { formatNotificationContent, useI18n } from "@/lib/i18n";
 import {
@@ -70,6 +73,7 @@ import { getTaskCalendarRange, moveTaskDeadline, type TaskCalendarMode } from "@
 import {
   ALL_TASKS_SCOPE,
   MY_TASKS_VIEW_ID,
+  isSavedTaskView,
   readSavedTaskViews,
   savedTaskViewsKey,
   type SavedTaskView,
@@ -430,9 +434,30 @@ export function WorkspaceShell({
   const [personalPresentation, setPersonalPresentation] = useState<SavedTaskViewPresentation>("list");
   const [savedViewDialogOpen, setSavedViewDialogOpen] = useState(false);
   const savedViewTriggerRef = useRef<HTMLElement | null>(null);
-  const savedViews = savedViewState.key === savedViewsKey ? savedViewState.views : [];
+  const [synced, setSynced] = useState<{ key: string; views: SavedTaskView[] }>();
+  const viewsPath = `/workspaces/${workspaceId}/library/views`;
+  const localViews = savedViewState.key === savedViewsKey ? savedViewState.views : [];
+  const remoteViews = synced?.key === savedViewsKey ? synced.views : [];
+  const savedViews = [...localViews, ...remoteViews];
+  useEffect(() => {
+    const controller = new AbortController();
+    apiRequest<{items: (Pick<SavedTaskView, "id" | "ownerId" | "name" | "shared"> & { data: SavedTaskView })[]}>(
+      viewsPath, { signal: controller.signal },
+    ).then(({ items }) => {
+      if (controller.signal.aborted) return;
+      const views = items.map(({ data, id, ownerId, name, shared }) =>
+        ({ ...data, id, ownerId, name, shared })).filter(isSavedTaskView);
+      setSynced({ key: savedViewsKey, views });
+    }).catch(err => {
+      if (!controller.signal.aborted && !isAbortError(err)) {
+        pushToast({ title: tRef.current("savedViews.syncError"), tone: "error" });
+      }
+    });
+    return () => controller.abort();
+  }, [viewsPath, savedViewsKey, pushToast]);
   const isMyTasks = savedViewState.key === savedViewsKey && personalViewId === MY_TASKS_VIEW_ID;
   const selectedSavedView = savedViews.find((view) => view.id === personalViewId);
+  const editableView = selectedSavedView?.ownerId && selectedSavedView.ownerId !== user.id ? undefined : selectedSavedView;
   const isPersonalView = isMyTasks || Boolean(selectedSavedView);
   const navigation = isMyTasks ? ALL_TASKS_SCOPE : selectedSavedView?.scope ?? workspaceNavigation;
 
@@ -518,6 +543,7 @@ export function WorkspaceShell({
   const [tags, setTags] = useState<TagDto[]>([]);
   const [members, setMembers] = useState<WorkspaceMemberDto[]>([]);
   const [tasks, setTasks] = useState<TaskDto[]>([]);
+  const visibleTasks = filterTasks(tasks, filters.advanced, user.id);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tasksError, setTasksError] = useState<string | null>(null);
 
@@ -668,7 +694,7 @@ export function WorkspaceShell({
       filters.priority ||
     (!isDoneView && filters.status) ||
     filters.tagId ||
-    activeArchiveSearch,
+    activeArchiveSearch || hasRules(filters.advanced),
   );
 
   const handleSelectNavigation = useCallback((nextNav: NavigationSelection) => {
@@ -809,24 +835,41 @@ export function WorkspaceShell({
     }
   };
 
-  const saveCurrentView = (name: string) => {
+  const saveCurrentView = async (name: string, storage: ViewStorage) => {
     const normalized = name.toLowerCase();
     if (normalized === t("savedViews.mine").toLowerCase() || savedViews.some((view) => (
-      view.id !== selectedSavedView?.id && view.name.toLowerCase() === normalized
+      view.id !== editableView?.id && view.name.toLowerCase() === normalized
     ))) {
       return "savedViews.duplicate" as const;
     }
     const saved: SavedTaskView = {
-      id: selectedSavedView?.id ?? crypto.getRandomValues(new Uint32Array(2)).join("-"),
+      id: editableView?.id ?? crypto.getRandomValues(new Uint32Array(2)).join("-"),
       name,
       scope: navigation.kind === "calendar" ? ALL_TASKS_SCOPE : navigation,
       filters: effectiveDisplayMode === "board" && !isCalendarView ? { ...filters, status: "" } : filters,
       presentation: isCalendarView ? "calendar" : "list",
       includeCompleted,
     };
-    const error = persistSavedViews(selectedSavedView
-      ? savedViews.map((view) => view.id === saved.id ? saved : view)
-      : [...savedViews, saved]);
+    let error = null;
+    if (storage === "browser") {
+      error = persistSavedViews(editableView
+        ? localViews.map((view) => view.id === saved.id ? saved : view)
+        : [...localViews, saved]);
+    } else {
+      const path = editableView?.ownerId ? viewsPath + "/" + editableView.id : viewsPath;
+      const result = await apiRequest<{ id: string }>(path, {
+        method: "POST", body: { name, shared: storage === "team", view: {
+          scope: saved.scope, filters: saved.filters, presentation: saved.presentation, includeCompleted: saved.includeCompleted,
+        } },
+      });
+      saved.id = result.id;
+      saved.ownerId = user.id;
+      saved.shared = storage === "team";
+      setSynced({ key: savedViewsKey, views: [...remoteViews.filter(v => v.id !== saved.id), saved] });
+      if (editableView && !editableView.ownerId && persistSavedViews(localViews.filter(v => v.id !== editableView.id))) {
+        pushToast({ title: t("savedViews.storageError"), tone: "error" });
+      }
+    }
     if (!error) {
       setPersonalFilters(saved.filters);
       setPersonalPresentation(saved.presentation);
@@ -836,8 +879,14 @@ export function WorkspaceShell({
     return error;
   };
 
-  const deleteCurrentSavedView = () => {
-    const error = persistSavedViews(savedViews.filter((view) => view.id !== selectedSavedView?.id));
+  const deleteCurrentSavedView = async () => {
+    let error = null;
+    if (editableView?.ownerId) {
+      await apiRequest(viewsPath + "/" + editableView.id, { method: "DELETE" });
+      setSynced({ key: savedViewsKey, views: remoteViews.filter(v => v.id !== editableView.id) });
+    } else {
+      error = persistSavedViews(localViews.filter(view => view.id !== editableView?.id));
+    }
     if (!error) {
       setPersonalViewId(null);
       setSavedViewDialogOpen(false);
@@ -1120,7 +1169,8 @@ export function WorkspaceShell({
       assigneeId: filters.assigneeId || undefined,
       priority: filters.priority || undefined,
       status: isDoneView || isBoard ? undefined : filters.status || undefined,
-      includeCompleted: includeCompleted && !isDoneView ? true : undefined,
+      includeCompleted: (includeCompleted || filters.advanced?.rules.includes("recent")) && !isDoneView ? true : undefined,
+      includeArchived: filters.advanced?.rules.includes("recent") || undefined,
       tagId: filters.tagId || undefined,
       ...(activeArchiveSearch ? { q: activeArchiveSearch } : {}),
     };
@@ -1129,12 +1179,12 @@ export function WorkspaceShell({
     } else if (navigation.kind === "view") {
       query.view = navigation.view;
     }
-    if (isCalendarView) {
+    if (isCalendarView && calendarMode !== "day" && calendarMode !== "agenda") {
       query.dueFrom = dueFrom;
       query.dueBefore = dueBefore;
     }
     return query;
-  }, [activeArchiveSearch, dueBefore, dueFrom, effectiveDisplayMode, filters, includeCompleted, isCalendarView, isDoneView, navigation]);
+  }, [activeArchiveSearch, calendarMode, dueBefore, dueFrom, effectiveDisplayMode, filters, includeCompleted, isCalendarView, isDoneView, navigation]);
   const taskQueryRef = useRef(taskQuery);
   taskQueryRef.current = taskQuery;
   const [loadedTaskQuery, setLoadedTaskQuery] = useState<TaskQueryParams | null>(null);
@@ -1865,7 +1915,8 @@ export function WorkspaceShell({
       const playCompletionSound = completing
         ? prepareTaskCompletionSound(completionSoundEnabledRef)
         : undefined;
-      setTasks(optimisticTasks);
+      const shown = new Set(optimisticTasks.map(item => item.id));
+      setTasks([...optimisticTasks, ...previousTasks.filter(item => !shown.has(item.id))]);
       try {
         const res = await api.tasks.reorder(workspaceId, req);
         if (!isMountedRef.current) return;
@@ -2043,7 +2094,22 @@ export function WorkspaceShell({
       try {
         await api.tasks.delete(workspaceId, taskId);
         if (!isMountedRef.current) return;
-        pushToast({ title: tRef.current("workspace.taskDeleted"), tone: "info" });
+        pushToast({
+          title: tRef.current("workspace.taskDeleted"), tone: "info",
+          action: {
+            label: tRef.current("workspace.undo"),
+            onClick: async () => {
+              if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+              try {
+                await apiRequest(`/workspaces/${workspaceId}/tasks/${taskId}/restore`, { method: "POST" });
+                if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+                  void refreshTasks({ silent: true });
+                  void refreshCountsAndProjects();
+                }
+              } catch (err) { pushToast({ title: getErrorMessage(err), tone: "error" }); }
+            },
+          },
+        });
         void refreshCountsAndProjects();
       } catch (err) {
         rollbackOrRefetch(mutationSeq, previousTasks, previousDetached, {
@@ -2058,7 +2124,7 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, pushToast, refreshCountsAndProjects, rollbackOrRefetch],
+    [workspaceId, pushToast, refreshCountsAndProjects, refreshTasks, rollbackOrRefetch],
   );
 
   // Subtask mutations
@@ -2544,6 +2610,49 @@ export function WorkspaceShell({
     ],
   );
 
+  function showTask(task: TaskDto) {
+    if (task.workspaceId !== prevWorkspaceIdRef.current) return;
+    setDetachedSelectedTask(task);
+    setSelectedTaskId(task.id);
+  }
+
+  function reloadWorkspaceTasks() {
+    if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+    mutationSeqRef.current++;
+    void refreshCountsAndProjects();
+    void refreshTasks({ silent: true });
+  }
+
+  useEffect(() => {
+    let disposed = false;
+    async function openLink() {
+      const hash = window.location.hash;
+      const link = /^#task\/([\da-f-]{36})\/([\da-f-]{36})$/i.exec(hash);
+      if (!link) return;
+      const [, wid, id] = link;
+      if (wid !== workspaceId && workspaces.some(w => w.id === wid)) {
+        onSelectWorkspace(wid);
+        return;
+      }
+      try {
+        if (wid !== workspaceId) throw new Error(tRef.current("workspace.taskUnavailable"));
+        const task = await api.tasks.get(wid, id);
+        if (disposed || window.location.hash !== hash) return;
+        showTaskPage();
+        showTask(task);
+      } catch (err) {
+        if (!disposed) pushToast({ title: getErrorMessage(err), tone: "error" });
+      } finally {
+        if (!disposed && window.location.hash === hash) {
+          replaceHistoryState(window.history.state, window.location.pathname + window.location.search);
+        }
+      }
+    }
+    void openLink();
+    window.addEventListener("hashchange", openLink);
+    return () => { disposed = true; window.removeEventListener("hashchange", openLink); };
+  }, [workspaceId, workspaces, onSelectWorkspace, pushToast, showTaskPage]);
+
   const getActiveSidebarTrigger = useCallback(
     (
       selector: string,
@@ -2713,13 +2822,13 @@ export function WorkspaceShell({
               onChangePresentation: setPersonalPresentation,
             } : undefined}
             onSaveView={isDoneView ? undefined : openSavedViewDialog}
-            editingSavedView={Boolean(selectedSavedView)}
+            editingSavedView={Boolean(editableView)}
             filters={filters}
             members={members}
             tags={tags}
-            taskCount={loadedTaskQuery === taskQuery ? tasks.length : null}
+            taskCount={loadedTaskQuery === taskQuery ? visibleTasks.length : null}
             completedTaskCount={loadedTaskQuery === taskQuery && !isCalendarView && effectiveDisplayMode === "board"
-              ? tasks.filter((task) => task.status === "done").length
+              ? visibleTasks.filter((task) => task.status === "done").length
               : undefined}
             sidebarCollapsedDesktop={desktopSidebarCollapsed}
             onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
@@ -2732,6 +2841,19 @@ export function WorkspaceShell({
           />
 
           <div className="flex-1 overflow-y-auto px-4 pt-2 [scrollbar-gutter:stable] sm:px-6 md:pt-4">
+            <WorkspaceTools
+              key={workspaceId}
+              workspaceId={workspaceId}
+              userId={user.id}
+              members={members}
+              projects={projects}
+              tags={tags}
+              tasks={loadedTaskQuery === taskQuery && !tasksError ? visibleTasks : []}
+              rules={filters.advanced}
+              onApply={advanced => setFilters({ ...filters, advanced })}
+              onChanged={reloadWorkspaceTasks}
+              onSelect={showTask}
+            />
             {tasksError && (
               <div
                 role="alert"
@@ -2757,7 +2879,8 @@ export function WorkspaceShell({
               <TaskCalendarView
                 date={calendarDate}
                 mode={calendarMode}
-                tasks={loadedTaskQuery === taskQuery ? tasks : []}
+                tasks={loadedTaskQuery === taskQuery ? visibleTasks : []}
+                onPatchTask={handlePatchTask}
                 loading={tasksLoading || (loadedTaskQuery !== taskQuery && !tasksError)}
                 onChangeDate={setCalendarDate}
                 onChangeMode={setCalendarMode}
@@ -2800,7 +2923,7 @@ export function WorkspaceShell({
 
                 <TaskListView
                   onAddTask={focusNewTask}
-                  tasks={isPersonalView && loadedTaskQuery !== taskQuery ? [] : tasks}
+                  tasks={isPersonalView && loadedTaskQuery !== taskQuery ? [] : visibleTasks}
                   projectsById={projectsById}
                   navigation={navigation}
                   selectedTaskId={selectedTaskId}
@@ -2823,7 +2946,8 @@ export function WorkspaceShell({
               </div>
             ) : (
               <KanbanBoardView
-                tasks={tasks}
+                tasks={visibleTasks}
+                onPatchTask={handlePatchTask}
                 projectsById={projectsById}
                 members={members}
                 navigation={navigation}
@@ -2928,6 +3052,7 @@ export function WorkspaceShell({
           onArchiveTask={handleArchiveTask}
           onSnoozeTask={handleSnoozeTask}
           onDeleteTask={handleDeleteTask}
+          onCopied={task => { reloadWorkspaceTasks(); showTask(task); }}
           onCreateSubtask={handleCreateSubtask}
           onUpdateSubtask={handleUpdateSubtask}
           onReorderSubtasks={handleReorderSubtasks}
@@ -2972,9 +3097,10 @@ export function WorkspaceShell({
 
       {savedViewDialogOpen && !settingsPageOpen && (
         <SavedTaskViewDialog
-          initialName={selectedSavedView?.name ?? ""}
+          initialName={editableView?.name ?? ""}
+          initialStorage={editableView?.ownerId ? editableView.shared ? "team" : "account" : "browser"}
           onSave={saveCurrentView}
-          onDelete={selectedSavedView ? deleteCurrentSavedView : undefined}
+          onDelete={editableView ? deleteCurrentSavedView : undefined}
           onClose={() => setSavedViewDialogOpen(false)}
           onRestoreFocus={() => restoreFocusIfLost([savedViewTriggerRef.current, getLiveMobileMenuTrigger])}
         />

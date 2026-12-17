@@ -3,8 +3,10 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Api.Infrastructure;
 using NextTodo.Application.Contracts;
+using NextTodo.Infrastructure.Persistence;
 
 namespace NextTodo.Api.Tests;
 
@@ -172,9 +174,10 @@ public sealed class TaskAttachmentTests
     }
 
     [Fact]
-    public async Task UploadEnforcesByteAndCountLimits_AndTaskDeletionRemovesFiles()
+    public async Task UploadEnforcesByteAndCountLimits_AndTrashRetainsFilesUntilExpiry()
     {
-        await using var factory = new TestWebApplicationFactory();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
         var client = factory.CreateApiClient();
         var auth = await client.RegisterAsync("limits@attachments.test", Password, "Limits");
         var task = await CreateTaskAsync(client, auth.Workspaces[0].Id);
@@ -199,7 +202,24 @@ public sealed class TaskAttachmentTests
         Assert.True(File.Exists(marker));
         Assert.Equal(10, Directory.EnumerateFiles(factory.AttachmentRootPath, "*", SearchOption.AllDirectories).Count(path => path != marker));
 
-        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/workspaces/{task.WorkspaceId}/tasks/{task.Id}")).StatusCode);
+        var taskUri = $"/api/workspaces/{task.WorkspaceId}/tasks/{task.Id}";
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(taskUri)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(route)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{route}/{max.Id}/download")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostEmptyAsync($"{taskUri}/restore")).StatusCode);
+        Assert.Equal(10, (await ListAsync(client, route)).Count);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"{route}/{max.Id}/download")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(taskUri)).StatusCode);
+        using var scope = factory.Services.CreateScope();
+        var trash = scope.ServiceProvider.GetRequiredService<TaskCollaboration>();
+        clock.Advance(TimeSpan.FromDays(29));
+        await trash.PurgeExpiredAsync(default);
+        Assert.Single(await trash.TrashAsync(auth.User.Id, task.WorkspaceId, default));
+        Assert.Equal(10, Directory.EnumerateFiles(factory.AttachmentRootPath, "*", SearchOption.AllDirectories).Count(path => path != marker));
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.Empty(await trash.TrashAsync(auth.User.Id, task.WorkspaceId, default));
+        await trash.PurgeExpiredAsync(default);
         Assert.Equal(marker, Assert.Single(Directory.EnumerateFiles(factory.AttachmentRootPath, "*", SearchOption.AllDirectories)));
         await using var db = new SqliteConnection($"Data Source={factory.DatabasePath}");
         await db.OpenAsync();

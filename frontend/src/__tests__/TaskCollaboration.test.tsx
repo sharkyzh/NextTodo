@@ -1,0 +1,92 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import type { TaskDto, WorkspaceMemberDto } from "@contracts/api";
+import { TaskDiscussion } from "@/components/tasks/TaskDiscussion";
+import { TrashPanel } from "@/components/tasks/TrashPanel";
+
+const now = "2026-12-09T00:00:00Z";
+const task: TaskDto = {
+  id: "t1", workspaceId: "w1", title: "Report", description: "", status: "todo", priority: "none",
+  position: 0, dueAt: null, remindAt: null, reminderSentAt: null, recurrenceRule: "none", recurrenceInterval: 1,
+  recurrenceEndAt: null, recurrenceSpawnedTaskId: null, assigneeId: null, assignee: null, projectId: null,
+  createdByUserId: "u1", createdAt: now, updatedAt: now, completedAt: null, tags: [], subtasks: [],
+};
+const member: WorkspaceMemberDto = {
+  userId: "u2", displayName: "小李", role: "member", email: "li@example.test", avatarColor: "#123456", joinedAt: now,
+};
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("sends a selected mention with a reply and preserves the draft on a rejected submission", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn();
+  const entries = [
+    { id: 1, kind: "Priority", before: "None", after: "High", at: now, author: "小李" },
+    { id: 2, kind: "comment", after: "请检查", at: now, author: "小李" },
+  ];
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    expect(path).toBe("/api/workspaces/w1/tasks/t1/discussion");
+    if (options.method === "POST") {
+      post(JSON.parse(String(options.body)));
+      return Response.json({ error: { code: "INVALID", message: "成员已退出" } }, { status: 400 });
+    }
+    return Response.json({ entries, notification: "auto" });
+  });
+  render(<TaskDiscussion task={task} members={[member]} />);
+  await user.click(screen.getByRole("button", { name: "讨论与动态" }));
+  await user.click(await screen.findByRole("button", { name: "回复" }));
+  const text = screen.getByRole("textbox", { name: "填写评论" });
+  await user.type(text, "@小");
+  await user.click(screen.getByRole("button", { name: "@小李" }));
+  await user.type(text, "收到");
+  await user.click(screen.getByRole("button", { name: "发送评论" }));
+  expect(post).toHaveBeenCalledWith({ text: "收到", mentions: ["u2"], replyTo: 2 });
+  expect(await screen.findByRole("alert")).toHaveTextContent("成员已退出");
+  expect(text).toHaveValue("收到");
+  await user.click(screen.getByRole("button", { name: "动态" }));
+  expect(screen.getByText("优先级 · 无 → 高")).toBeVisible();
+});
+
+it("saves comment notification preferences independently and keeps the previous mode on failure", async () => {
+  const user = userEvent.setup();
+  const save = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ error: { code: "ERROR", message: "保存失败" } }, { status: 400 }));
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (options.method === "POST") return save(path, JSON.parse(String(options.body)));
+    return Response.json({ entries: [], notification: "auto" });
+  });
+  render(<TaskDiscussion task={task} members={[member]} />);
+  await user.click(screen.getByRole("button", { name: "讨论与动态" }));
+  const mode = await screen.findByRole("combobox", { name: "评论通知" });
+  await user.selectOptions(mode, "watch");
+  await waitFor(() => expect(mode).toHaveValue("watch"));
+  expect(save).toHaveBeenCalledWith("/api/workspaces/w1/tasks/t1/discussion/notification", { mode: "watch" });
+  await user.selectOptions(mode, "mute");
+  expect(await screen.findByRole("alert")).toHaveTextContent("保存失败");
+  expect(mode).toHaveValue("watch");
+});
+
+it("keeps the task visible when restore fails and removes it only after a successful restore", async () => {
+  const user = userEvent.setup();
+  const onRestored = vi.fn();
+  const restore = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: { code: "ERROR", message: "恢复失败" } }, { status: 404 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
+    if (options.method === "POST") {
+      expect(path).toBe("/api/workspaces/w1/tasks/t1/restore");
+      return restore();
+    }
+    return Response.json([{ id: "t1", title: "Report", deletedAt: now, expiresAt: "2027-01-08T00:00:00Z" }]);
+  });
+  render(<TrashPanel workspaceId="w1" onRestored={onRestored} />);
+  const button = await screen.findByRole("button", { name: "恢复「Report」" });
+  await user.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent("恢复失败");
+  expect(onRestored).not.toHaveBeenCalled();
+  await user.click(button);
+  await waitFor(() => expect(onRestored).toHaveBeenCalledOnce());
+  expect(screen.queryByText("Report")).not.toBeInTheDocument();
+});

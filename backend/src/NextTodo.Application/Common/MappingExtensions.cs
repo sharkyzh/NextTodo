@@ -100,7 +100,16 @@ public static class MappingExtensions
             .OrderBy(s => s.Position)
             .ThenBy(s => s.CreatedAt)
             .Select(s => s.ToDto())
-            .ToList());
+            .ToList(),
+        task.PlannedStartAt,
+        task.PlannedEndAt,
+        RecurrenceSchedule.Decode(task.ReminderOffsets),
+        task.NextRelativeReminderAt,
+        task.EmailReminder,
+        RecurrenceSchedule.Decode(task.RecurrenceWeekdays),
+        task.RecurrenceTimeZone,
+        task.RepeatFromCompletion,
+        task.RecurrenceRemaining);
 
     public static NotificationDto ToDto(this Notification notification) => new(
         notification.Id,

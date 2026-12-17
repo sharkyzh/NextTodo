@@ -60,6 +60,7 @@ export interface AdminAccount {
 interface AdminNavigationProps extends AdminAccount {
   section: Section;
   current?: AdminUser;
+  canViewSettings: boolean;
   data?: AdminSnapshot;
   pending: number;
   busy: boolean;
@@ -84,6 +85,7 @@ export function AdminNavigation({
   onLogout,
   section,
   current,
+  canViewSettings,
   data,
   pending,
   busy,
@@ -126,6 +128,7 @@ export function AdminNavigation({
   }
 
   function renderNavButton(key: Section, Icon: typeof LayoutDashboard) {
+    if (key === "settings" && !canViewSettings) return null;
     return (
       <button
         key={key}
@@ -229,7 +232,7 @@ export function AdminNavigation({
             />
           </div>
 
-          <div className="relative mx-3 mb-3">
+          <div hidden={!data} className="relative mx-3 mb-3">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -258,7 +261,7 @@ export function AdminNavigation({
             aria-label={t("admin.title")}
             className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3"
           >
-            {term ? (
+            {!data ? null : term ? (
               <div className="space-y-3">
                 {matchedUsers.length > 0 && (
                   <div className="space-y-0.5">

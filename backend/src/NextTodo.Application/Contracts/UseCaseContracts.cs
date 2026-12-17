@@ -221,10 +221,28 @@ public sealed record TaskDto(
     DateTime CreatedAt,
     DateTime UpdatedAt,
     IReadOnlyList<TagDto> Tags,
-    IReadOnlyList<SubtaskDto> Subtasks);
+    IReadOnlyList<SubtaskDto> Subtasks,
+    DateTime? PlannedStartAt,
+    DateTime? PlannedEndAt,
+    int[] ReminderOffsets,
+    DateTime? NextRelativeReminderAt,
+    bool EmailReminder,
+    int[] RecurrenceWeekdays,
+    string? RecurrenceTimeZone,
+    bool RepeatFromCompletion,
+    int? RecurrenceRemaining);
 
 public sealed class CreateTaskRequest
 {
+    public string[]? SubtaskTitles { get; set; }
+    public DateTimeOffset? PlannedStartAt { get; set; }
+    public DateTimeOffset? PlannedEndAt { get; set; }
+    public int[]? ReminderOffsets { get; set; }
+    public bool EmailReminder { get; set; }
+    public int[]? RecurrenceWeekdays { get; set; }
+    public string? RecurrenceTimeZone { get; set; }
+    public bool RepeatFromCompletion { get; set; }
+    public int? RecurrenceRemaining { get; set; }
     public string? Title { get; set; }
     public string? Description { get; set; }
     public Guid? ProjectId { get; set; }
@@ -241,6 +259,15 @@ public sealed class CreateTaskRequest
 
 public sealed class UpdateTaskRequest
 {
+    public bool SkipOccurrence { get; set; }
+    public Optional<DateTimeOffset?> PlannedStartAt { get; set; }
+    public Optional<DateTimeOffset?> PlannedEndAt { get; set; }
+    public Optional<int[]?> ReminderOffsets { get; set; }
+    public Optional<bool> EmailReminder { get; set; }
+    public Optional<int[]?> RecurrenceWeekdays { get; set; }
+    public Optional<string?> RecurrenceTimeZone { get; set; }
+    public Optional<bool> RepeatFromCompletion { get; set; }
+    public Optional<int?> RecurrenceRemaining { get; set; }
     public Optional<string?> Title { get; set; }
     public Optional<string?> Description { get; set; }
     public Optional<Guid?> ProjectId { get; set; }

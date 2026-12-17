@@ -35,6 +35,7 @@ import type {
   ReorderTasksRequest,
   TaskDto,
   TaskStatus,
+  UpdateTaskRequest,
   WorkspaceMemberDto,
 } from "@contracts/api";
 import {
@@ -72,7 +73,7 @@ import {
   canArchiveTask,
   formatRecurrenceSummary,
   getPriorityMeta,
-  getStatusMeta,
+  getPriorityOptions,
   getStatusOptions,
 } from "@/lib/taskMeta";
 import { useIsDesktop } from "@/lib/useMediaQuery";
@@ -96,7 +97,20 @@ interface KanbanBoardViewProps {
   archiveAllDisabled?: boolean;
   archivingCompleted?: boolean;
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
+  onPatchTask?: (id: string, patch: UpdateTaskRequest) => Promise<boolean>;
   onReorderTasks: (req: ReorderTasksRequest, optimisticTasks: TaskDto[]) => void;
+}
+
+type GroupBy = "status" | "assignee" | "priority";
+interface BoardColumn {
+  value: string;
+  label: string;
+  dotColor: string;
+  patch: Pick<UpdateTaskRequest, "status" | "priority" | "assigneeId">;
+}
+
+function groupKey(task: TaskDto, groupBy: GroupBy) {
+  return groupBy === "assignee" ? task.assigneeId ?? "unassigned" : task[groupBy];
 }
 
 const COLUMN_PREFIX = "column:";
@@ -105,12 +119,8 @@ function isColumnId(id: string): boolean {
   return id.startsWith(COLUMN_PREFIX);
 }
 
-function toColumnId(status: TaskStatus): string {
-  return `${COLUMN_PREFIX}${status}`;
-}
-
-function fromColumnId(id: string): TaskStatus {
-  return id.slice(COLUMN_PREFIX.length) as TaskStatus;
+function toColumnId(key: string): string {
+  return `${COLUMN_PREFIX}${key}`;
 }
 
 interface CardVisualProps {
@@ -125,7 +135,9 @@ interface CardVisualProps {
   };
   onSelect?: () => void;
   onToggleComplete?: () => void;
-  onMove?: (status: TaskStatus) => void;
+  columns?: BoardColumn[];
+  currentColumn?: string;
+  onMove?: (target: BoardColumn) => void;
   onArchive?: () => void;
 }
 
@@ -138,6 +150,8 @@ function KanbanCardContent({
   dragHandle,
   onSelect,
   onToggleComplete,
+  columns,
+  currentColumn,
   onMove,
   onArchive,
 }: CardVisualProps) {
@@ -244,7 +258,7 @@ function KanbanCardContent({
                   event.preventDefault();
                   trigger.focus({ preventScroll: true });
                 } else {
-                  const column = document.getElementById(toColumnId(task.status));
+                  const column = document.getElementById(toColumnId(currentColumn ?? task.status));
                   if (column) {
                     event.preventDefault();
                     column.focus({ preventScroll: true });
@@ -252,11 +266,9 @@ function KanbanCardContent({
                 }
               }}
             >
-              {getStatusOptions(locale)
-                .filter(({ value }) => value !== task.status)
-                .map(({ value, label }) => (
-                  <DropdownMenuItem key={value} onSelect={() => onMove(value)}>
-                    {t("kanban.moveToStatus", { label })}
+              {columns?.filter(col => col.value !== currentColumn).map(col => (
+                  <DropdownMenuItem key={col.value} onSelect={() => onMove(col)}>
+                    {t("kanban.moveToStatus", { label: col.label })}
                   </DropdownMenuItem>
                 ))}
               {onArchive && (
@@ -328,7 +340,7 @@ function KanbanCardContent({
             </Tooltip>
           )}
 
-          {task.remindAt && (
+          {(task.remindAt || task.nextRelativeReminderAt) && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="text-muted-foreground">
@@ -387,6 +399,8 @@ function KanbanCardContent({
 }
 
 function SortableKanbanCard({
+  columns,
+  currentColumn,
   task,
   project,
   showProject,
@@ -402,7 +416,9 @@ function SortableKanbanCard({
   selected: boolean;
   onSelect: () => void;
   onToggleComplete: () => void;
-  onMove: (status: TaskStatus) => void;
+  columns: BoardColumn[];
+  currentColumn: string;
+  onMove: (target: BoardColumn) => void;
   onArchive?: () => void;
 }) {
   const {
@@ -422,6 +438,8 @@ function SortableKanbanCard({
   return (
     <div ref={setNodeRef} style={style} className={isDragging ? "opacity-35" : ""}>
       <KanbanCardContent
+        columns={columns}
+        currentColumn={currentColumn}
         task={task}
         project={project}
         showProject={showProject}
@@ -437,9 +455,8 @@ function SortableKanbanCard({
 }
 
 function KanbanColumn({
-  status,
-  label,
-  dotColor,
+  column,
+  columns,
   tasks,
   projectsById,
   projects,
@@ -461,9 +478,8 @@ function KanbanColumn({
   archivingCompleted,
   onCreateTask,
 }: {
-  status: TaskStatus;
-  label: string;
-  dotColor: string;
+  column: BoardColumn;
+  columns: BoardColumn[];
   tasks: TaskDto[];
   projectsById: Map<string, ProjectDto>;
   projects: ProjectDto[];
@@ -478,7 +494,7 @@ function KanbanColumn({
   onStopAdding: () => void;
   onSelectTask: (taskId: string) => void;
   onToggleComplete: (task: TaskDto) => void;
-  onMoveTask: (task: TaskDto, targetStatus: TaskStatus) => void;
+  onMoveTask: (task: TaskDto, target: BoardColumn) => void;
   onArchiveTask?: (taskId: string) => void;
   onArchiveAll?: () => void;
   archiveAllDisabled: boolean;
@@ -486,7 +502,8 @@ function KanbanColumn({
   onCreateTask: (req: CreateTaskRequest) => Promise<void>;
 }) {
   const { t } = useI18n();
-  const { setNodeRef, isOver } = useDroppable({ id: toColumnId(status) });
+  const { value, label, dotColor, patch } = column;
+  const { setNodeRef, isOver } = useDroppable({ id: toColumnId(value) });
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const ids = useMemo(() => tasks.map((t) => t.id), [tasks]);
@@ -501,7 +518,7 @@ function KanbanColumn({
   return (
     <section
       ref={setNodeRef}
-      id={toColumnId(status)}
+      id={toColumnId(value)}
       tabIndex={-1}
       data-glass-surface="kanban-column"
       data-drop-over={isOver ? "true" : undefined}
@@ -515,17 +532,17 @@ function KanbanColumn({
       )}
     >
       <div className={cn("mb-3 flex items-center justify-between px-1", canAddTask && "max-lg:-mt-2 max-lg:mb-1")}>
-        <div className={cn("flex items-center gap-2", canAddTask && "max-lg:sr-only")}>
+        <div className={cn("flex min-w-0 items-center gap-2", canAddTask && "max-lg:sr-only")}>
           <span
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: dotColor }}
           />
-          <h2 className="text-xs font-semibold text-foreground">{label}</h2>
+          <h2 className="truncate text-xs font-semibold text-foreground" title={label}>{label}</h2>
           <Badge variant="muted" className="tabular-nums px-1.5 py-0 text-[11px]">
             {tasks.length}
           </Badge>
         </div>
-        <div className="flex items-center gap-1 max-lg:flex-wrap">
+        <div className="flex shrink-0 items-center gap-1 max-lg:flex-wrap">
           {onArchiveAll && (
             <Button
               type="button"
@@ -562,7 +579,9 @@ function KanbanColumn({
             navigation={navigation}
             projects={projects}
             members={members}
-            columnStatus={status}
+            columnStatus={patch.status}
+            defaultPriority={patch.priority}
+            defaultAssigneeId={patch.assigneeId ?? ""}
             onCancel={closeComposer}
             onCreateTask={async (request) => {
               await onCreateTask(request);
@@ -576,6 +595,8 @@ function KanbanColumn({
         <div className="flex-1 space-y-2">
           {tasks.map((task) => (
             <SortableKanbanCard
+              columns={columns}
+              currentColumn={value}
               key={task.id}
               task={task}
               project={
@@ -634,15 +655,28 @@ export function KanbanBoardView({
   archiveAllDisabled = false,
   archivingCompleted = false,
   onCreateTask,
+  onPatchTask,
   onReorderTasks,
 }: KanbanBoardViewProps) {
   const { locale, t } = useI18n();
-  const statusOptions = getStatusOptions(locale);
+  const [groupBy, setGroupBy] = useState<GroupBy>("status");
+  const columns = useMemo<BoardColumn[]>(() => {
+    if (groupBy === "priority") {
+      return getPriorityOptions(locale).map(col => ({ ...col, patch: { priority: col.value } }));
+    }
+    if (groupBy === "assignee") {
+      return [
+        { value: "unassigned", label: t("header.unassigned"), dotColor: "var(--muted-foreground)", patch: { assigneeId: null } },
+        ...members.map(m => ({ value: m.userId, label: m.displayName, dotColor: m.avatarColor, patch: { assigneeId: m.userId } })),
+      ];
+    }
+    return getStatusOptions(locale).map(col => ({ ...col, patch: { status: col.value } }));
+  }, [locale, t, members, groupBy]);
   const projects = useMemo(() => [...projectsById.values()], [projectsById]);
   const isDesktop = useIsDesktop();
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
-  const [mobileStatus, setMobileStatus] = useState<TaskStatus>("todo");
-  const [composingStatus, setComposingStatus] = useState<TaskStatus | null>(null);
+  const [mobileStatus, setMobileStatus] = useState("todo");
+  const [composingStatus, setComposingStatus] = useState<string | null>(null);
   const composerInputRef = useRef<HTMLInputElement>(null);
 
   const sensors = useSensors(
@@ -657,7 +691,8 @@ export function KanbanBoardView({
   const isChronologicalView =
     isCompletedView ||
     (navigation.kind === "view" && navigation.view === "upcoming");
-  const visibleStatus = isCompletedView ? "done" : mobileStatus;
+  const visibleStatus = isCompletedView && groupBy === "status" ? "done" :
+    columns.some(col => col.value === mobileStatus) ? mobileStatus : columns[0].value;
 
   useEffect(() => {
     setMobileStatus("todo");
@@ -666,7 +701,7 @@ export function KanbanBoardView({
 
   useEffect(() => {
     if (!addRequested || loading || isCompletedView) return;
-    const targetStatus = isDesktop ? "todo" : visibleStatus;
+    const targetStatus = isDesktop ? columns[0].value : visibleStatus;
     setMobileStatus(targetStatus);
     setComposingStatus(targetStatus);
     if (targetStatus === composingStatus) {
@@ -679,21 +714,23 @@ export function KanbanBoardView({
     isCompletedView,
     isDesktop,
     visibleStatus,
+    columns,
     composingStatus,
     onAddRequestHandled,
   ]);
 
-  const grouped = useMemo(() => {
-    const map: Record<TaskStatus, TaskDto[]> = {
-      todo: [],
-      in_progress: [],
-      done: [],
-    };
+  const groups = useMemo(() => {
+    const items = new Map(columns.map(col => [col.value, [] as TaskDto[]]));
     for (const task of tasks) {
-      map[task.status].push(task);
+      (items.get(groupKey(task, groupBy)) ?? items.get("unassigned"))?.push(task);
     }
-    return map;
-  }, [tasks]);
+    return items;
+  }, [tasks, columns, groupBy]);
+  const grouped = {
+    todo: groups.get("todo") ?? [],
+    in_progress: groups.get("in_progress") ?? [],
+    done: groups.get("done") ?? [],
+  };
   const archivableTaskIds = grouped.done.filter(canArchiveTask).map((task) => task.id);
 
   const activeDragTask = useMemo(
@@ -715,7 +752,7 @@ export function KanbanBoardView({
     const targetLabelOf = (id: string | number) => {
       const key = String(id);
       if (isColumnId(key)) {
-        return getStatusMeta(fromColumnId(key), locale).label;
+        return columns.find(col => toColumnId(col.value) === key)?.label ?? key;
       }
       return tasksById.get(key)?.title ?? key;
     };
@@ -745,7 +782,7 @@ export function KanbanBoardView({
           t("dnd.dragCancel", { title: taskTitleOf(active.id) }),
       },
     };
-  }, [tasksById, locale, t]);
+  }, [tasksById, columns, t]);
 
   const handleDragStart = (event: DragStartEvent) => {
     setActiveDragId(String(event.active.id));
@@ -761,13 +798,21 @@ export function KanbanBoardView({
 
     const movedTask = tasks.find((t) => t.id === activeId);
     if (!movedTask) return;
+    const targetTask = tasksById.get(overId);
+    const target = columns.find(col => targetTask
+      ? groupKey(targetTask, groupBy) === col.value : toColumnId(col.value) === overId);
+    if (!target) return;
+    if (!target.patch.status) {
+      if (groupKey(movedTask, groupBy) !== target.value) void onPatchTask?.(activeId, target.patch);
+      return;
+    }
 
     const sourceStatus = movedTask.status;
     let targetStatus: TaskStatus;
     let targetIndex: number;
 
     if (isColumnId(overId)) {
-      targetStatus = fromColumnId(overId);
+      targetStatus = target.patch.status;
       targetIndex = grouped[targetStatus].length;
     } else {
       const overTask = tasks.find((t) => t.id === overId);
@@ -877,13 +922,28 @@ export function KanbanBoardView({
       onDragCancel={() => setActiveDragId(null)}
       onDragEnd={handleDragEnd}
     >
-      {!isCompletedView && (
+      {onPatchTask && (
+        <div role="group" aria-label={locale === "zh-CN" ? "看板分组" : "Group board by"}
+          className="mb-3 inline-flex rounded-lg border border-border bg-sidebar p-0.5">
+          {(["status", "assignee", "priority"] as const).map(key => (
+            <Button key={key} type="button" size="sm" aria-pressed={key === groupBy}
+              disabled={composingStatus !== null && groupBy !== key}
+              variant={key === groupBy ? "secondary" : "ghost"}
+              className="max-lg:min-h-11 max-[360px]:px-2"
+              onClick={() => { if (groupBy !== key) { setGroupBy(key); setMobileStatus(""); } }}>
+              {(locale === "zh-CN" ? { status: "按状态", assignee: "按负责人", priority: "按优先级" }
+                : { status: "Status", assignee: "Assignee", priority: "Priority" })[key]}
+            </Button>
+          ))}
+        </div>
+      )}
+      {(!isCompletedView || groupBy !== "status") && (
         <div
           role="group"
           aria-label={t("kanban.columnsAria")}
-          className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-border bg-sidebar p-1 lg:hidden"
+          className="mb-3 grid auto-cols-[minmax(6rem,1fr)] grid-flow-col gap-1 overflow-x-auto rounded-xl border border-border bg-sidebar p-1 lg:hidden"
         >
-          {statusOptions.map(({ value, label }) => (
+          {columns.map(({ value, label }) => (
             <button
               key={value}
               type="button"
@@ -896,22 +956,21 @@ export function KanbanBoardView({
                   : "text-text-secondary hover:bg-accent",
               )}
             >
-              {label}
+              <span className="max-w-full truncate" title={label}>{label}</span>
               <span className="tabular-nums text-[11px] text-muted-foreground">
-                {grouped[value].length}
+                {groups.get(value)?.length}
               </span>
             </button>
           ))}
         </div>
       )}
-      <div className="grid items-start gap-4 pb-8 lg:grid-cols-[repeat(3,minmax(18rem,1fr))]">
-        {statusOptions.map((col) => (
+      <div className="grid items-start gap-4 pb-8 lg:grid-flow-col lg:auto-cols-[minmax(18rem,1fr)]">
+        {columns.map((col) => (
           <KanbanColumn
             key={col.value}
-            status={col.value}
-            label={col.label}
-            dotColor={col.dotColor}
-            tasks={grouped[col.value]}
+            column={col}
+            columns={columns}
+            tasks={groups.get(col.value) ?? []}
             projectsById={projectsById}
             projects={projects}
             members={members}
@@ -932,15 +991,17 @@ export function KanbanBoardView({
             onToggleComplete={onToggleComplete}
             onArchiveTask={onArchiveTask}
             onArchiveAll={
-              col.value === "done" && onArchiveAll && archivableTaskIds.length > 0
+              col.patch.status === "done" && onArchiveAll && archivableTaskIds.length > 0
                 ? () => onArchiveAll(archivableTaskIds)
                 : undefined
             }
             archiveAllDisabled={archiveAllDisabled}
             archivingCompleted={archivingCompleted}
-            onMoveTask={(task, targetStatus) =>
-              moveToColumn(task, targetStatus, grouped[targetStatus].length)
-            }
+            onMoveTask={(task, target) => {
+              const status = target.patch.status;
+              if (status) moveToColumn(task, status, grouped[status].length);
+              else void onPatchTask?.(task.id, target.patch);
+            }}
             onCreateTask={onCreateTask}
           />
         ))}

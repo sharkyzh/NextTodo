@@ -41,14 +41,22 @@ type TextKey = "loginNotice" | "banner" | "popup";
 
 type SettingsDraft = Omit<SiteSettings, NumberKey> & Record<NumberKey, string>;
 
-const ANCHORS = [
-  "registration",
-  "teams",
-  "invites",
-  "storage",
-  "notices",
-  "maintenance",
-] as const;
+const SECTIONS = [
+  {
+    id: "registration",
+    fields: ["registrationMode", "reviewRequired", "inviteExempt", "allowReapply", "emailNotifications"],
+  },
+  { id: "teams", fields: ["createLimit", "joinLimit", "memberLimit"] },
+  { id: "invites", fields: ["allowInvitedRegistration", "inviteDays", "inviteUses"] },
+  {
+    id: "storage",
+    fields: ["uploadsEnabled", "fileMb", "userMb", "teamMb", "totalMb", "warningPercent"],
+  },
+  { id: "notices", fields: ["loginNotice", "banner", "popup"] },
+  { id: "maintenance", fields: ["maintenance"] },
+] as const satisfies readonly { id: string; fields: readonly (keyof SiteSettings)[] }[];
+
+type SectionId = (typeof SECTIONS)[number]["id"];
 
 function toDraft(settings: SiteSettings): SettingsDraft {
   return {
@@ -157,20 +165,21 @@ function mergeExternalSettings(
   return nextDraft;
 }
 
-function countChangedFields(draft: SettingsDraft, base: SiteSettings): number {
-  let count = 0;
-  if (draft.registrationMode !== base.registrationMode) count += 1;
-  for (const key of BOOL_KEYS) {
-    if (draft[key] !== base[key]) count += 1;
+function getChanges(draft: SettingsDraft, base: SiteSettings) {
+  const counts = new Map<SectionId, number>();
+  let changedCount = 0;
+  for (const { id, fields } of SECTIONS) {
+    const count = fields.filter((key) => {
+      const value = draft[key];
+      const original = base[key];
+      return typeof original === "number" && typeof value === "string"
+        ? value.trim() === "" || Number(value) !== original
+        : value !== original;
+    }).length;
+    counts.set(id, count);
+    changedCount += count;
   }
-  for (const key of TEXT_KEYS) {
-    if (draft[key] !== base[key]) count += 1;
-  }
-  for (const key of NUMBER_KEYS) {
-    const raw = draft[key].trim();
-    if (raw === "" || Number(raw) !== base[key]) count += 1;
-  }
-  return count;
+  return { counts, changedCount };
 }
 
 export function AdminSettings({
@@ -196,6 +205,9 @@ export function AdminSettings({
   const committedSettingsRef = useRef<SiteSettings>(settings);
   const prevResetVersionRef = useRef(resetVersion);
   const noticeIdPrefix = useId();
+  const navRef = useRef<HTMLElement>(null);
+  const bottomTarget = useRef<{ id: SectionId; scrollTop: number } | null>(null);
+  const [activeSection, setActiveSection] = useState<SectionId>("registration");
 
   useEffect(() => {
     const resetRequested = prevResetVersionRef.current !== resetVersion;
@@ -217,8 +229,8 @@ export function AdminSettings({
     setDraft((currentDraft) => mergeExternalSettings(currentDraft, prevCommitted, settings));
   }, [settings, resetVersion]);
 
-  const changedCount = useMemo(
-    () => countChangedFields(draft, settings),
+  const { counts, changedCount } = useMemo(
+    () => getChanges(draft, settings),
     [draft, settings],
   );
   const dirty = changedCount > 0;
@@ -231,9 +243,73 @@ export function AdminSettings({
     return () => onDirty(false);
   }, [onDirty]);
 
-  function scrollToSection(id: string) {
+  useEffect(() => {
+    const nav = navRef.current;
+    const scroller = nav?.closest<HTMLElement>("[data-admin-scroll]");
+    if (!nav || !scroller) return;
+    const sections = SECTIONS.map(({ id }) => ({
+      id,
+      element: document.getElementById(`settings-${id}`)!,
+    }));
+    const update = () => {
+      const { scrollTop, clientHeight, scrollHeight } = scroller;
+      if (bottomTarget.current) {
+        if (scrollTop < bottomTarget.current.scrollTop) bottomTarget.current = null;
+        else bottomTarget.current.scrollTop = scrollTop;
+      }
+      if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
+        setActiveSection(bottomTarget.current?.id ?? "maintenance");
+        return;
+      }
+      const offset = parseFloat(getComputedStyle(sections[0].element).scrollMarginTop);
+      const boundary = scroller.getBoundingClientRect().top + offset + 1;
+      let current: SectionId = "registration";
+      for (const { id, element } of sections) {
+        if (element.getBoundingClientRect().top > boundary) break;
+        current = id;
+      }
+      setActiveSection(scrollTop > 0 ? current : "registration");
+    };
+    update();
+    scroller.addEventListener("scroll", update);
+    const observer = new ResizeObserver(update);
+    observer.observe(scroller);
+    observer.observe(nav.closest("form")!);
+    return () => {
+      scroller.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="location"]');
+    if (!nav || !active) return;
+    const reveal = () => {
+      const left = active.offsetLeft - nav.scrollLeft;
+      if (left < 0) nav.scrollLeft += left;
+      else if (left + active.offsetWidth > nav.clientWidth) {
+        nav.scrollLeft += left + active.offsetWidth - nav.clientWidth;
+      }
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [activeSection]);
+
+  function scrollToSection(id: SectionId) {
     const target = document.getElementById(`settings-${id}`);
     if (!target || typeof target.scrollIntoView !== "function") return;
+    // Several short sections can share the same final scroll position.
+    const scroller = navRef.current?.closest<HTMLElement>("[data-admin-scroll]");
+    if (scroller) {
+      const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+      const offset = parseFloat(getComputedStyle(target).scrollMarginTop);
+      bottomTarget.current =
+        top - offset >= remaining - 1 ? { id, scrollTop: scroller.scrollTop } : null;
+    }
+    setActiveSection(id);
     const reduced =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
@@ -242,8 +318,9 @@ export function AdminSettings({
   }
 
   useEffect(() => {
-    if (scrollToAnchor && scrollToAnchor.seq > 0 && scrollToAnchor.id) {
-      scrollToSection(scrollToAnchor.id);
+    if (scrollToAnchor && scrollToAnchor.seq > 0) {
+      const section = SECTIONS.find(({ id }) => id === scrollToAnchor.id);
+      if (section) scrollToSection(section.id);
     }
   }, [scrollToAnchor]);
 
@@ -259,6 +336,7 @@ export function AdminSettings({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!root) return;
     const payload = toPayload(draft);
     if (payload.maintenance && !settings.maintenance) {
       setPendingMaintenancePayload(payload);
@@ -280,17 +358,20 @@ export function AdminSettings({
     key: BoolKey,
     options?: { disabled?: boolean },
   ) {
-    const isDisabled = !root || busy || Boolean(options?.disabled);
     return (
       <div className="flex min-h-9 items-center justify-between gap-4 text-sm">
         <span className="text-foreground">{t(`admin.${key}`)}</span>
-        <Switch
-          name={key}
-          aria-label={t(`admin.${key}`)}
-          disabled={isDisabled}
-          checked={draft[key]}
-          onCheckedChange={(checked) => updateField(key, checked)}
-        />
+        {root ? (
+          <Switch
+            name={key}
+            aria-label={t(`admin.${key}`)}
+            disabled={busy || options?.disabled}
+            checked={draft[key]}
+            onCheckedChange={(checked) => updateField(key, checked)}
+          />
+        ) : (
+          <span>{t(settings[key] ? "admin.maintenanceOn" : "admin.maintenanceOff")}</span>
+        )}
       </div>
     );
   }
@@ -299,7 +380,8 @@ export function AdminSettings({
     return (
       <LimitField
         name={name}
-        value={draft[name]}
+        value={root ? draft[name] : settings[name]}
+        readOnly={!root}
         onValueChange={(value) => updateField(name, value)}
       />
     );
@@ -314,53 +396,76 @@ export function AdminSettings({
       )}
 
       <nav
+        ref={navRef}
         aria-label={t("admin.settingsNavAria")}
-        data-glass-surface="admin-pill-bar"
-        className="flex flex-wrap gap-1.5 rounded-xl border border-border bg-card/80 p-2 shadow-[var(--shadow-sm)]"
+        className="sticky top-0 z-20 flex h-11 gap-1 overflow-x-auto border-b border-border bg-background [scrollbar-width:none] sm:gap-3"
       >
-        {ANCHORS.map((id) => (
-          <Button
-            key={id}
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => scrollToSection(id)}
-            className="text-xs text-text-secondary hover:text-foreground"
-          >
-            {t(`admin.settingsNav.${id}`)}
-          </Button>
-        ))}
+        {SECTIONS.map(({ id }) => {
+          const count = counts.get(id);
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-controls={`settings-${id}`}
+              aria-current={activeSection === id ? "location" : undefined}
+              aria-description={count ? t("admin.unsavedChangesCount", { count }) : undefined}
+              onClick={() => scrollToSection(id)}
+              className={cn(
+                "relative shrink-0 cursor-pointer rounded-sm px-3 text-sm font-medium outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-ring",
+                activeSection === id
+                  ? "text-primary after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary"
+                  : "text-text-secondary hover:text-foreground",
+              )}
+            >
+              {t(`admin.settingsNav.${id}`)}
+              {!!count && (
+                <span aria-hidden="true" className="absolute top-3 right-0.5 size-1.5 rounded-full bg-primary" />
+              )}
+            </button>
+          );
+        })}
       </nav>
 
-      <fieldset disabled={!root || busy} className="min-w-0 space-y-5">
+      <fieldset disabled={busy} className="min-w-0 space-y-5 [&>[id]]:scroll-mt-16">
         <Card
           id="settings-registration"
-          className="scroll-mt-4 space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
+          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
         >
           <h2 className="text-sm font-semibold text-foreground">
             {t("admin.settingsNav.registration")}
           </h2>
 
-          <Select
-            name="registrationMode"
-            value={draft.registrationMode}
-            disabled={!root || busy}
-            onValueChange={(value) =>
-              updateField("registrationMode", value as SiteSettings["registrationMode"])
-            }
-          >
-            <SelectTrigger
-              aria-label={t("admin.registrationMode")}
-              className="h-9 w-full bg-background max-md:h-11"
+          {root ? (
+            <Select
+              name="registrationMode"
+              value={draft.registrationMode}
+              disabled={busy}
+              onValueChange={(value) =>
+                updateField("registrationMode", value as SiteSettings["registrationMode"])
+              }
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="open">{t("admin.open")}</SelectItem>
-              <SelectItem value="invite_only">{t("admin.invite_only")}</SelectItem>
-              <SelectItem value="disabled">{t("admin.closed")}</SelectItem>
-            </SelectContent>
-          </Select>
+              <SelectTrigger
+                aria-label={t("admin.registrationMode")}
+                className="h-9 w-full bg-background max-md:h-11"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="open">{t("admin.open")}</SelectItem>
+                <SelectItem value="invite_only">{t("admin.invite_only")}</SelectItem>
+                <SelectItem value="disabled">{t("admin.closed")}</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : (
+            <div className="flex items-center justify-between gap-4 text-sm">
+              <span>{t("admin.registrationMode")}</span>
+              <span>
+                {t(settings.registrationMode === "disabled"
+                  ? "admin.closed"
+                  : `admin.${settings.registrationMode}`)}
+              </span>
+            </div>
+          )}
 
           {inviteOnlyConflict && (
             <div
@@ -414,13 +519,13 @@ export function AdminSettings({
 
         <Card
           id="settings-teams"
-          className="scroll-mt-4 space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
+          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
         >
           <div>
             <h2 className="text-sm font-semibold text-foreground">
               {t("admin.settingsNav.teams")}
             </h2>
-            <p className="mt-1 text-xs text-text-secondary">{t("admin.limitHelp")}</p>
+            {root && <p className="mt-1 text-xs text-text-secondary">{t("admin.limitHelp")}</p>}
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
             {renderNumberField("createLimit")}
@@ -431,13 +536,13 @@ export function AdminSettings({
 
         <Card
           id="settings-invites"
-          className="scroll-mt-4 space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
+          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
         >
           <h2 className="text-sm font-semibold text-foreground">
             {t("admin.settingsNav.invites")}
           </h2>
           {renderToggle("allowInvitedRegistration")}
-          <p className="text-xs text-text-secondary">{t("admin.inviteHelp")}</p>
+          {root && <p className="text-xs text-text-secondary">{t("admin.inviteHelp")}</p>}
           <div className="grid grid-cols-2 gap-4">
             {renderNumberField("inviteDays")}
             {renderNumberField("inviteUses")}
@@ -446,7 +551,7 @@ export function AdminSettings({
 
         <Card
           id="settings-storage"
-          className="scroll-mt-4 space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
+          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
         >
           <h2 className="text-sm font-semibold text-foreground">
             {t("admin.settingsNav.storage")}
@@ -474,12 +579,20 @@ export function AdminSettings({
 
         <Card
           id="settings-notices"
-          className="scroll-mt-4 space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
+          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
         >
           <h2 className="text-sm font-semibold text-foreground">
             {t("admin.settingsNav.notices")}
           </h2>
-          {(["loginNotice", "banner", "popup"] as const).map((key) => {
+          {TEXT_KEYS.map((key) => {
+            if (!root) {
+              return (
+                <dl key={key} className="space-y-1.5 text-sm">
+                  <dt className="text-text-secondary">{t(`admin.${key}`)}</dt>
+                  <dd className="whitespace-pre-wrap wrap-anywhere">{settings[key] || "—"}</dd>
+                </dl>
+              );
+            }
             const fieldId = `${noticeIdPrefix}-${key}`;
             const len = draft[key].length;
             return (
@@ -517,7 +630,7 @@ export function AdminSettings({
 
         <Card
           id="settings-maintenance"
-          className="scroll-mt-4 space-y-4 rounded-xl border-warning/50 bg-warning/5 p-5 shadow-[var(--shadow-sm)] sm:p-6"
+          className="space-y-4 rounded-xl border-warning/50 bg-warning/5 p-5 shadow-[var(--shadow-sm)] sm:p-6"
         >
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <ShieldAlert className="size-4 shrink-0 text-warning" aria-hidden="true" />

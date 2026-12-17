@@ -46,6 +46,7 @@ import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 export type DisplayMode = "list" | "board";
 
 export interface TaskFilters {
+  advanced?: import("@/lib/taskRules").TaskRules;
   assigneeId: string; // "" | "me" | "unassigned" | userId
   priority: TaskPriority | "";
   status: TaskStatus | "";

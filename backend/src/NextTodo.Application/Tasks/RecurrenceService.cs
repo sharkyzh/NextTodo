@@ -1,3 +1,4 @@
+using NextTodo.Application.Common;
 using NextTodo.Application.Persistence;
 using NextTodo.Domain;
 
@@ -5,6 +6,35 @@ namespace NextTodo.Application.Tasks;
 
 public sealed class RecurrenceService(ITaskStore tasks)
 {
+    public static void SkipOccurrence(TodoTask task, DateTime utcNow)
+    {
+        var schedule = RecurrenceSchedule.Next(task, utcNow)
+            ?? throw UseCaseException.ValidationField("skipOccurrence",
+                new("没有可跳转的下次日程。", "There is no next occurrence to advance to."));
+        ApplySchedule(task, task, schedule, utcNow);
+        // A late skip can land after the next absolute alarm. Never send that alarm retroactively.
+        if (task.RemindAt <= utcNow) task.ReminderSentAt = utcNow;
+    }
+
+    private static void ApplySchedule(TodoTask source, TodoTask target,
+        (DateTime DueAt, DateTime? RemindAt, int Interval) schedule, DateTime utcNow)
+    {
+        // Read the old anchor before overwriting it during an in-place skip.
+        if (source.PlannedStartAt is { } start && source.PlannedEndAt is { } end)
+        {
+            var shift = schedule.DueAt - (source.DueAt ?? start);
+            var valid = shift >= DateTime.MinValue - start && shift <= DateTime.MaxValue - end;
+            target.PlannedStartAt = valid ? start + shift : null;
+            target.PlannedEndAt = valid ? end + shift : null;
+        }
+        target.DueAt = schedule.DueAt;
+        target.RemindAt = schedule.RemindAt;
+        target.ReminderSentAt = null;
+        target.RecurrenceInterval = schedule.Interval;
+        target.RecurrenceRemaining = source.RecurrenceRemaining - 1;
+        target.NextRelativeReminderAt = RecurrenceSchedule.NextReminder(target, utcNow);
+    }
+
     public async Task<TodoTask?> TrySpawnNextOccurrenceAsync(
         TodoTask completedTask,
         DateTime utcNow,
@@ -16,7 +46,6 @@ public sealed class RecurrenceService(ITaskStore tasks)
             return null;
         }
 
-        var (nextDueAt, nextRemindAt, interval) = schedule.Value;
         var maxTodoPosition = await tasks.GetMaxTaskPositionAsync(
             completedTask.WorkspaceId, TodoTaskStatus.Todo, excludedTaskId: null, cancellationToken);
 
@@ -30,11 +59,12 @@ public sealed class RecurrenceService(ITaskStore tasks)
             Status = TodoTaskStatus.Todo,
             Priority = completedTask.Priority,
             Position = (maxTodoPosition ?? -1) + 1,
-            DueAt = nextDueAt,
-            RemindAt = nextRemindAt,
-            ReminderSentAt = null,
+            RecurrenceWeekdays = completedTask.RecurrenceWeekdays,
+            RecurrenceTimeZone = completedTask.RecurrenceTimeZone,
+            RepeatFromCompletion = completedTask.RepeatFromCompletion,
+            ReminderOffsets = completedTask.ReminderOffsets,
+            EmailReminder = completedTask.EmailReminder,
             RecurrenceRule = completedTask.RecurrenceRule,
-            RecurrenceInterval = interval,
             RecurrenceEndAt = completedTask.RecurrenceEndAt,
             RecurrenceSpawnedTaskId = null,
             AssigneeId = completedTask.AssigneeId,
@@ -43,6 +73,8 @@ public sealed class RecurrenceService(ITaskStore tasks)
             CreatedAt = utcNow,
             UpdatedAt = utcNow
         };
+
+        ApplySchedule(completedTask, spawned, schedule.Value, utcNow);
 
         foreach (var tagLink in completedTask.TaskTags)
         {

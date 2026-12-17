@@ -37,7 +37,7 @@ public interface ITaskStore
     Task<bool> HasDueRemindersAsync(DateTime utcNow, CancellationToken cancellationToken);
     Task<List<TodoTask>> ListDueRemindersForUpdateAsync(DateTime utcNow, int limit, CancellationToken cancellationToken);
     void Add(TodoTask task);
-    void Remove(TodoTask task);
+    void RecordActivity(Guid userId, DateTime now);
     void Add(TaskTag link);
     void Remove(TaskTag link);
 }

@@ -48,7 +48,8 @@ export const zhCN = {
   "savedViews.save": "保存视图",
   "savedViews.edit": "编辑视图",
   "savedViews.name": "视图名称",
-  "savedViews.dialogDescription": "保存当前筛选条件，并将视图固定到此浏览器的侧栏。",
+  "savedViews.dialogDescription": "将当前筛选条件固定到侧栏。共享视图仅创建者可以修改。",
+  "savedViews.syncError": "无法同步视图，请检查网络和访问权限。",
   "savedViews.duplicate": "已有同名视图，请换一个名称。",
   "savedViews.storageError": "无法保存视图，请检查浏览器的本地存储设置。",
   "savedViews.remove": "删除视图",
@@ -630,7 +631,7 @@ export const zhCN = {
   "inspector.deleteTask": "删除任务",
   "inspector.archiveTask": "归档任务",
   "inspector.deleteDialogTitle": "删除任务",
-  "inspector.deleteDialogDesc": "确定要删除「{title}」吗？此操作无法撤销。",
+  "inspector.deleteDialogDesc": "将「{title}」移至回收站？30 天内可恢复任务及附件。",
   "inspector.deleteRestricted": "仅管理员或创建者可删除",
 
   // ProjectModal

@@ -12,7 +12,8 @@ import {
   type DragEndEvent,
   type UniqueIdentifier,
 } from "@dnd-kit/core";
-import type { TaskDto } from "@contracts/api";
+import type { TaskDto, UpdateTaskRequest } from "@contracts/api";
+import { PlanningTimeline } from "./PlanningTimeline";
 import { Check, ChevronLeft, ChevronRight, GripVertical, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isTaskOverdue, toDateInputValue } from "@/lib/dates";
@@ -31,6 +32,7 @@ interface TaskCalendarViewProps {
   onAddTask: (date: Date) => void;
   onSelectTask: (task: TaskDto) => void;
   onMoveTask: (task: TaskDto, day: Date) => Promise<void>;
+  onPatchTask: (id: string, patch: UpdateTaskRequest) => Promise<boolean>;
 }
 
 function CalendarTask({ task, onSelect, moving }: {
@@ -117,7 +119,7 @@ function CalendarDay({ id, desktop, outsideMonth, children }: {
 }
 
 export function TaskCalendarView({
-  date, mode, tasks, loading, onChangeDate, onChangeMode, onAddTask, onSelectTask, onMoveTask,
+  date, mode, tasks, loading, onChangeDate, onChangeMode, onAddTask, onSelectTask, onMoveTask, onPatchTask,
 }: TaskCalendarViewProps) {
   const { locale, t } = useI18n();
   const desktop = useIsDesktop();
@@ -159,7 +161,13 @@ export function TaskCalendarView({
   const rangeDate = new Intl.DateTimeFormat(intlLocale, { dateStyle: "medium" });
   const monthTitle = new Intl.DateTimeFormat(intlLocale, { month: "long", year: "numeric" });
   const weekday = new Intl.DateTimeFormat(intlLocale, { weekday: "short" });
-  const period = mode === "month" ? monthTitle.format(date) : rangeDate.formatRange(days[0], days[6]);
+  const planning = mode === "day" || mode === "agenda";
+  const period = mode === "month" ? monthTitle.format(date) : mode === "day" ? fullDate.format(date) : rangeDate.formatRange(days[0], days[6]);
+  const labels = {
+    month: t("calendar.month"), week: t("calendar.week"),
+    day: locale === "zh-CN" ? "日排期" : "Day plan",
+    agenda: locale === "zh-CN" ? "周排期" : "Week plan",
+  };
   const findDay = (id: UniqueIdentifier) => days.find((day) => toDateInputValue(day.toISOString()) === id);
   const taskTitle = (id: UniqueIdentifier) => tasks.find((task) => task.id === id)?.title ?? "";
   const dayTitle = (id: UniqueIdentifier) => {
@@ -191,33 +199,36 @@ export function TaskCalendarView({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2 className="text-base font-semibold tabular-nums text-foreground" aria-live="polite">{period}</h2>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-border bg-sidebar p-0.5" data-glass-surface="segmented">
-            {(["month", "week"] as const).map((item) => (
+          <div className="inline-flex max-w-full flex-wrap rounded-lg border border-border bg-sidebar p-0.5" data-glass-surface="segmented">
+            {(["month", "week", "day", "agenda"] as const).map((item) => (
               <Button
                 key={item}
                 type="button"
                 size="sm"
                 variant={mode === item ? "secondary" : "ghost"}
                 aria-pressed={mode === item}
+                className="max-lg:min-h-11 max-sm:px-2"
                 onClick={() => onChangeMode(item)}
               >
-                {t(item === "month" ? "calendar.month" : "calendar.week")}
+                {labels[item]}
               </Button>
             ))}
           </div>
           <div className="flex items-center gap-1">
-            <Button type="button" variant="outline" size="icon-sm" onClick={() => onChangeDate(stepTaskCalendar(date, mode, -1))} aria-label={t(mode === "month" ? "calendar.previousMonth" : "calendar.previousWeek")}>
+            <Button type="button" variant="outline" size="icon-sm" onClick={() => onChangeDate(stepTaskCalendar(date, mode, -1))} aria-label={mode === "day" ? (locale === "zh-CN" ? "前一天" : "Previous day") : t(mode === "month" ? "calendar.previousMonth" : "calendar.previousWeek")}>
               <ChevronLeft aria-hidden="true" />
             </Button>
             <Button type="button" variant="outline" size="sm" onClick={() => onChangeDate(new Date())}>{t("calendar.today")}</Button>
-            <Button type="button" variant="outline" size="icon-sm" onClick={() => onChangeDate(stepTaskCalendar(date, mode, 1))} aria-label={t(mode === "month" ? "calendar.nextMonth" : "calendar.nextWeek")}>
+            <Button type="button" variant="outline" size="icon-sm" onClick={() => onChangeDate(stepTaskCalendar(date, mode, 1))} aria-label={mode === "day" ? (locale === "zh-CN" ? "后一天" : "Next day") : t(mode === "month" ? "calendar.nextMonth" : "calendar.nextWeek")}>
               <ChevronRight aria-hidden="true" />
             </Button>
           </div>
         </div>
       </div>
 
-      <DndContext
+      {planning ? (
+        <PlanningTimeline days={days} tasks={tasks} loading={loading} onPatchTask={onPatchTask} onSelectTask={onSelectTask} />
+      ) : <DndContext
         sensors={sensors}
         collisionDetection={pointerWithin}
         autoScroll={desktop}
@@ -324,7 +335,7 @@ export function TaskCalendarView({
         <DragOverlay dropAnimation={null} zIndex={30}>
           {activeTask && <div className="truncate rounded-md border border-primary/40 bg-card px-2 py-1 text-xs shadow-lg">{activeTask.title}</div>}
         </DragOverlay>
-      </DndContext>
+      </DndContext>}
       {loading && <p role="status" className="mt-2 text-xs text-muted-foreground">{t("calendar.loading")}</p>}
     </section>
   );

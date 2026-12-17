@@ -610,12 +610,14 @@ export function LimitField({
   inherit,
   onValueChange,
   disabled,
+  readOnly,
 }: {
   name: Limit;
   value: number | string | null;
   inherit?: number;
   onValueChange?: (value: string) => void;
   disabled?: boolean;
+  readOnly?: boolean;
 }) {
   const { limit, t } = useAdmin();
   const inputId = useId();
@@ -651,6 +653,17 @@ export function LimitField({
     const invalidZero = noZero && str !== "" && Number(str) === 0;
     inputRef.current.setCustomValidity(invalidZero ? t("admin.noZero") : "");
   }, [isControlled, value, noZero, t]);
+
+  if (readOnly) {
+    return (
+      <dl className="space-y-1.5 text-sm">
+        <dt className="text-text-secondary">{t(`admin.${name}`)}</dt>
+        <dd className="font-medium tabular-nums">
+          {value == null ? placeholder : limit(Number(value))}
+        </dd>
+      </dl>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-1.5 text-sm text-text-secondary">

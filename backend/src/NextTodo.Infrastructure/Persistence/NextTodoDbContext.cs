@@ -31,6 +31,9 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        WorkspaceLibrary.Configure(modelBuilder);
+        TaskCollaboration.Configure(modelBuilder);
+
         modelBuilder.Entity<User>(entity =>
         {
             entity.ToTable("Users");
@@ -114,6 +117,8 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
         modelBuilder.Entity<TodoTask>(entity =>
         {
             entity.ToTable("Tasks");
+            entity.HasQueryFilter(t => t.DeletedAt == null);
+            entity.HasIndex(t => t.DeletedAt);
             entity.HasKey(t => t.Id);
             entity.Property(t => t.Title).IsRequired().HasMaxLength(200);
             entity.Property(t => t.Description).IsRequired();
@@ -158,6 +163,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
         modelBuilder.Entity<Subtask>(entity =>
         {
             entity.ToTable("Subtasks");
+            entity.HasQueryFilter(s => s.Task.DeletedAt == null);
             entity.HasKey(s => s.Id);
             entity.Property(s => s.Title).IsRequired().HasMaxLength(200);
             entity.HasIndex(s => new { s.TaskId, s.Position });
@@ -170,6 +176,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
         modelBuilder.Entity<TaskTag>(entity =>
         {
             entity.ToTable("TaskTags");
+            entity.HasQueryFilter(tt => tt.Task.DeletedAt == null);
             entity.HasKey(tt => new { tt.TaskId, tt.TagId });
             entity.HasOne(tt => tt.Task)
                 .WithMany(t => t.TaskTags)

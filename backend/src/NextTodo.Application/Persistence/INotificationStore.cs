@@ -13,5 +13,6 @@ public interface INotificationStore
         Guid workspaceId, Guid userId, DateTime now, Guid? reminderTaskId, CancellationToken cancellationToken);
     Task DeleteReadNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken);
     Task RemoveMemberNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken);
+    Task UnlinkTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken);
     void Add(Notification notification);
 }

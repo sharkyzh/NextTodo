@@ -162,6 +162,7 @@ export function SettingsPage({
   const { t } = useI18n();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const activeNavRef = useRef<HTMLButtonElement>(null);
+  const scrollTimer = useRef<number>(undefined);
 
   const [uncontrolledSection, setUncontrolledSection] =
     useState<SettingsSectionId>(() => (user ? "profile" : "appearance"));
@@ -247,6 +248,10 @@ export function SettingsPage({
     activeNavRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [resolvedSection, t]);
 
+  useEffect(() => {
+    return () => window.clearTimeout(scrollTimer.current);
+  }, [resolvedSection]);
+
   const accountItems = visibleNavItems.filter((i) => i.group === "account");
   const workspaceItems = visibleNavItems.filter((i) => i.group === "workspace");
 
@@ -285,7 +290,7 @@ export function SettingsPage({
       data-glass-canvas="root"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <div className="mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-3 px-4 pt-3 sm:px-8 md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)] md:gap-x-10 md:pt-6">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-3 px-4 pt-3 sm:px-8 md:ml-[max(0px,50%_-_36rem)] md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)] md:gap-x-10 md:pt-6">
         <div className="flex min-w-0 items-center gap-2 md:col-span-2 lg:col-span-1 lg:block">
           <div className="flex min-w-0 flex-1 items-center gap-2 lg:px-2.5">
             <Button
@@ -354,7 +359,14 @@ export function SettingsPage({
           tabIndex={0}
           data-settings-section={resolvedSection}
           data-glass-surface="settings-pane"
-          className="min-h-0 min-w-0 max-w-3xl overflow-y-auto px-0.5 pb-12 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50 md:col-start-2 md:row-start-2 lg:row-start-1 lg:row-end-3"
+          onScroll={({ currentTarget }) => {
+            currentTarget.dataset.scrolling = "true";
+            window.clearTimeout(scrollTimer.current);
+            scrollTimer.current = window.setTimeout(() => {
+              delete currentTarget.dataset.scrolling;
+            }, 800);
+          }}
+          className="-mr-4 min-h-0 min-w-0 overflow-y-auto pr-3 pb-12 pl-0.5 [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50 *:max-w-3xl sm:-mr-8 sm:pr-5 md:col-start-2 md:row-start-2 lg:row-start-1 lg:row-end-3"
         >
           {resolvedSection === "profile" && user && (
             <ProfileSection

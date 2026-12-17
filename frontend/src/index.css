@@ -399,6 +399,47 @@
   background: var(--text-muted);
 }
 
+@property --settings-thumb-color {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+[data-settings-section] {
+  --settings-thumb-color: color-mix(in srgb, var(--text-muted) 20%, transparent);
+  transition: --settings-thumb-color 150ms;
+}
+
+[data-settings-section][data-scrolling] {
+  --settings-thumb-color: color-mix(in srgb, var(--text-muted) 35%, transparent);
+}
+
+/* Keep the drag target wide while only painting the center of the thumb. */
+[data-settings-section]::-webkit-scrollbar {
+  width: 12px;
+}
+
+[data-settings-section]::-webkit-scrollbar-thumb {
+  border-inline: 4px solid transparent;
+  background: var(--settings-thumb-color) padding-box;
+}
+
+[data-settings-section]::-webkit-scrollbar-thumb:hover {
+  border-left-width: 2px;
+  background-color: color-mix(in srgb, var(--text-muted) 40%, transparent);
+}
+
+[data-settings-section]::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  [data-settings-section] {
+    scrollbar-width: thin;
+    scrollbar-color: var(--settings-thumb-color) transparent;
+  }
+}
+
 /* Micro-animations */
 @keyframes nt-check-pop {
   0% {

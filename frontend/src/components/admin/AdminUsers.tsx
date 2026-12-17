@@ -805,10 +805,11 @@ function UserDetails({ user }: { user: AdminUser }) {
       )}
 
       <Panel title={t("admin.quota")}>
-        <p className="text-xs text-text-secondary">{t("admin.quotaHelp")}</p>
+        {editable && <p className="text-xs text-text-secondary">{t("admin.quotaHelp")}</p>}
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (!editable) return;
             const form = new FormData(e.currentTarget);
             void save("user", {
               id,
@@ -818,9 +819,14 @@ function UserDetails({ user }: { user: AdminUser }) {
             });
           }}
         >
-          <fieldset className="grid grid-cols-2 gap-3" disabled={!editable || busy}>
-            <LimitField name="createLimit" value={user.createLimit} inherit={settings.createLimit} />
-            <LimitField name="userMb" value={user.userMb} inherit={settings.userMb} />
+          <fieldset className="grid grid-cols-2 gap-3" disabled={busy}>
+            <LimitField
+              name="createLimit"
+              value={user.createLimit}
+              inherit={settings.createLimit}
+              readOnly={!editable}
+            />
+            <LimitField name="userMb" value={user.userMb} inherit={settings.userMb} readOnly={!editable} />
             {editable && (
               <Button className="col-span-2 justify-self-end" type="submit">
                 {t("common.save")}

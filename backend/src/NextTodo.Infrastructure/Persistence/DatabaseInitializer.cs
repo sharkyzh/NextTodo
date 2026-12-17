@@ -11,7 +11,7 @@ namespace NextTodo.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
 
     public static string ResolveConnectionString(string? configuredConnectionString, string contentRootPath)
     {
@@ -149,6 +149,30 @@ public static class DatabaseInitializer
         if (version < 3)
         {
             await UpgradeAdministrationAsync(db, ct);
+        }
+
+        if (version < 4)
+        {
+            var columns = await ReadColumnNamesAsync(db, "PRAGMA table_info('Tasks');", ct);
+            string[] definitions =
+            [
+                "DeletedAt TEXT", "PlannedStartAt TEXT", "PlannedEndAt TEXT",
+                "ReminderOffsets TEXT", "NextRelativeReminderAt TEXT", "EmailReminder INTEGER NOT NULL DEFAULT 0",
+                "RecurrenceWeekdays TEXT", "RecurrenceTimeZone TEXT",
+                "RepeatFromCompletion INTEGER NOT NULL DEFAULT 0", "RecurrenceRemaining INTEGER"
+            ];
+            // The earliest profile-only databases have no task tables.
+            if (columns.Count > 0)
+            {
+                foreach (var definition in definitions)
+                {
+                    if (columns.Contains(definition.Split(' ')[0])) continue;
+                    command.CommandText = $"ALTER TABLE [Tasks] ADD COLUMN {definition};";
+                    await command.ExecuteNonQueryAsync(ct);
+                }
+                await db.Database.ExecuteSqlRawAsync(TaskCollaboration.SchemaSql, ct);
+            }
+            await db.Database.ExecuteSqlRawAsync(WorkspaceLibrary.SchemaSql, ct);
         }
 
         command.CommandText = """SELECT "StorageId" FROM "AttachmentStorage" WHERE "Id" = 1;""";
