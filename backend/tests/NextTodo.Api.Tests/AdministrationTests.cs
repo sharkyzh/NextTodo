@@ -82,6 +82,7 @@ public sealed class AdministrationTests
         await using var factory = new TestWebApplicationFactory();
         var (root, _) = await BootstrapAsync(factory);
         var client = factory.CreateApiClient();
+        var operatorAccountClient = factory.CreateApiClient();
         var settings = Open with { ReviewRequired = true, Banner = "Welcome", Popup = "Read me", LoginNotice = "Review required" };
         await SetAsync(root, "settings", settings);
         var config = await TestApiClient.ReadJsonAsync<AuthConfigResponse>(await client.GetAsync("/api/auth/config"));
@@ -230,6 +231,8 @@ public sealed class AdministrationTests
         await SetAsync(root, "user", new { id = user.Id, action = "role", role = "operator" });
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin")).StatusCode);
         Assert.Equal("operator", (await client.LoginAsync(user.Email, Password)).AdminRole);
+        await SetAsync(root, "user", new { id = user.Id, action = "logout" });
+        await client.LoginAsync(user.Email, Password);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostJsonAsync("/api/admin/settings", Open)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostJsonAsync("/api/admin/user",
             new { id = account.User.Id, action = "disable" })).StatusCode);
@@ -408,6 +411,8 @@ public sealed class AdministrationTests
     private sealed class Mailbox(bool sent = true, Action? onSend = null) : IAdminMail
     {
         public bool Configured => true;
+        public Task<SmtpConfiguration?> ReadConfigurationAsync(NextTodoDbContext db, CancellationToken ct)
+            => Task.FromResult<SmtpConfiguration?>(new());
         public List<(string Address, string Subject, string Body)> Messages { get; } = [];
 
         public Task<bool> SendAsync(string address, string subject, string message, CancellationToken ct)
@@ -580,6 +585,29 @@ public sealed class AdministrationTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostJsonAsync("/api/auth/login", user)).StatusCode);
         Assert.Equal(id, (await client.LoginAsync(user.email, reset.password)).User.Id);
+    }
+
+    [Fact]
+    public async Task AdminSetPassword_InvalidatesSessionsAndRequiresRoot()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, _) = await BootstrapAsync(factory);
+        var client = factory.CreateApiClient();
+        var operatorAccountClient = factory.CreateApiClient();
+        var user = (await client.RegisterAsync("admin-set@example.test", Password, "Member")).User;
+        var operatorAccount = (await client.RegisterAsync("operator@example.test", Password, "Operator")).User;
+        await SetAsync(root, "user", new { id = operatorAccount.Id, action = "role", role = "operator" });
+        await operatorAccountClient.LoginAsync(operatorAccount.Email, Password);
+
+        await ErrorAsync(await root.PostJsonAsync("/api/admin/user",
+            new { id = user.Id, action = "password", password = "short" }),
+            HttpStatusCode.BadRequest, "VALIDATION_ERROR");
+        await ErrorAsync(await operatorAccountClient.PostJsonAsync("/api/admin/user",
+            new { id = user.Id, action = "password", password = Password + "2" }),
+            HttpStatusCode.Forbidden, "ADMIN_REQUIRED");
+        await SetAsync(root, "user", new { id = user.Id, action = "password", password = Password + "2" });
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
+        Assert.Equal(user.Id, (await client.LoginAsync(user.Email, Password + "2")).User.Id);
     }
 
     [Fact]

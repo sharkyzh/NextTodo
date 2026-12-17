@@ -13,6 +13,8 @@ public sealed class TaskSchedulingTests
     private sealed class Mailbox : IAdminMail
     {
         public bool Configured => true;
+        public Task<SmtpConfiguration?> ReadConfigurationAsync(NextTodoDbContext db, CancellationToken ct)
+            => Task.FromResult<SmtpConfiguration?>(new());
         public List<string> Addresses { get; } = [];
         public List<string> Messages { get; } = [];
         public Task<bool> SendAsync(string address, string subject, string message, CancellationToken ct)

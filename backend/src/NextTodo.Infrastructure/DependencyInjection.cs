@@ -17,6 +17,8 @@ public static class DependencyInjection
     public static IServiceCollection AddNextTodoInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<SqliteForeignKeyInterceptor>();
+        services.AddDataProtection();
+        services.AddSingleton<ISmtpSecretProtector, DataProtectionSmtpSecretProtector>();
         services.AddDbContext<NextTodoDbContext>((sp, options) =>
         {
             var config = sp.GetRequiredService<IConfiguration>();

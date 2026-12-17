@@ -640,6 +640,11 @@ export function UsersView({
           t("admin.owned"),
           t("admin.usage"),
           t("admin.registered"),
+          {
+            label: t("admin.action"),
+            cellClassName: "text-right",
+            mobileFullWidth: true,
+          },
         ]}
         empty={
           hasFilters ? (
@@ -672,6 +677,15 @@ export function UsersView({
             (ownedCounts.get(item.id) ?? 0) + " / " + limit(item.createLimit ?? settings.createLimit),
             size(item.bytes),
             date(item.createdAt),
+            <Button
+              key={`${item.id}-view`}
+              variant="outline"
+              size="sm"
+              className="whitespace-nowrap"
+              onClick={() => onSelect(item.id)}
+            >
+              {t("admin.view")}
+            </Button>,
           ],
         }))}
       />
@@ -711,7 +725,9 @@ function UserDetails({ user }: { user: AdminUser }) {
   } = useAdmin();
   const { id, email, status } = user;
   const [role, setRole] = useState(user.role);
-  const editable = canEdit && current.id !== id && user.role === "none";
+  const [password, setPassword] = useState("");
+  const editable =
+    canEdit && current.id !== id && (root || user.role === "none");
   const active = status === "active";
   const ownedTeams = teams.filter((team) => team.ownerId === id);
   const joinedTeams = teams.filter((team) => team.memberIds.includes(id));
@@ -766,7 +782,7 @@ function UserDetails({ user }: { user: AdminUser }) {
         ]}
       />
 
-      {root && current.id !== id && user.role !== "none" && user.role !== "root" && (
+      {!root && current.id !== id && user.role !== "none" && user.role !== "root" && (
         <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 text-xs text-text-secondary">
           <Info className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
           <p>{t("admin.demoteBeforeActions")}</p>
@@ -790,16 +806,49 @@ function UserDetails({ user }: { user: AdminUser }) {
               />
             )}
             {root && active && (
-              <Confirm
-                disabled={!diagnostics.mailConfigured}
-                label={t("admin.reset")}
-                target={email}
-                run={() => save("user", { id, action: "reset" })}
-              />
+              <>
+                <Confirm
+                  disabled={!diagnostics.mailConfigured}
+                  label={t("admin.reset")}
+                  target={email}
+                  run={() => save("user", { id, action: "reset" })}
+                />
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void save("user", { id, action: "password", password: password.trim() });
+                  }}
+                >
+                  <Button
+                    variant="outline"
+                    type="submit"
+                    disabled={password.trim().length < 8 || password.length > 128 || busy}
+                  >
+                    {t("admin.setPassword")}
+                  </Button>
+                </form>
+              </>
             )}
           </div>
           {root && active && !diagnostics.mailConfigured && (
             <p className="text-xs text-muted-foreground">{t("admin.resetRequiresMail")}</p>
+          )}
+          {root && !diagnostics.mailConfigured && (
+            <p className="text-xs text-muted-foreground">{t("admin.smtpConfigHint")}</p>
+          )}
+          {root && active && (
+            <label className="flex items-center gap-2 text-xs text-text-secondary">
+              <span className="shrink-0">{t("admin.newPassword")}</span>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                minLength={8}
+                maxLength={128}
+                className="h-8 max-w-56"
+              />
+            </label>
           )}
         </div>
       )}

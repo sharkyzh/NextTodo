@@ -96,11 +96,15 @@ public sealed record AdminDiagnosticsDto(string Version, int SchemaVersion, long
 
 public sealed record AdminSnapshotDto(SiteSettings Settings, IReadOnlyList<AdminUserDto> Users,
     IReadOnlyList<AdminTeamDto> Teams, IReadOnlyList<AdminLogDto> Logs, IReadOnlyList<AdminTrendPointDto> Trend,
-    AdminDiagnosticsDto Diagnostics);
+    AdminDiagnosticsDto Diagnostics, AdminSmtpDto Smtp);
+
+public sealed record AdminSmtpDto(string? Host, int Port, string? From, string? User, bool PasswordConfigured);
+public sealed record AdminSmtpRequest(string? Host, int? Port, string? From, string? User, string? Password);
 
 public sealed record AdminTestMailRequest(string To);
 public sealed record ReviewRequest(Guid[] Ids, [property: JsonRequired] bool Approve, string? Reason);
-public sealed record AdminUserRequest(Guid Id, string Action, int? CreateLimit, int? UserMb, string? Role);
+public sealed record AdminUserRequest(
+    Guid Id, string Action, int? CreateLimit, int? UserMb, string? Role, string? Password);
 public sealed record AdminTeamRequest(Guid Id, string Action, Guid? OwnerId, int? MemberLimit, int? TeamMb,
     int? InviteDays, int? InviteUses, bool? AllowRegistration);
 public sealed record ResetRequest(string Email, string Code, string Password);

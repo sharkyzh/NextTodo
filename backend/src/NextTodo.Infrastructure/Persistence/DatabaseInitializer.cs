@@ -11,7 +11,7 @@ namespace NextTodo.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
 
     public static string ResolveConnectionString(string? configuredConnectionString, string contentRootPath)
     {
@@ -173,6 +173,20 @@ public static class DatabaseInitializer
                 await db.Database.ExecuteSqlRawAsync(TaskCollaboration.SchemaSql, ct);
             }
             await db.Database.ExecuteSqlRawAsync(WorkspaceLibrary.SchemaSql, ct);
+        }
+
+        if (version < 5)
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS "SmtpConfigurations" (
+                    "Id" INTEGER PRIMARY KEY CHECK ("Id" = 1),
+                    "Host" TEXT NOT NULL,
+                    "Port" INTEGER NOT NULL DEFAULT 587,
+                    "From" TEXT NOT NULL,
+                    "User" TEXT NULL,
+                    "Password" TEXT NULL
+                );
+                """, ct);
         }
 
         command.CommandText = """SELECT "StorageId" FROM "AttachmentStorage" WHERE "Id" = 1;""";

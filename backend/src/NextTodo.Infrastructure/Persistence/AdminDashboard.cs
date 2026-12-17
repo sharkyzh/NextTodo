@@ -66,7 +66,11 @@ public sealed class AdminDashboard(NextTodoDbContext db, SitePolicy policy, Site
             Healthy: await db.Database.CanConnectAsync(ct),
             GeneratedAt: now,
             TotalLogsCount: await db.AdminEvents.AsNoTracking().CountAsync(ct));
-        return new(settings, users, teams, logs, trend, diagnostics);
+        var smtp = await mail.ReadConfigurationAsync(db, ct);
+        var smtpDto = smtp is null
+            ? new AdminSmtpDto(null, 587, null, null, false)
+            : new AdminSmtpDto(smtp.Host, smtp.Port, smtp.From, smtp.User, smtp.Password is not null);
+        return new(settings, users, teams, logs, trend, diagnostics, smtpDto);
     }
 
     private static long FileBytes(string path)

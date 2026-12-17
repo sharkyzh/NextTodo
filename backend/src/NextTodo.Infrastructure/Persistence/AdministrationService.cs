@@ -11,12 +11,13 @@ using NextTodo.Application.Contracts;
 using NextTodo.Application.Persistence;
 using NextTodo.Application.Workspaces;
 using NextTodo.Domain;
+using NextTodo.Infrastructure.Security;
 
 namespace NextTodo.Infrastructure.Persistence;
 
 public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit, AccountUseCases accounts,
     SiteDefaults defaults, SitePolicy policy, InviteCodeGenerator codes, IAccountPasswordHasher hasher,
-    IAdminMail mail, TimeProvider clock)
+    IAdminMail mail, ISmtpSecretProtector secrets, TimeProvider clock)
 {
     private static readonly EmailAddressAttribute EmailValidator = new();
     private static readonly JsonSerializerOptions AuditJson = new()
@@ -105,6 +106,39 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
         if (!sent) throw MailUnavailable();
     }
 
+    public async Task SmtpAsync(Guid actor, AdminSmtpRequest input, CancellationToken ct)
+    {
+        await using var tx = await unit.BeginWriteAsync(ct);
+        if (await RequireAdminAsync(actor, true, ct) != "root") throw Denied();
+        if (input?.Host is not { } rawHost || input.From is not { } rawFrom || input.Port is not { } port)
+            throw Invalid();
+        var host = rawHost.Trim();
+        var from = rawFrom.Trim();
+        var user = input.User?.Trim();
+        if (host.Length is 0 or > 254 || port is < 1 or > 65535
+            || !MailAddress.TryCreate(from, out var parsedFrom) || from.Length > 254
+            || !string.Equals(parsedFrom.Address, from, StringComparison.OrdinalIgnoreCase)
+            || user?.Length > 254 || input.Password?.Length > 512)
+            throw Invalid();
+
+        var row = await db.SmtpConfigurations.SingleOrDefaultAsync(s => s.Id == 1, ct);
+        if (row is null)
+        {
+            row = new SmtpConfiguration();
+            db.SmtpConfigurations.Add(row);
+        }
+        var before = new { row.Host, row.Port, row.From, row.User, PasswordConfigured = row.Password is not null };
+        row.Host = host;
+        row.Port = port;
+        row.From = from;
+        row.User = string.IsNullOrEmpty(user) ? null : user;
+        if (input.Password is not null) row.Password = secrets.Protect(input.Password);
+        var after = new { row.Host, row.Port, row.From, row.User, PasswordConfigured = row.Password is not null };
+        Log(actor, "smtp", "NextTodo", Changes(before, after));
+        await unit.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
     public async Task ReviewAsync(Guid actor, ReviewRequest input, CancellationToken ct)
     {
         var recipients = new List<User>();
@@ -161,7 +195,7 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
             var role = await RequireAdminAsync(actor, true, ct);
             user = await db.Users.SingleOrDefaultAsync(u => u.Id == input.Id, ct) ?? throw Invalid();
             if (actor == input.Id || defaults.Roots.Contains(input.Id)
-                || (input.Action != "role" && user.AdminRole != "none")) throw Denied();
+                || (input.Action != "role" && role != "root" && user.AdminRole != "none")) throw Denied();
             var previous = UserState(user);
             switch (input.Action)
             {
@@ -197,6 +231,15 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
                     resetCode = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
                     user.ResetHash = AccountUseCases.HashCodeValue(resetCode);
                     user.ResetExpiresAt = Now.AddMinutes(15);
+                    break;
+                case "password" when user.Status == "active":
+                    if (role != "root") throw Denied();
+                    if (input.Password is not { Length: >= 8 and <= 128 })
+                        throw UseCaseException.ValidationField("password", BackendMessages.InvalidPasswordLength);
+                    user.PasswordHash = hasher.HashPassword(user, input.Password);
+                    user.ResetHash = null;
+                    user.ResetExpiresAt = null;
+                    user.TokenVersion++;
                     break;
                 default:
                     throw Invalid();

@@ -50,7 +50,7 @@ builder.Services.AddScoped<SitePolicy>();
 builder.Services.AddScoped<ISitePolicy>(sp => sp.GetRequiredService<SitePolicy>());
 builder.Services.AddScoped<AdministrationService>();
 builder.Services.AddScoped<AdminDashboard>();
-builder.Services.AddSingleton<IAdminMail, AdminMail>();
+builder.Services.AddScoped<IAdminMail, AdminMail>();
 builder.Services.AddScoped<AccountUseCases>();
 builder.Services.AddScoped<WorkspaceAccessService>();
 builder.Services.AddScoped<WorkspaceUseCases>();

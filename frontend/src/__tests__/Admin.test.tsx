@@ -147,6 +147,13 @@ function snapshot(
       generatedAt: "2026-01-02T00:00:00Z",
       totalLogsCount: 0,
     },
+    smtp: {
+      host: null,
+      port: 587,
+      from: null,
+      user: null,
+      passwordConfigured: false,
+    },
     trend: [{ date: "2026-01-01", users: 3, tasks: 12 }],
     logs: [],
   };
@@ -264,6 +271,16 @@ describe("site administration", () => {
     expect(window.location.pathname).toBe("/admin/teams");
     expect(window.location.search).toBe("?id=team");
     expect(api.admin.save).not.toHaveBeenCalled();
+  });
+
+  it("opens user details from the users list action column", async () => {
+    const user = await openAdmin("root", session.user, snapshot("root"), "/admin/users");
+    const viewButton = screen.getAllByRole("button", { name: "查看" })
+      .find((button) => button.closest("tr")?.textContent?.includes("Chen"));
+    expect(viewButton).toBeDefined();
+    await user.click(viewButton!);
+    const details = within(await screen.findByRole("dialog", { name: "Chen" }));
+    expect(details.getByText("chen@example.com")).toBeVisible();
   });
 
   it("uses styled AlertDialog instead of window.confirm on unsaved navigation and saves full settings", async () => {
@@ -478,9 +495,9 @@ describe("site administration", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     const zhouDialog = within(await screen.findByRole("dialog", { name: "Zhou" }));
-    expect(zhouDialog.queryByRole("spinbutton")).toBeNull();
+    expect(zhouDialog.getAllByRole("spinbutton")).toHaveLength(2);
     expect(zhouDialog.getByRole("combobox", { name: "系统角色" })).toHaveTextContent("审计员");
-    expect(zhouDialog.getByText(/运营管理员和审计员需先降级为普通用户/)).toBeVisible();
+    expect(zhouDialog.getByRole("button", { name: "禁用" })).toBeEnabled();
   });
 
   it("handles totalMb = 0 storage warnings and jumps from top storage teams to team details", async () => {

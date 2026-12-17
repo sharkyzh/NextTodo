@@ -8,6 +8,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
 {
     public DbSet<User> Users => Set<User>();
     public DbSet<SiteConfiguration> SiteConfigurations => Set<SiteConfiguration>();
+    public DbSet<SmtpConfiguration> SmtpConfigurations => Set<SmtpConfiguration>();
     public DbSet<AdminEvent> AdminEvents => Set<AdminEvent>();
     public DbSet<InviteUse> InviteUses => Set<InviteUse>();
     public DbSet<Workspace> Workspaces => Set<Workspace>();
@@ -211,6 +212,16 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
                 .WithMany()
                 .HasForeignKey(n => n.TaskId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<SmtpConfiguration>(entity =>
+        {
+            entity.ToTable("SmtpConfigurations");
+            entity.HasKey(s => s.Id);
+            entity.Property(s => s.Host).IsRequired().HasMaxLength(254);
+            entity.Property(s => s.From).IsRequired().HasMaxLength(254);
+            entity.Property(s => s.User).HasMaxLength(254);
+            entity.Property(s => s.Password).HasMaxLength(512);
         });
     }
 

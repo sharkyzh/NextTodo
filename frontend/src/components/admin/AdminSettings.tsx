@@ -3,6 +3,7 @@ import type { SiteSettings } from "@contracts/api";
 import { AlertTriangle, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -46,6 +47,7 @@ const SECTIONS = [
     id: "registration",
     fields: ["registrationMode", "reviewRequired", "inviteExempt", "allowReapply", "emailNotifications"],
   },
+  { id: "smtp", fields: [] },
   { id: "teams", fields: ["createLimit", "joinLimit", "memberLimit"] },
   { id: "invites", fields: ["allowInvitedRegistration", "inviteDays", "inviteUses"] },
   {
@@ -57,6 +59,14 @@ const SECTIONS = [
 ] as const satisfies readonly { id: string; fields: readonly (keyof SiteSettings)[] }[];
 
 type SectionId = (typeof SECTIONS)[number]["id"];
+
+type SmtpDraft = {
+  host: string;
+  port: string;
+  from: string;
+  user: string;
+  password: string;
+};
 
 function toDraft(settings: SiteSettings): SettingsDraft {
   return {
@@ -192,7 +202,7 @@ export function AdminSettings({
   scrollToAnchor?: { id: string; seq: number };
 }) {
   const {
-    data: { settings, diagnostics },
+    data: { settings, diagnostics, smtp },
     t,
     root,
     busy,
@@ -208,6 +218,14 @@ export function AdminSettings({
   const navRef = useRef<HTMLElement>(null);
   const bottomTarget = useRef<{ id: SectionId; scrollTop: number } | null>(null);
   const [activeSection, setActiveSection] = useState<SectionId>("registration");
+  const [smtpDraft, setSmtpDraft] = useState<SmtpDraft>(() => ({
+    host: smtp.host ?? "",
+    port: String(smtp.port),
+    from: smtp.from ?? "",
+    user: smtp.user ?? "",
+    password: "",
+  }));
+  const sections = root ? SECTIONS : SECTIONS.filter(({ id }) => id !== "smtp");
 
   useEffect(() => {
     const resetRequested = prevResetVersionRef.current !== resetVersion;
@@ -247,7 +265,7 @@ export function AdminSettings({
     const nav = navRef.current;
     const scroller = nav?.closest<HTMLElement>("[data-admin-scroll]");
     if (!nav || !scroller) return;
-    const sections = SECTIONS.map(({ id }) => ({
+    const currentSections = sections.map(({ id }) => ({
       id,
       element: document.getElementById(`settings-${id}`)!,
     }));
@@ -261,10 +279,10 @@ export function AdminSettings({
         setActiveSection(bottomTarget.current?.id ?? "maintenance");
         return;
       }
-      const offset = parseFloat(getComputedStyle(sections[0].element).scrollMarginTop);
+      const offset = parseFloat(getComputedStyle(currentSections[0].element).scrollMarginTop);
       const boundary = scroller.getBoundingClientRect().top + offset + 1;
       let current: SectionId = "registration";
-      for (const { id, element } of sections) {
+      for (const { id, element } of currentSections) {
         if (element.getBoundingClientRect().top > boundary) break;
         current = id;
       }
@@ -279,7 +297,7 @@ export function AdminSettings({
       scroller.removeEventListener("scroll", update);
       observer.disconnect();
     };
-  }, []);
+  }, [sections]);
 
   useEffect(() => {
     const nav = navRef.current;
@@ -319,7 +337,7 @@ export function AdminSettings({
 
   useEffect(() => {
     if (scrollToAnchor && scrollToAnchor.seq > 0) {
-      const section = SECTIONS.find(({ id }) => id === scrollToAnchor.id);
+      const section = sections.find(({ id }) => id === scrollToAnchor.id);
       if (section) scrollToSection(section.id);
     }
   }, [scrollToAnchor]);
@@ -343,6 +361,22 @@ export function AdminSettings({
       return;
     }
     await commitSave(payload);
+  }
+
+  async function saveSmtp() {
+    if (!root) return;
+    const port = Number(smtpDraft.port);
+    if (!smtpDraft.host.trim() || !smtpDraft.from.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
+      return;
+    }
+    await save("smtp", {
+      host: smtpDraft.host.trim(),
+      port,
+      from: smtpDraft.from.trim(),
+      user: smtpDraft.user.trim() || undefined,
+      password: smtpDraft.password || undefined,
+    });
+    setSmtpDraft((draft) => ({ ...draft, password: "" }));
   }
 
   function updateField<K extends keyof SettingsDraft>(key: K, value: SettingsDraft[K]) {
@@ -387,6 +421,28 @@ export function AdminSettings({
     );
   }
 
+  function renderSmtpField(
+    name: keyof Omit<SmtpDraft, "port"> | "port",
+    label: string,
+    type = "text",
+  ) {
+    const value = smtpDraft[name];
+    return (
+      <label className="space-y-1.5 text-sm">
+        <span className="text-text-secondary">{label}</span>
+        <Input
+          type={type}
+          value={value}
+          onChange={(event) =>
+            setSmtpDraft((draft) => ({ ...draft, [name]: event.target.value }))
+          }
+          className="bg-background"
+          autoComplete={name === "password" ? "new-password" : "off"}
+        />
+      </label>
+    );
+  }
+
   return (
     <form className="mx-auto max-w-3xl space-y-5" onSubmit={submit}>
       {!root && (
@@ -400,7 +456,7 @@ export function AdminSettings({
         aria-label={t("admin.settingsNavAria")}
         className="sticky top-0 z-20 flex h-11 gap-1 overflow-x-auto border-b border-border bg-background [scrollbar-width:none] sm:gap-3"
       >
-        {SECTIONS.map(({ id }) => {
+        {sections.map(({ id }) => {
           const count = counts.get(id);
           return (
             <button
@@ -516,6 +572,38 @@ export function AdminSettings({
             )}
           </div>
         </Card>
+
+        {root && (
+          <Card
+            id="settings-smtp"
+            className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
+          >
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">
+                {t("admin.settingsNav.smtp")}
+              </h2>
+              <p className="mt-1 text-xs text-text-secondary">{t("admin.smtpHelp")}</p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {renderSmtpField("host", t("admin.smtpHost"))}
+              {renderSmtpField("port", t("admin.smtpPort"))}
+              {renderSmtpField("from", t("admin.smtpFrom"))}
+              {renderSmtpField("user", t("admin.smtpUser"))}
+              {renderSmtpField("password", t("admin.smtpPassword"), "password")}
+              <div className="sm:col-span-2">
+                <Button type="button" onClick={() => void saveSmtp()} disabled={busy}>
+                  {t("admin.smtpSave")}
+                  {t("common.save")}
+                </Button>
+                {smtp.passwordConfigured && (
+                  <p className="mt-2 text-xs text-text-secondary">
+                    {t("admin.smtpPasswordConfigured")}
+                  </p>
+                )}
+              </div>
+            </div>
+          </Card>
+        )}
 
         <Card
           id="settings-teams"

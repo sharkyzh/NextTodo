@@ -33,6 +33,13 @@ public sealed class AdminController(AdministrationService administration, AdminD
         return NoContent();
     }
 
+    [HttpPost("smtp")]
+    public async Task<IActionResult> Smtp([FromBody] AdminSmtpRequest request, CancellationToken ct)
+    {
+        await administration.SmtpAsync(CurrentUser.RequireId(User), request, ct);
+        return NoContent();
+    }
+
     [HttpPost("review")]
     public async Task<IActionResult> Review([FromBody] ReviewRequest request, CancellationToken ct)
     {

@@ -258,6 +258,15 @@ export interface AdminSnapshot {
   logs: AdminLogEntry[];
   trend: AdminTrendPoint[];
   diagnostics: AdminDiagnostics;
+  smtp: AdminSmtp;
+}
+
+export interface AdminSmtp {
+  host: string | null;
+  port: number;
+  from: string | null;
+  user: string | null;
+  passwordConfigured: boolean;
 }
 
 export interface AdminTestMailRequest {
@@ -266,11 +275,19 @@ export interface AdminTestMailRequest {
 
 export interface AdminActions {
   settings: SiteSettings;
+  smtp: {
+    host: string;
+    port: number;
+    from: string;
+    user?: string;
+    password?: string;
+  };
   review: { ids: string[]; approve: boolean; reason?: string };
   user: { id: string } & (
     | { action: "disable" | "enable" | "logout" | "reset" }
     | { action: "quota"; createLimit: number | null; userMb: number | null }
     | { action: "role"; role: Exclude<AdminRole, "root"> }
+    | { action: "password"; password: string }
   );
   team: { id: string } & (
     | { action: "disable" | "enable" | "revoke" }
