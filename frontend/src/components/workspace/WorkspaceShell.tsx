@@ -1,5 +1,9 @@
 import { SiteNotice } from "@/components/admin/SiteAccess";
 import {
+  pushHistoryState,
+  replaceHistoryState,
+} from "@/components/admin/adminRoutes";
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -71,6 +75,7 @@ import {
   type SavedTaskView,
   type SavedTaskViewPresentation,
 } from "@/lib/savedTaskViews";
+import { AppMain, AppShell } from "@/components/AppShell";
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -704,7 +709,7 @@ export function WorkspaceShell({
       return;
     }
     const { pathname, search } = window.location;
-    window.history.replaceState(null, "", `${pathname}${search}`);
+    replaceHistoryState(null, `${pathname}${search}`);
     setSettingsPageOpen(false);
     setMobileSidebarOpen(false);
   }, []);
@@ -732,11 +737,11 @@ export function WorkspaceShell({
           element: capturedOpener,
           wasDesktop: isDesktopViewportRef.current,
         };
-        window.history.pushState({ nexttodoFromTasks: true }, "", targetHash);
+        pushHistoryState({ nexttodoFromTasks: true }, targetHash);
         setSettingsPageOpen(true);
         setSettingsSection(nextSection);
       } else if (section && window.location.hash !== targetHash) {
-        window.history.replaceState(window.history.state, "", targetHash);
+        replaceHistoryState(window.history.state, targetHash);
         setSettingsSection(section);
       }
       setSettingsFocusSeq((seq) => seq + 1);
@@ -752,7 +757,7 @@ export function WorkspaceShell({
     (section: SettingsSectionId) => {
       const targetHash = getSettingsHash(section);
       if (window.location.hash !== targetHash) {
-        window.history.replaceState(window.history.state, "", targetHash);
+        replaceHistoryState(window.history.state, targetHash);
       }
       setSettingsSection(section);
       if (section === "notifications") {
@@ -2603,10 +2608,7 @@ export function WorkspaceShell({
   }, [settingsPageOpen, isDesktopViewport, getActiveSidebarTrigger]);
 
   return (
-    <div
-      data-glass-canvas="root"
-      className="flex h-screen w-full overflow-hidden bg-background text-foreground"
-    >
+    <AppShell>
       <Sidebar
         user={effectiveUser}
         workspaces={workspaces}
@@ -2697,12 +2699,7 @@ export function WorkspaceShell({
 
       {/* Main Content Pane */}
       <div ref={setWorkspaceContainer} className="relative flex min-w-0 flex-1">
-        <main
-          hidden={settingsPageOpen}
-          className={
-            settingsPageOpen ? undefined : "flex min-w-0 flex-1 flex-col overflow-hidden"
-          }
-        >
+        <AppMain hidden={settingsPageOpen}>
           <SiteNotice userId={user.id} />
           <WorkspaceHeader
             navigation={navigation}
@@ -2847,7 +2844,7 @@ export function WorkspaceShell({
               />
             )}
           </div>
-        </main>
+        </AppMain>
 
         {settingsPageOpen && (
           <SettingsPage
@@ -3174,6 +3171,6 @@ export function WorkspaceShell({
           });
         }}
       />
-    </div>
+    </AppShell>
   );
 }

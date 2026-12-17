@@ -59,6 +59,18 @@ import {
 import { AuthView } from "@/components/auth/AuthView";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 import { SiteContext, SiteNotice, TeamUsage, type SiteAccess } from "@/components/admin/SiteAccess";
+import {
+  ensureHistoryIndex,
+  getHistoryIndex,
+  isAdminPath,
+  isUnmodifiedPrimaryClick,
+  pushHistoryState,
+  replaceHistoryState,
+  SHEET_FROM_LIST_KEY,
+  SHEET_LIST_PATH_KEY,
+  syncHistoryIndex,
+  withHistoryIndex,
+} from "@/components/admin/adminRoutes";
 
 const AdminPage = lazy(() => import("@/components/admin/AdminPage"));
 
@@ -97,6 +109,16 @@ function assignPrefField<K extends keyof SyncedUserPreferences>(
   value: SyncedUserPreferences[K],
 ): void {
   target[key] = value;
+}
+
+function stripSheetOriginState(state: unknown): Record<string, unknown> | null {
+  if (!state || typeof state !== "object" || Array.isArray(state)) {
+    return null;
+  }
+  const next = { ...(state as Record<string, unknown>) };
+  delete next[SHEET_FROM_LIST_KEY];
+  delete next[SHEET_LIST_PATH_KEY];
+  return next;
 }
 
 function readStoredWorkspaceId(): string | null {
@@ -194,6 +216,11 @@ function AppContent() {
   const [creatingStarter, setCreatingStarter] = useState(false);
   const [inviteCodeInput, setInviteCodeInput] = useState("");
   const [joiningStarter, setJoiningStarter] = useState(false);
+  const [locationState, setLocationState] = useState(() => ({
+    pathname: window.location.pathname,
+    search: window.location.search,
+    hash: window.location.hash,
+  }));
 
   const isMountedRef = useRef(true);
   const authSessionGenRef = useRef(0);
@@ -220,16 +247,216 @@ function AppContent() {
   workspacesRef.current = workspaces;
   const activeWorkspaceIdRef = useRef<string | null>(null);
   activeWorkspaceIdRef.current = activeWorkspaceId;
+  const silentRefreshSeqRef = useRef(0);
+  const workspaceStateEpochRef = useRef(0);
+  const currentLocationRef = useRef<{
+    pathname: string;
+    search: string;
+    hash: string;
+    fullPath: string;
+    historyIdx: number;
+  }>({
+    pathname: window.location.pathname,
+    search: window.location.search,
+    hash: window.location.hash,
+    fullPath: `${window.location.pathname}${window.location.search}${window.location.hash}`,
+    historyIdx: getHistoryIndex(window.history.state) ?? 0,
+  });
+  const popstateGuardRef = useRef<((proceed: () => void) => boolean) | null>(null);
+  const pendingHistoryRestoreRef = useRef<{
+    expectedIdx: number | null;
+    expectedUrl: string;
+  } | null>(null);
+  const bypassGuardOnceRef = useRef(false);
+
+  const registerPopstateGuard = useCallback(
+    (guard: ((proceed: () => void) => boolean) | null) => {
+      popstateGuardRef.current = guard;
+    },
+    [],
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       advanceAuthSessionGeneration();
+      silentRefreshSeqRef.current += 1;
       prefAbortControllerRef.current?.abort();
       prefAbortControllerRef.current = null;
     };
   }, []);
+
+  const navigatePath = useCallback(
+    (path: string, replace = false, extraState?: Record<string, unknown>) => {
+      pendingHistoryRestoreRef.current = null;
+      bypassGuardOnceRef.current = false;
+
+      const target = new URL(path, window.location.origin);
+      const nextPathname = target.pathname;
+      const nextSearch = target.search;
+      const nextHash = target.hash;
+      const nextUrl = `${nextPathname}${nextSearch}${nextHash}`;
+      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      let nextIdx: number;
+      if (nextUrl !== currentUrl) {
+        if (replace) {
+          const baseState =
+            extraState !== undefined
+              ? extraState
+              : stripSheetOriginState(window.history.state);
+          nextIdx = replaceHistoryState(baseState, nextUrl);
+        } else {
+          nextIdx = pushHistoryState(extraState ?? null, nextUrl);
+        }
+      } else if (extraState !== undefined) {
+        nextIdx = replaceHistoryState(extraState, nextUrl);
+      } else {
+        nextIdx = ensureHistoryIndex();
+      }
+      currentLocationRef.current = {
+        pathname: nextPathname,
+        search: nextSearch,
+        hash: nextHash,
+        fullPath: nextUrl,
+        historyIdx: nextIdx,
+      };
+      setLocationState((prevLoc) =>
+        prevLoc.pathname === nextPathname &&
+        prevLoc.search === nextSearch &&
+        prevLoc.hash === nextHash
+          ? prevLoc
+          : { pathname: nextPathname, search: nextSearch, hash: nextHash },
+      );
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const initialIdx = ensureHistoryIndex();
+    const initialFullPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    currentLocationRef.current = {
+      pathname: window.location.pathname,
+      search: window.location.search,
+      hash: window.location.hash,
+      fullPath: initialFullPath,
+      historyIdx: initialIdx,
+    };
+
+    const handlePopstate = () => {
+      const targetPathname = window.location.pathname;
+      const targetSearch = window.location.search;
+      const targetHash = window.location.hash;
+      const targetFullPath = `${targetPathname}${targetSearch}${targetHash}`;
+      const targetIdx = getHistoryIndex(window.history.state);
+
+      const pendingRestore = pendingHistoryRestoreRef.current;
+      if (pendingRestore) {
+        pendingHistoryRestoreRef.current = null;
+        const matchesRestore =
+          pendingRestore.expectedUrl === targetFullPath &&
+          (pendingRestore.expectedIdx === null ||
+            targetIdx === pendingRestore.expectedIdx);
+        if (matchesRestore) {
+          const restoredIdx =
+            targetIdx ?? pendingRestore.expectedIdx ?? ensureHistoryIndex();
+          syncHistoryIndex(restoredIdx);
+          currentLocationRef.current = {
+            pathname: targetPathname,
+            search: targetSearch,
+            hash: targetHash,
+            fullPath: targetFullPath,
+            historyIdx: restoredIdx,
+          };
+          setLocationState((prevLoc) =>
+            prevLoc.pathname === targetPathname &&
+            prevLoc.search === targetSearch &&
+            prevLoc.hash === targetHash
+              ? prevLoc
+              : {
+                  pathname: targetPathname,
+                  search: targetSearch,
+                  hash: targetHash,
+                },
+          );
+          return;
+        }
+      }
+
+      const prev = currentLocationRef.current;
+      const bypass = bypassGuardOnceRef.current;
+      bypassGuardOnceRef.current = false;
+
+      const routeChanged =
+        targetPathname !== prev.pathname || targetSearch !== prev.search;
+      const guard = popstateGuardRef.current;
+
+      if (!bypass && routeChanged && guard) {
+        const delta = targetIdx !== null ? prev.historyIdx - targetIdx : 0;
+        const proceed = () => {
+          if (delta !== 0) {
+            bypassGuardOnceRef.current = true;
+            window.history.go(-delta);
+          } else {
+            navigatePath(targetFullPath);
+          }
+        };
+
+        if (guard(proceed)) {
+          if (delta !== 0) {
+            pendingHistoryRestoreRef.current = {
+              expectedIdx: prev.historyIdx,
+              expectedUrl: prev.fullPath,
+            };
+            window.history.go(delta);
+          } else {
+            window.history.pushState(
+              withHistoryIndex(null, prev.historyIdx),
+              "",
+              prev.fullPath,
+            );
+            syncHistoryIndex(prev.historyIdx);
+          }
+          setLocationState((prevLoc) =>
+            prevLoc.pathname === prev.pathname &&
+            prevLoc.search === prev.search &&
+            prevLoc.hash === prev.hash
+              ? prevLoc
+              : {
+                  pathname: prev.pathname,
+                  search: prev.search,
+                  hash: prev.hash,
+                },
+          );
+          return;
+        }
+      }
+
+      const resolvedIdx = targetIdx ?? ensureHistoryIndex();
+      syncHistoryIndex(resolvedIdx);
+      currentLocationRef.current = {
+        pathname: targetPathname,
+        search: targetSearch,
+        hash: targetHash,
+        fullPath: targetFullPath,
+        historyIdx: resolvedIdx,
+      };
+      setLocationState((prevLoc) =>
+        prevLoc.pathname === targetPathname &&
+        prevLoc.search === targetSearch &&
+        prevLoc.hash === targetHash
+          ? prevLoc
+          : {
+              pathname: targetPathname,
+              search: targetSearch,
+              hash: targetHash,
+            },
+      );
+    };
+
+    window.addEventListener("popstate", handlePopstate);
+    return () => window.removeEventListener("popstate", handlePopstate);
+  }, [navigatePath]);
 
   const waitForPendingAccountCookieWrites = useCallback(async () => {
     while (inFlightAccountCookieWritesRef.current.size > 0) {
@@ -275,6 +502,8 @@ function AppContent() {
 
   const abortPendingPreferenceSync = useCallback(() => {
     authSessionGenRef.current = advanceAuthSessionGeneration();
+    silentRefreshSeqRef.current += 1;
+    workspaceStateEpochRef.current += 1;
     desiredPrefsRef.current = null;
     dirtyPrefKeysRef.current.clear();
     prefEditSeqRef.current = createZeroPrefEditSeqs();
@@ -293,8 +522,13 @@ function AppContent() {
       userRef.current = null;
       setUser(null);
       setSite({});
+      workspacesRef.current = [];
       setWorkspaces([]);
+      activeWorkspaceIdRef.current = null;
       setActiveWorkspaceId(null);
+      setInviteCodeInput("");
+      setCreatingStarter(false);
+      setJoiningStarter(false);
       setSessionExpired(expired);
     },
     [abortPendingPreferenceSync],
@@ -303,6 +537,9 @@ function AppContent() {
   const applyAuth = useCallback(
     (auth: AuthResponse) => {
       abortPendingPreferenceSync();
+      setInviteCodeInput("");
+      setCreatingStarter(false);
+      setJoiningStarter(false);
       const confirmed = extractUserPreferences(auth.user);
       confirmedPrefsRef.current = confirmed;
       desiredPrefsRef.current = { ...confirmed };
@@ -312,6 +549,7 @@ function AppContent() {
       setUser(normalizedUser);
       const { adminRole, createLimit, createdCount, announcement, popup } = auth;
       setSite({ adminRole, createLimit, createdCount, announcement, popup });
+      workspacesRef.current = auth.workspaces;
       setWorkspaces(auth.workspaces);
       setSessionExpired(false);
 
@@ -328,6 +566,7 @@ function AppContent() {
       const storedId = readStoredWorkspaceId();
       const matched = auth.workspaces.find((w) => w.id === storedId);
       const chosen = matched ?? auth.workspaces[0] ?? null;
+      activeWorkspaceIdRef.current = chosen ? chosen.id : null;
       setActiveWorkspaceId(chosen ? chosen.id : null);
       if (chosen) {
         writeStoredWorkspaceId(chosen.id);
@@ -337,6 +576,70 @@ function AppContent() {
     },
     [abortPendingPreferenceSync, setLocale, hydrateTheme],
   );
+
+  const refreshMeSilently = useCallback(async () => {
+    if (!userRef.current || loggingOutRef.current) return;
+    const sessionGen = authSessionGenRef.current;
+    const expectedUserId = userRef.current.id;
+    const seq = ++silentRefreshSeqRef.current;
+    const wsEpoch = workspaceStateEpochRef.current;
+    try {
+      const me = await api.auth.me();
+      if (
+        !isMountedRef.current ||
+        loggingOutRef.current ||
+        authSessionGenRef.current !== sessionGen ||
+        silentRefreshSeqRef.current !== seq ||
+        userRef.current?.id !== expectedUserId
+      ) {
+        return;
+      }
+      if (me.user.id !== expectedUserId) {
+        applyAuth(me);
+        return;
+      }
+      const workspacesStale = workspaceStateEpochRef.current !== wsEpoch;
+      const { adminRole, createLimit, createdCount, announcement, popup } = me;
+      setSite((current) => ({
+        adminRole,
+        createLimit,
+        createdCount: workspacesStale ? current.createdCount : createdCount,
+        announcement,
+        popup,
+      }));
+      if (workspacesStale) {
+        return;
+      }
+      workspacesRef.current = me.workspaces;
+      setWorkspaces(me.workspaces);
+      const currentId = activeWorkspaceIdRef.current;
+      if (me.workspaces.length === 0) {
+        activeWorkspaceIdRef.current = null;
+        setActiveWorkspaceId(null);
+        clearStoredWorkspaceId();
+      } else if (!currentId || !me.workspaces.some((w) => w.id === currentId)) {
+        const storedId = readStoredWorkspaceId();
+        const chosen =
+          me.workspaces.find((w) => w.id === storedId) ?? me.workspaces[0];
+        activeWorkspaceIdRef.current = chosen.id;
+        setActiveWorkspaceId(chosen.id);
+        writeStoredWorkspaceId(chosen.id);
+      }
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.status === 401 &&
+        isMountedRef.current &&
+        !loggingOutRef.current &&
+        authSessionGenRef.current === sessionGen &&
+        silentRefreshSeqRef.current === seq &&
+        userRef.current?.id === expectedUserId
+      ) {
+        clearAuthSession(true);
+      }
+      // Keep current workspace state on other transient refresh failures
+    }
+  }, [applyAuth, clearAuthSession]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -809,19 +1112,24 @@ function AppContent() {
   }, []);
 
   const handleWorkspaceUpdated = useCallback((updated: WorkspaceSummaryDto) => {
-    setWorkspaces((prev) =>
-      prev.map((w) => (w.id === updated.id ? updated : w)),
+    workspaceStateEpochRef.current += 1;
+    const nextList = workspacesRef.current.map((w) =>
+      w.id === updated.id ? updated : w,
     );
+    workspacesRef.current = nextList;
+    setWorkspaces(nextList);
   }, []);
 
   const handleWorkspaceCreatedOrJoined = useCallback(
     (ws: WorkspaceSummaryDto) => {
-      setWorkspaces((prev) => {
-        const exists = prev.some((item) => item.id === ws.id);
-        return exists
-          ? prev.map((item) => (item.id === ws.id ? ws : item))
-          : [...prev, ws];
-      });
+      workspaceStateEpochRef.current += 1;
+      const exists = workspacesRef.current.some((item) => item.id === ws.id);
+      const nextList = exists
+        ? workspacesRef.current.map((item) => (item.id === ws.id ? ws : item))
+        : [...workspacesRef.current, ws];
+      workspacesRef.current = nextList;
+      setWorkspaces(nextList);
+      activeWorkspaceIdRef.current = ws.id;
       setActiveWorkspaceId(ws.id);
       writeStoredWorkspaceId(ws.id);
     },
@@ -829,9 +1137,12 @@ function AppContent() {
   );
 
   const handleLeftWorkspace = useCallback((leftId: string) => {
+    workspaceStateEpochRef.current += 1;
     const remaining = workspacesRef.current.filter((w) => w.id !== leftId);
     const next = remaining[0] ?? null;
+    workspacesRef.current = remaining;
     setWorkspaces(remaining);
+    activeWorkspaceIdRef.current = next ? next.id : null;
     setActiveWorkspaceId(next ? next.id : null);
     if (next) {
       writeStoredWorkspaceId(next.id);
@@ -841,11 +1152,26 @@ function AppContent() {
   }, []);
 
   const handleRefreshWorkspaces = useCallback(async () => {
+    if (!userRef.current || loggingOutRef.current) return;
+    const sessionGen = authSessionGenRef.current;
+    const expectedUserId = userRef.current.id;
+    const wsEpoch = ++workspaceStateEpochRef.current;
     try {
       const res = await api.workspaces.list();
+      if (
+        !isMountedRef.current ||
+        loggingOutRef.current ||
+        authSessionGenRef.current !== sessionGen ||
+        userRef.current?.id !== expectedUserId ||
+        workspaceStateEpochRef.current !== wsEpoch
+      ) {
+        return;
+      }
       const nextList = res.items;
+      workspacesRef.current = nextList;
       setWorkspaces(nextList);
       if (nextList.length === 0) {
+        activeWorkspaceIdRef.current = null;
         setActiveWorkspaceId(null);
         clearStoredWorkspaceId();
         return;
@@ -853,6 +1179,7 @@ function AppContent() {
       const currentId = activeWorkspaceIdRef.current;
       if (!currentId || !nextList.some((w) => w.id === currentId)) {
         const fallbackId = nextList[0].id;
+        activeWorkspaceIdRef.current = fallbackId;
         setActiveWorkspaceId(fallbackId);
         writeStoredWorkspaceId(fallbackId);
       }
@@ -921,6 +1248,9 @@ function AppContent() {
   ]);
 
   const handleCreateStarterWorkspace = async () => {
+    if (!userRef.current || loggingOutRef.current || creatingStarter) return;
+    const sessionGen = authSessionGenRef.current;
+    const expectedUserId = userRef.current.id;
     setCreatingStarter(true);
     try {
       const trimmedDisplayName = user?.displayName?.trim();
@@ -933,26 +1263,65 @@ function AppContent() {
       const created = await api.workspaces.create({
         name: starterName,
       });
-      teamCreated();
+      if (
+        !isMountedRef.current ||
+        loggingOutRef.current ||
+        authSessionGenRef.current !== sessionGen ||
+        userRef.current?.id !== expectedUserId
+      ) {
+        return;
+      }
+      teamCreated(created.id);
       handleWorkspaceCreatedOrJoined(created);
     } catch (err) {
+      if (
+        !isMountedRef.current ||
+        loggingOutRef.current ||
+        authSessionGenRef.current !== sessionGen ||
+        userRef.current?.id !== expectedUserId
+      ) {
+        return;
+      }
       pushToast({
         title: t("app.createWorkspaceError"),
         description: getErrorMessage(err),
         tone: "error",
       });
     } finally {
-      setCreatingStarter(false);
+      if (
+        isMountedRef.current &&
+        authSessionGenRef.current === sessionGen &&
+        userRef.current?.id === expectedUserId
+      ) {
+        setCreatingStarter(false);
+      }
     }
   };
 
   const handleJoinStarterWorkspace = async (e: FormEvent) => {
     e.preventDefault();
     const code = inviteCodeInput.trim().toUpperCase();
-    if (code.length < 4 || joiningStarter) return;
+    if (
+      !userRef.current ||
+      loggingOutRef.current ||
+      code.length < 4 ||
+      joiningStarter
+    ) {
+      return;
+    }
+    const sessionGen = authSessionGenRef.current;
+    const expectedUserId = userRef.current.id;
     setJoiningStarter(true);
     try {
       const joined = await api.workspaces.join({ inviteCode: code });
+      if (
+        !isMountedRef.current ||
+        loggingOutRef.current ||
+        authSessionGenRef.current !== sessionGen ||
+        userRef.current?.id !== expectedUserId
+      ) {
+        return;
+      }
       setInviteCodeInput("");
       handleWorkspaceCreatedOrJoined(joined);
       pushToast({
@@ -960,19 +1329,52 @@ function AppContent() {
         tone: "success",
       });
     } catch (err) {
+      if (
+        !isMountedRef.current ||
+        loggingOutRef.current ||
+        authSessionGenRef.current !== sessionGen ||
+        userRef.current?.id !== expectedUserId
+      ) {
+        return;
+      }
       pushToast({
         title: t("app.joinWorkspaceError"),
         description: getErrorMessage(err),
         tone: "error",
       });
     } finally {
-      setJoiningStarter(false);
+      if (
+        isMountedRef.current &&
+        authSessionGenRef.current === sessionGen &&
+        userRef.current?.id === expectedUserId
+      ) {
+        setJoiningStarter(false);
+      }
     }
   };
 
-  function teamCreated() {
+  function teamCreated(workspaceId?: string) {
+    workspaceStateEpochRef.current += 1;
+    if (
+      workspaceId &&
+      workspacesRef.current.some((item) => item.id === workspaceId)
+    ) {
+      return;
+    }
     setSite((current) => ({ ...current, createdCount: (current.createdCount ?? 0) + 1 }));
   }
+
+  const admin = Boolean(site.adminRole && site.adminRole !== "none");
+  const isInAdminRoute = Boolean(user && admin && isAdminPath(locationState.pathname));
+  const wasInAdminRouteRef = useRef(false);
+
+  useEffect(() => {
+    const wasInAdmin = wasInAdminRouteRef.current;
+    wasInAdminRouteRef.current = isInAdminRoute;
+    if (wasInAdmin && !isInAdminRoute && user && !loggingOutRef.current) {
+      void refreshMeSilently();
+    }
+  }, [isInAdminRoute, user, refreshMeSilently]);
 
   if (bootstrapping) {
     return (
@@ -1001,11 +1403,21 @@ function AppContent() {
     );
   }
 
-  const admin = site.adminRole && site.adminRole !== "none";
-  if (admin && /^\/admin\/?$/.test(window.location.pathname)) {
+  if (isInAdminRoute) {
     return (
       <Suspense fallback={<p role="status" className="p-6">{t("app.loading")}</p>}>
-        <AdminPage user={user} onLogout={() => void handleLogout()} />
+        <AdminPage
+          key={user.id}
+          user={user}
+          workspaces={workspaces}
+          pathname={locationState.pathname}
+          search={locationState.search}
+          onNavigatePath={navigatePath}
+          onRegisterPopstateGuard={registerPopstateGuard}
+          onSelectWorkspace={handleSelectWorkspace}
+          onUpdatePreferences={handleUpdatePreferences}
+          onLogout={() => void handleLogout()}
+        />
       </Suspense>
     );
   }
@@ -1069,7 +1481,20 @@ function AppContent() {
           <SiteContext.Provider value={site}>
             <SiteNotice userId={user.id} />
           </SiteContext.Provider>
-          {admin && <a href="/admin" className="mb-3 block text-sm text-primary">{t("admin.title")}</a>}
+          {admin && (
+            <a
+              href="/admin"
+              onClick={(event) => {
+                if (isUnmodifiedPrimaryClick(event)) {
+                  event.preventDefault();
+                  navigatePath("/admin");
+                }
+              }}
+              className="mb-3 block text-sm text-primary hover:underline"
+            >
+              {t("admin.title")}
+            </a>
+          )}
           <h1 className="text-base font-semibold text-foreground">
             {t("app.noWorkspacesTitle")}
           </h1>
@@ -1148,9 +1573,9 @@ function AppContent() {
   }
 
   return (
-    <SiteContext.Provider value={{ ...site, teamCreated }}>
+    <SiteContext.Provider value={{ ...site, teamCreated, navigatePath }}>
     <WorkspaceShell
-      key={activeWorkspace.id}
+      key={`${user.id}:${activeWorkspace.id}`}
       user={user}
       workspaces={workspaces}
       activeWorkspace={activeWorkspace}

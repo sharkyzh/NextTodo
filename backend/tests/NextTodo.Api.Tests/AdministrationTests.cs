@@ -3,7 +3,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Api.Infrastructure;
 using NextTodo.Application.Accounts;
@@ -269,16 +271,284 @@ public sealed class AdministrationTests
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/workspaces")).StatusCode);
     }
 
-    private sealed class Mailbox : IAdminMail
+    [Fact]
+    public async Task Dashboard_AggregatesThirtyUtcDaysInSql_AndReportsUntruncatedTotals()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2024, 3, 1, 12, 34, 56, TimeSpan.Zero));
+        var now = clock.GetUtcNow().UtcDateTime;
+        var today = now.Date;
+        var commands = new List<string>();
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
+        await using var host = factory.WithWebHostBuilder(web => web.ConfigureTestServices(services =>
+            services.ConfigureDbContext<NextTodoDbContext>(options =>
+                options.LogTo(commands.Add, [RelationalEventId.CommandExecuted]))));
+        var (root, account) = await BootstrapAsync(host);
+        var team = Assert.Single(account.Workspaces);
+        using var scope = host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        // Keep the WAL and shared-memory files open while comparing their sizes.
+        await db.Database.OpenConnectionAsync();
+        (await db.Users.SingleAsync(u => u.Id == account.User.Id)).AvatarColor = "#14B8A6";
+        foreach (var at in new[] { today.AddDays(-30), today.AddDays(-29), today.AddDays(-1),
+                     today.AddTicks(-1), today, today.AddDays(1) })
+            db.Tasks.Add(new TodoTask
+            {
+                WorkspaceId = team.Id, CreatedByUserId = account.User.Id, Title = "Trend", CreatedAt = at, UpdatedAt = at
+            });
+        db.AdminEvents.AddRange(Enumerable.Range(1, 501).Select(i => new AdminEvent
+        {
+            ActorId = account.User.Id, At = now.AddMinutes(-i), Action = "settings", Target = "NextTodo"
+        }));
+        await db.SaveChangesAsync();
+        commands.Clear();
+
+        var snapshot = await DashboardAsync(root);
+        Assert.Equal("#14B8A6", Assert.Single(snapshot.GetProperty("users").EnumerateArray()).GetProperty("avatarColor").GetString());
+        Assert.Equal(500, snapshot.GetProperty("logs").GetArrayLength());
+        var diagnostics = snapshot.GetProperty("diagnostics");
+        Assert.Equal(501, diagnostics.GetProperty("totalLogsCount").GetInt32());
+        Assert.Equal(now, diagnostics.GetProperty("generatedAt").GetDateTime());
+        Assert.Equal(DateTimeKind.Utc, diagnostics.GetProperty("generatedAt").GetDateTime().Kind);
+        Assert.Equal(0L, diagnostics.GetProperty("uptimeSeconds").GetInt64());
+        Assert.Equal(new FileInfo(factory.DatabasePath).Length, diagnostics.GetProperty("databaseBytes").GetInt64());
+        var walBytes = new FileInfo(factory.DatabasePath + "-wal").Length + new FileInfo(factory.DatabasePath + "-shm").Length;
+        Assert.Equal(walBytes, diagnostics.GetProperty("databaseWalBytes").GetInt64());
+
+        var trend = snapshot.GetProperty("trend").EnumerateArray().ToArray();
+        Assert.Equal(30, trend.Length);
+        Assert.Equal("2024-02-01", trend[0].GetProperty("date").GetString());
+        Assert.Equal("2024-03-01", trend[^1].GetProperty("date").GetString());
+        Assert.Equal(new[] { 1 }.Concat(Enumerable.Repeat(0, 27)).Concat([2, 1]),
+            trend.Select(point => point.GetProperty("tasks").GetInt32()));
+        Assert.Contains(commands, sql => sql.Contains("FROM \"Tasks\"") && sql.Contains("\"CreatedAt\"")
+            && sql.Contains("GROUP BY") && sql.Contains("COUNT("));
+    }
+
+    [Fact]
+    public async Task Dashboard_InMemorySqliteReportsZeroDatabaseAndWalBytes()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var factory = new TestWebApplicationFactory();
+        await using var host = factory.WithWebHostBuilder(web => web.ConfigureTestServices(services =>
+            services.ConfigureDbContext<NextTodoDbContext>(options => options.UseSqlite(connection))));
+        var (root, _) = await BootstrapAsync(host);
+
+        var diagnostics = (await DashboardAsync(root)).GetProperty("diagnostics");
+        Assert.Equal(0L, diagnostics.GetProperty("databaseBytes").GetInt64());
+        Assert.Equal(0L, diagnostics.GetProperty("databaseWalBytes").GetInt64());
+    }
+
+    [Fact]
+    public async Task Dashboard_ReturnsLatestFiftyInviteUsesPerTeamById_WithoutLeakingCodes()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, account) = await BootstrapAsync(factory);
+        var first = Assert.Single(account.Workspaces);
+        var second = await TestApiClient.ReadJsonAsync<WorkspaceSummaryDto>(
+            await root.PostJsonAsync("/api/workspaces", new { name = "Second" }));
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        var start = new DateTime(2024, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        // Deliberately order timestamps opposite to the insertion ids.
+        db.InviteUses.AddRange(Enumerable.Range(1, 52).Select(id => new InviteUse
+        {
+            Id = id, WorkspaceId = first.Id, UserId = account.User.Id, At = start.AddMinutes(-id)
+        }));
+        db.InviteUses.Add(new InviteUse { Id = 53, WorkspaceId = second.Id, UserId = account.User.Id, At = start });
+        await db.SaveChangesAsync();
+
+        var snapshot = await DashboardAsync(root);
+        Assert.DoesNotContain(first.InviteCode!, snapshot.GetRawText());
+        Assert.DoesNotContain(second.InviteCode!, snapshot.GetRawText());
+        var teams = snapshot.GetProperty("teams").EnumerateArray().ToDictionary(t => t.GetProperty("id").GetGuid());
+        var history = teams[first.Id].GetProperty("inviteHistory").EnumerateArray();
+        Assert.Equal(Enumerable.Range(0, 50).Select(i => start.AddMinutes(i - 52)),
+            history.Select(entry => entry.GetProperty("at").GetDateTime()));
+        var other = Assert.Single(teams[second.Id].GetProperty("inviteHistory").EnumerateArray());
+        Assert.Equal(account.User.Id, other.GetProperty("userId").GetGuid());
+        Assert.Equal(start, other.GetProperty("at").GetDateTime());
+    }
+
+    [Fact]
+    public async Task Settings_AuditUsesReadableRegistrationModeNames()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, _) = await BootstrapAsync(factory);
+        await SetAsync(root, "settings", Open with { RegistrationMode = RegistrationMode.InviteOnly });
+        await SetAsync(root, "settings", Open with { RegistrationMode = RegistrationMode.Disabled });
+
+        var logs = (await DashboardAsync(root)).GetProperty("logs").EnumerateArray()
+            .Where(e => e.GetProperty("action").GetString() == "settings").ToArray();
+        Assert.Contains("RegistrationMode open → invite_only", logs[1].GetProperty("detail").GetString());
+        Assert.Contains("RegistrationMode invite_only → disabled", logs[0].GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task Settings_AuditQuotesNoticeTextWithoutChangingRegistrationModeFormat()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, _) = await BootstrapAsync(factory);
+        await SetAsync(root, "settings", Open with { LoginNotice = "true", Popup = "null" });
+        await SetAsync(root, "settings", Open with
+        {
+            RegistrationMode = RegistrationMode.InviteOnly,
+            LoginNotice = "登录 \"提示\"\r\n下一行",
+            Banner = "公告 · 维护 → true",
+            Popup = "路径\\文件\nnull"
+        });
+
+        var detail = (await DashboardAsync(root)).GetProperty("logs")[0].GetProperty("detail").GetString();
+        Assert.Contains("RegistrationMode open → invite_only", detail);
+        Assert.Contains("LoginNotice \"true\" → \"登录 \\\"提示\\\"\\r\\n下一行\"", detail);
+        Assert.Contains("Banner \"\" → \"公告 · 维护 → true\"", detail);
+        Assert.Contains("Popup \"null\" → \"路径\\\\文件\\nnull\"", detail);
+    }
+
+    private sealed class Mailbox(bool sent = true, Action? onSend = null) : IAdminMail
     {
         public bool Configured => true;
-        public List<(string Address, string Body)> Messages { get; } = [];
+        public List<(string Address, string Subject, string Body)> Messages { get; } = [];
 
         public Task<bool> SendAsync(string address, string subject, string message, CancellationToken ct)
         {
-            Messages.Add((address, message));
-            return Task.FromResult(true);
+            onSend?.Invoke();
+            Messages.Add((address, subject, message));
+            return Task.FromResult(sent);
         }
+    }
+
+    [Theory]
+    [InlineData("en", "NextTodo SMTP test", "This is a test email from NextTodo Administration. Your SMTP settings are working.")]
+    [InlineData("zh-CN", "NextTodo 邮件服务测试", "这是一封来自 NextTodo 系统管理的测试邮件，说明当前 SMTP 配置工作正常。")]
+    public async Task TestMail_RootSendsLocalizedMailOutsideWriteTransaction_AndAuditsRecipient(
+        string locale, string subject, string body)
+    {
+        await using var factory = new TestWebApplicationFactory();
+        await using var probe = new SqliteConnection($"Data Source={factory.DatabasePath}") { DefaultTimeout = 1 };
+        var mailbox = new Mailbox(onSend: () =>
+        {
+            // Another connection must be able to acquire the write lock during SMTP delivery.
+            using var write = probe.BeginTransaction(deferred: false);
+        });
+        await using var host = factory.WithWebHostBuilder(web =>
+            web.ConfigureTestServices(services => services.AddSingleton<IAdminMail>(mailbox)));
+        var (root, account) = await BootstrapAsync(host);
+        using var preferences = await root.PatchJsonAsync("/api/auth/me/preferences", new { locale });
+        preferences.EnsureSuccessStatusCode();
+        await probe.OpenAsync();
+
+        const string recipient = "Ops+test@example.test";
+        await SetAsync(root, "test-mail", new { to = $"  {recipient}  " });
+        Assert.Equal((recipient, subject, body), Assert.Single(mailbox.Messages));
+        var log = Assert.Single((await DashboardAsync(root)).GetProperty("logs").EnumerateArray());
+        Assert.Equal(account.User.Id, log.GetProperty("actorId").GetGuid());
+        Assert.Equal("mail.test", log.GetProperty("action").GetString());
+        Assert.Equal(recipient, log.GetProperty("target").GetString());
+        Assert.Equal("", log.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task TestMail_DeliveryFailureCommitsAuditBeforeReturningConflict()
+    {
+        var mailbox = new Mailbox(sent: false);
+        await using var factory = new TestWebApplicationFactory();
+        await using var host = factory.WithWebHostBuilder(web =>
+            web.ConfigureTestServices(services => services.AddSingleton<IAdminMail>(mailbox)));
+        var (root, account) = await BootstrapAsync(host);
+        const string recipient = "ops@example.test";
+        await ErrorAsync(await root.PostJsonAsync("/api/admin/test-mail", new { to = recipient }),
+            HttpStatusCode.Conflict, "MAIL_UNAVAILABLE");
+        Assert.Equal(recipient, Assert.Single(mailbox.Messages).Address);
+        var log = Assert.Single((await DashboardAsync(root)).GetProperty("logs").EnumerateArray());
+        Assert.Equal(account.User.Id, log.GetProperty("actorId").GetGuid());
+        Assert.Equal("mail.failed", log.GetProperty("action").GetString());
+        Assert.Equal(recipient, log.GetProperty("target").GetString());
+        Assert.Equal("test", log.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task TestMail_ValidatesOneAddressBeforeCheckingSmtpConfiguration()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, _) = await BootstrapAsync(factory);
+        const string route = "/api/admin/test-mail";
+        await ErrorAsync(await root.PostJsonAsync(route, new { }), HttpStatusCode.BadRequest, "INVALID_REQUEST");
+        foreach (var to in new[] { null, "", "   ", "admin", "a@b.com,c@d.com", "a@b.com;c@d.com",
+                     "a@b.com\r\nBcc:x@y.com", "a@b.com\n", "a\tb@c.com", "Name <a@b.com>", new string('a', 249) + "@b.com" })
+            await ErrorAsync(await root.PostJsonAsync(route, new { to }), HttpStatusCode.BadRequest, "INVALID_REQUEST");
+
+        await ErrorAsync(await root.PostJsonAsync(route, new { to = "ops@example.test" }),
+            HttpStatusCode.Conflict, "MAIL_UNAVAILABLE");
+        Assert.Empty((await DashboardAsync(root)).GetProperty("logs").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task TestMail_RequiresAuthenticationCsrfAndRootBeforeValidationOrDelivery()
+    {
+        var mailbox = new Mailbox();
+        await using var factory = new TestWebApplicationFactory();
+        await using var host = factory.WithWebHostBuilder(web =>
+            web.ConfigureTestServices(services => services.AddSingleton<IAdminMail>(mailbox)));
+        var (root, _) = await BootstrapAsync(host);
+        var client = new TestApiClient(host.CreateClient());
+        const string route = "/api/admin/test-mail";
+        var request = new { to = "ops@example.test" };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostJsonAsync(route, request)).StatusCode);
+        await ErrorAsync(await root.PostJsonAsync(route, request, includeCsrf: false),
+            HttpStatusCode.Forbidden, "CSRF_HEADER_MISSING");
+
+        var user = (await client.RegisterAsync("member@example.test", Password, "Member")).User;
+        await ErrorAsync(await client.PostJsonAsync(route, request), HttpStatusCode.Forbidden, "ADMIN_REQUIRED");
+        foreach (var role in new[] { "auditor", "operator" })
+        {
+            await SetAsync(root, "user", new { id = user.Id, action = "role", role });
+            await client.LoginAsync(user.Email, Password);
+            await ErrorAsync(await client.PostJsonAsync(route, request), HttpStatusCode.Forbidden, "ADMIN_REQUIRED");
+            await ErrorAsync(await client.PostJsonAsync(route, new { to = "admin" }),
+                HttpStatusCode.Forbidden, "ADMIN_REQUIRED");
+        }
+        Assert.Empty(mailbox.Messages);
+        Assert.DoesNotContain((await DashboardAsync(root)).GetProperty("logs").EnumerateArray(),
+            e => e.GetProperty("action").GetString() is "mail.test" or "mail.failed");
+    }
+
+    [Fact]
+    public async Task PasswordReset_DeliveryFailureRevokesCodeAndAuditsFailureWithoutExposingCode()
+    {
+        var mailbox = new Mailbox(sent: false);
+        await using var factory = new TestWebApplicationFactory();
+        await using var host = factory.WithWebHostBuilder(web =>
+            web.ConfigureTestServices(services => services.AddSingleton<IAdminMail>(mailbox)));
+        var (root, account) = await BootstrapAsync(host);
+        var client = new TestApiClient(host.CreateClient());
+        var user = (await client.RegisterAsync("reset@example.test", Password, "Member")).User;
+
+        await ErrorAsync(await root.PostJsonAsync("/api/admin/user", new { id = user.Id, action = "reset" }),
+            HttpStatusCode.Conflict, "MAIL_UNAVAILABLE");
+        var message = Assert.Single(mailbox.Messages);
+        Assert.Equal(user.Email, message.Address);
+        var code = Regex.Match(message.Body, "[A-Fa-f0-9]{32}").Value;
+        Assert.Equal(32, code.Length);
+
+        using var scope = host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        var persisted = await db.Users.SingleAsync(u => u.Id == user.Id);
+        Assert.Null(persisted.ResetHash);
+        Assert.Null(persisted.ResetExpiresAt);
+        var anonymous = new TestApiClient(host.CreateClient());
+        var reset = new { email = user.Email, code, password = Password + "new" };
+        await ErrorAsync(await anonymous.PostJsonAsync("/api/auth/reset", reset), HttpStatusCode.BadRequest, "INVALID_REQUEST");
+
+        var dashboard = await DashboardAsync(root);
+        Assert.DoesNotContain(code, dashboard.GetRawText());
+        var logs = dashboard.GetProperty("logs").EnumerateArray();
+        Assert.Contains(logs, e => e.GetProperty("action").GetString() == "user.reset"
+            && e.GetProperty("target").GetString() == user.Id.ToString());
+        var failure = Assert.Single(logs, e => e.GetProperty("action").GetString() == "mail.failed");
+        Assert.Equal(account.User.Id, failure.GetProperty("actorId").GetGuid());
+        Assert.Equal(user.Id.ToString(), failure.GetProperty("target").GetString());
+        Assert.Equal("reset", failure.GetProperty("detail").GetString());
     }
 
     [Fact]

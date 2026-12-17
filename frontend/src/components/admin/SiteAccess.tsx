@@ -1,11 +1,16 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { AuthResponse } from "@contracts/api";
 import { useI18n } from "@/lib/i18n";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 
 export type SiteAccess = Omit<AuthResponse, "user" | "workspaces">;
-export const SiteContext = createContext<SiteAccess & { teamCreated?: () => void }>({});
+export const SiteContext = createContext<
+  SiteAccess & {
+    teamCreated?: (workspaceId?: string) => void;
+    navigatePath?: (path: string, replace?: boolean, state?: Record<string, unknown>) => void;
+  }
+>({});
 
 export function useSiteAccess() {
   const site = useContext(SiteContext);
@@ -38,6 +43,17 @@ export function SiteNotice({ userId }: { userId: string }) {
     try { return localStorage.getItem(key) !== popup; }
     catch { return true; }
   });
+  useEffect(() => {
+    if (!popup) {
+      setOpen(false);
+      return;
+    }
+    try {
+      setOpen(localStorage.getItem(key) !== popup);
+    } catch {
+      setOpen(true);
+    }
+  }, [key, popup]);
   function dismiss() {
     setOpen(false);
     try { if (popup) localStorage.setItem(key, popup); }

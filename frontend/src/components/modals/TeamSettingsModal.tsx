@@ -293,7 +293,7 @@ export function TeamSettingsModal({
     setBusyKey("create");
     try {
       const created = await api.workspaces.create({ name: trimmed });
-      teamCreated?.();
+      teamCreated?.(created.id);
       onWorkspaceCreatedOrJoined(created);
       pushToast({
         title: t("teamModal.createdWorkspace", { name: created.name }),

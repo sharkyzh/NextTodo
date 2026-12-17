@@ -189,6 +189,7 @@ export interface AdminUser {
   id: string;
   email: string;
   displayName: string;
+  avatarColor?: string;
   status: "pending" | "active" | "rejected" | "disabled";
   role: AdminRole;
   createdAt: string;
@@ -221,22 +222,45 @@ export interface AdminTeam {
   inviteHistory: { userId: string; at: string }[];
 }
 
+export interface AdminLogEntry {
+  at: string;
+  actorId: string;
+  action: string;
+  target: string;
+  detail: string;
+}
+
+export interface AdminTrendPoint {
+  date: string;
+  users: number;
+  tasks: number;
+}
+
+export interface AdminDiagnostics {
+  version: string;
+  schemaVersion: number;
+  uptimeSeconds: number;
+  databaseBytes: number;
+  databaseWalBytes?: number;
+  attachmentBytes: number;
+  mailConfigured: boolean;
+  lastBackupAt: string | null;
+  healthy: boolean;
+  generatedAt?: string;
+  totalLogsCount?: number;
+}
+
 export interface AdminSnapshot {
   settings: SiteSettings;
   users: AdminUser[];
   teams: AdminTeam[];
-  logs: { at: string; actorId: string; action: string; target: string; detail: string }[];
-  trend: { date: string; users: number; tasks: number }[];
-  diagnostics: {
-    version: string;
-    schemaVersion: number;
-    uptimeSeconds: number;
-    databaseBytes: number;
-    attachmentBytes: number;
-    mailConfigured: boolean;
-    lastBackupAt: string | null;
-    healthy: boolean;
-  };
+  logs: AdminLogEntry[];
+  trend: AdminTrendPoint[];
+  diagnostics: AdminDiagnostics;
+}
+
+export interface AdminTestMailRequest {
+  to: string;
 }
 
 export interface AdminActions {

@@ -1,5 +1,9 @@
+using System.ComponentModel.DataAnnotations;
+using System.Net.Mail;
 using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using NextTodo.Application.Accounts;
 using NextTodo.Application.Common;
@@ -14,17 +18,29 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
     SiteDefaults defaults, SitePolicy policy, InviteCodeGenerator codes, IAccountPasswordHasher hasher,
     IAdminMail mail, TimeProvider clock)
 {
+    private static readonly EmailAddressAttribute EmailValidator = new();
+    private static readonly JsonSerializerOptions AuditJson = new()
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) }
+    };
+    private static readonly JsonSerializerOptions AuditTextJson = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
     private static UseCaseException Invalid() => UseCaseException.InvalidInput("INVALID_REQUEST", BackendMessages.InvalidValue);
     private static UseCaseException Denied() => UseCaseException.Forbidden("ADMIN_REQUIRED", BackendMessages.PermissionDenied);
     private static UseCaseException MailUnavailable() => UseCaseException.Conflict("MAIL_UNAVAILABLE",
         new("邮件服务不可用，请检查 SMTP 设置。", "Mail service unavailable. Check SMTP settings."));
 
+    private async Task<User> RequireActiveUserAsync(Guid actor, CancellationToken ct)
+        => await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == actor && u.Status == "active", ct)
+            ?? throw Denied();
+
     public async Task<string> RequireAdminAsync(Guid actor, bool write, CancellationToken ct)
     {
-        var account = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == actor && u.Status == "active", ct)
-            ?? throw Denied();
-        var role = defaults.Role(account);
+        var role = defaults.Role(await RequireActiveUserAsync(actor, ct));
         if (role is "root" or "operator" || (!write && role == "auditor")) return role;
         throw Denied();
     }
@@ -34,10 +50,15 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
 
     private static string Changes<T>(T before, T after)
     {
-        var old = JsonSerializer.SerializeToElement(before);
-        return string.Join(" · ", JsonSerializer.SerializeToElement(after).EnumerateObject()
+        static string Format(string name, JsonElement value)
+            => name is "LoginNotice" or "Banner" or "Popup"
+                ? JsonSerializer.Serialize(value.GetString() ?? "", AuditTextJson)
+                : value.ToString();
+
+        var old = JsonSerializer.SerializeToElement(before, AuditJson);
+        return string.Join(" · ", JsonSerializer.SerializeToElement(after, AuditJson).EnumerateObject()
             .Where(p => !JsonElement.DeepEquals(old.GetProperty(p.Name), p.Value))
-            .Select(p => $"{p.Name} {old.GetProperty(p.Name)} → {p.Value}"));
+            .Select(p => $"{p.Name} {Format(p.Name, old.GetProperty(p.Name))} → {Format(p.Name, p.Value)}"));
     }
 
     public async Task SettingsAsync(Guid actor, SiteSettings input, CancellationToken ct)
@@ -57,6 +78,31 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
         Log(actor, "settings", "NextTodo", Changes(before, input));
         await unit.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+    }
+
+    public async Task TestMailAsync(Guid actor, AdminTestMailRequest input, CancellationToken ct)
+    {
+        var actorUser = await RequireActiveUserAsync(actor, ct);
+        if (defaults.Role(actorUser) != "root") throw Denied();
+
+        if (input?.To is not { } raw || raw.Any(char.IsControl)) throw Invalid();
+        var to = raw.Trim();
+        if (to.Length is 0 or > 254 || to.Contains(',') || to.Contains(';')
+            || !EmailValidator.IsValid(to) || !MailAddress.TryCreate(to, out var parsed)
+            || !string.Equals(parsed.Address, to, StringComparison.OrdinalIgnoreCase)) throw Invalid();
+        if (!mail.Configured) throw MailUnavailable();
+
+        var en = actorUser.Locale == "en";
+        var sent = await mail.SendAsync(to, en ? "NextTodo SMTP test" : "NextTodo 邮件服务测试",
+            en ? "This is a test email from NextTodo Administration. Your SMTP settings are working."
+               : "这是一封来自 NextTodo 系统管理的测试邮件，说明当前 SMTP 配置工作正常。", ct);
+
+        // Only hold the write lock for the audit, even if the request was cancelled during delivery.
+        await using var tx = await unit.BeginWriteAsync(CancellationToken.None);
+        Log(actor, sent ? "mail.test" : "mail.failed", to, sent ? "" : "test");
+        await unit.SaveChangesAsync(CancellationToken.None);
+        await tx.CommitAsync(CancellationToken.None);
+        if (!sent) throw MailUnavailable();
     }
 
     public async Task ReviewAsync(Guid actor, ReviewRequest input, CancellationToken ct)
@@ -165,9 +211,13 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
             if (!await mail.SendAsync(user.Email, en ? "NextTodo password reset" : "NextTodo 密码重置",
                 en ? $"Your single-use code expires in 15 minutes. {resetCode}" : $"一次性重置码 15 分钟内有效。{resetCode}", ct))
             {
+                await using var tx = await unit.BeginWriteAsync(CancellationToken.None);
                 await db.Users.Where(u => u.Id == user.Id && u.ResetHash == user.ResetHash)
                     .ExecuteUpdateAsync(s => s.SetProperty(u => u.ResetHash, (string?)null)
                         .SetProperty(u => u.ResetExpiresAt, (DateTime?)null), CancellationToken.None);
+                Log(actor, "mail.failed", user.Id.ToString(), "reset");
+                await unit.SaveChangesAsync(CancellationToken.None);
+                await tx.CommitAsync(CancellationToken.None);
                 throw MailUnavailable();
             }
         }

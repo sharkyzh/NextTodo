@@ -26,6 +26,13 @@ public sealed class AdminController(AdministrationService administration, AdminD
         return NoContent();
     }
 
+    [HttpPost("test-mail")]
+    public async Task<IActionResult> TestMail([FromBody] AdminTestMailRequest request, CancellationToken ct)
+    {
+        await administration.TestMailAsync(CurrentUser.RequireId(User), request, ct);
+        return NoContent();
+    }
+
     [HttpPost("review")]
     public async Task<IActionResult> Review([FromBody] ReviewRequest request, CancellationToken ct)
     {

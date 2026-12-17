@@ -1,49 +1,156 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { AdminSnapshot, AdminUser, AuthResponse } from "@contracts/api";
+import type {
+  AdminSnapshot,
+  AdminTeam,
+  AdminUser,
+  AuthResponse,
+  WorkspaceSummaryDto,
+} from "@contracts/api";
+import { ApiError } from "@/api/client";
 import { api } from "@/api/endpoints";
 import { App } from "@/App";
+import {
+  buildLogsCsv,
+  buildLogsJson,
+  formatLogAction,
+  formatLogDetail,
+  sanitizeCsvCell,
+} from "@/components/admin/adminLogFormat";
+import { translate } from "@/lib/i18n";
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 const session: AuthResponse = {
-  adminRole: "root", createLimit: 0, createdCount: 0,
+  adminRole: "root",
+  createLimit: 0,
+  createdCount: 0,
   user: {
-    id: "me", displayName: "Admin", email: "root@example.com", avatarColor: "#4F46E5",
-    locale: "zh-CN", themeMode: "system", themePalette: "indigo", liquidGlassEnabled: false,
-    taskDetailsPlacement: "center", taskDetailsWidth: "wide", listDensity: "comfortable",
-    defaultView: "today", createdAt: "2026-01-01T00:00:00Z",
+    id: "me",
+    displayName: "Admin",
+    email: "root@example.com",
+    avatarColor: "#4F46E5",
+    locale: "zh-CN",
+    themeMode: "system",
+    themePalette: "indigo",
+    liquidGlassEnabled: false,
+    taskDetailsPlacement: "center",
+    taskDetailsWidth: "wide",
+    listDensity: "comfortable",
+    defaultView: "today",
+    createdAt: "2026-01-01T00:00:00Z",
   },
   workspaces: [],
 };
 
-function snapshot(role: AdminUser["role"]): AdminSnapshot {
+function snapshot(
+  role: AdminUser["role"],
+  overrides: Partial<AdminSnapshot> = {},
+): AdminSnapshot {
   const admin: AdminUser = {
-    ...session.user, status: "active", role, lastLoginAt: null, reviewedAt: null, reason: "",
-    rejection: "", invitedTeam: null, createLimit: null, userMb: null, bytes: 0,
+    ...session.user,
+    status: "active",
+    role,
+    lastLoginAt: null,
+    reviewedAt: null,
+    reason: "",
+    rejection: "",
+    invitedTeam: null,
+    createLimit: null,
+    userMb: null,
+    bytes: 0,
   };
-  return {
+  const base: AdminSnapshot = {
     users: [
       admin,
-      { ...admin, id: "pending", displayName: "Lin", email: "lin@example.com", status: "pending", role: "none", reason: "Test request" },
-      { ...admin, id: "member", displayName: "Chen", email: "chen@example.com", role: "none" },
+      {
+        ...admin,
+        id: "pending",
+        displayName: "Lin",
+        email: "lin@example.com",
+        avatarColor: "#0EA5E9",
+        status: "pending",
+        role: "none",
+        reason: "Test request",
+      },
+      {
+        ...admin,
+        id: "member",
+        displayName: "Chen",
+        email: "chen@example.com",
+        avatarColor: "#10B981",
+        role: "none",
+      },
     ],
-    teams: [{
-      id: "team", name: "Engineering", ownerId: "me", createdAt: admin.createdAt, disabled: false, memberLimit: null,
-      teamMb: null, taskCount: 12, bytes: 80_000_000, memberIds: ["me", "member"], inviteRevoked: false, inviteExpiresAt: null,
-      inviteUses: 0, inviteLimit: -1, allowRegistration: true, inviteHistory: [],
-    }],
+    teams: [
+      {
+        id: "team",
+        name: "Engineering",
+        ownerId: "me",
+        createdAt: admin.createdAt,
+        disabled: false,
+        memberLimit: null,
+        teamMb: null,
+        taskCount: 12,
+        bytes: 80_000_000,
+        memberIds: ["me", "member"],
+        inviteRevoked: false,
+        inviteExpiresAt: null,
+        inviteUses: 0,
+        inviteLimit: -1,
+        allowRegistration: true,
+        inviteHistory: [],
+      },
+    ],
     settings: {
-      registrationMode: "open", reviewRequired: true, allowReapply: true, inviteExempt: false,
-      allowInvitedRegistration: true, maintenance: false, uploadsEnabled: true, emailNotifications: false,
-      createLimit: 3, joinLimit: -1, memberLimit: -1, inviteDays: -1, inviteUses: -1, fileMb: 10,
-      userMb: -1, teamMb: -1, totalMb: 100, warningPercent: 80, loginNotice: "", banner: "", popup: "",
+      registrationMode: "open",
+      reviewRequired: true,
+      allowReapply: true,
+      inviteExempt: false,
+      allowInvitedRegistration: true,
+      maintenance: false,
+      uploadsEnabled: true,
+      emailNotifications: false,
+      createLimit: 3,
+      joinLimit: -1,
+      memberLimit: -1,
+      inviteDays: -1,
+      inviteUses: -1,
+      fileMb: 10,
+      userMb: -1,
+      teamMb: -1,
+      totalMb: 100,
+      warningPercent: 80,
+      loginNotice: "",
+      banner: "",
+      popup: "",
     },
     diagnostics: {
-      version: "test", schemaVersion: 3, uptimeSeconds: 100, databaseBytes: 128, attachmentBytes: 0,
-      mailConfigured: false, lastBackupAt: null, healthy: true,
+      version: "test",
+      schemaVersion: 3,
+      uptimeSeconds: 100,
+      databaseBytes: 128,
+      databaseWalBytes: 0,
+      attachmentBytes: 0,
+      mailConfigured: false,
+      lastBackupAt: null,
+      healthy: true,
+      generatedAt: "2026-01-02T00:00:00Z",
+      totalLogsCount: 0,
     },
-    trend: [{ date: "2026-01-01", users: 3, tasks: 12 }], logs: [],
+    trend: [{ date: "2026-01-01", users: 3, tasks: 12 }],
+    logs: [],
   };
+  return { ...base, ...overrides };
 }
 
 afterEach(() => {
@@ -51,20 +158,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function openAdmin(role: AdminUser["role"] = "root") {
-  window.history.replaceState(null, "", "/admin");
-  vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: role });
-  vi.spyOn(api.admin, "load").mockResolvedValue(snapshot(role));
+async function openAdmin(
+  role: AdminUser["role"] = "root",
+  account = session.user,
+  customSnapshot?: AdminSnapshot,
+  initialPath = "/admin",
+) {
+  window.history.replaceState(null, "", initialPath);
+  vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, user: account, adminRole: role });
+  vi.spyOn(api.admin, "load").mockResolvedValue(customSnapshot ?? snapshot(role));
   vi.spyOn(api.admin, "save").mockResolvedValue(undefined);
   render(<App />);
-  await screen.findByText("1 份申请等待审核");
+  if (initialPath === "/admin") {
+    await screen.findByText(/等待审核|已处理全部申请/);
+  } else {
+    await screen.findByRole("button", { name: "刷新" });
+  }
   return userEvent.setup();
 }
 
 describe("site administration", () => {
   it("keeps pending registrations signed out and displays the review notice", async () => {
     vi.spyOn(api.auth, "me").mockRejectedValue(new Error("signed out"));
-    vi.spyOn(api.auth, "config").mockResolvedValue({ registrationMode: "open", reviewRequired: true });
+    vi.spyOn(api.auth, "config").mockResolvedValue({
+      registrationMode: "open",
+      reviewRequired: true,
+    });
     const register = vi.spyOn(api.auth, "register").mockResolvedValue({ pending: true });
     const user = userEvent.setup();
     render(<App />);
@@ -79,8 +198,8 @@ describe("site administration", () => {
     expect(screen.getByRole("button", { name: "登录" })).toBeVisible();
   });
 
-  it("prevents ordinary users with zero quota from creating a team or querying the admin endpoint", async () => {
-    window.history.replaceState(null, "", "/admin");
+  it("prevents ordinary users with zero quota from creating a team or querying the admin endpoint on any /admin path", async () => {
+    window.history.replaceState(null, "", "/admin/users?id=member");
     vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "none" });
     const load = vi.spyOn(api.admin, "load");
     render(<App />);
@@ -91,17 +210,106 @@ describe("site administration", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
-  it("reviews selected applications only after confirmation", async () => {
+  it("uses personal appearance preferences without loading workspace data or changing site settings", async () => {
+    const tasks = vi.spyOn(api.tasks, "list");
+    const notifications = vi.spyOn(api.notifications, "list");
+    const update = vi.spyOn(api.auth, "updatePreferences").mockResolvedValue({
+      ...session.user,
+      themeMode: "dark",
+      themePalette: "cloud",
+      liquidGlassEnabled: true,
+    });
+    const user = await openAdmin("auditor", {
+      ...session.user,
+      themeMode: "dark",
+      themePalette: "rose",
+      liquidGlassEnabled: true,
+    });
+    expect(document.documentElement).toHaveClass("dark");
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "rose");
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    await user.click(screen.getByRole("button", { name: "外观与语言" }));
+    await user.click(screen.getByRole("radio", { name: "云蓝" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0][0]).toEqual({ themePalette: "cloud" });
+    expect(document.documentElement).toHaveAttribute("data-theme-palette", "cloud");
+    expect(document.documentElement).toHaveAttribute("data-liquid-glass");
+    expect(api.admin.save).not.toHaveBeenCalled();
+    expect(tasks).not.toHaveBeenCalled();
+    expect(notifications).not.toHaveBeenCalled();
+  });
+
+  it("navigates from the mobile drawer, preserves filters after viewing details and supports sidebar search", async () => {
+    const user = await openAdmin();
+    const openMenu = screen.getByRole("button", { name: "打开导航栏" });
+    await user.click(openMenu);
+    const drawer = within(await screen.findByRole("dialog", { name: "系统管理" }));
+    await user.click(drawer.getByRole("button", { name: "用户" }));
+    await waitFor(() => expect(openMenu).toHaveFocus());
+    expect(window.location.pathname).toBe("/admin/users");
+    const search = screen.getByRole("searchbox", { name: "搜索名称或邮箱" });
+    await user.type(search, "chen");
+    const identity = screen.getByRole("button", { name: /Chen chen@example.com/ });
+    await user.click(identity);
+    expect(window.location.search).toBe("?id=member");
+    const details = within(await screen.findByRole("dialog", { name: "Chen" }));
+    expect(details.getByRole("heading", { name: "Chen" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(identity).toHaveFocus());
+    expect(window.location.search).toBe("");
+    expect(search).toHaveValue("chen");
+    await user.type(screen.getByRole("searchbox", { name: "搜索用户或团队" }), "Engin");
+    await user.click(screen.getByRole("button", { name: "Engineering" }));
+    expect(await screen.findByRole("dialog", { name: "Engineering" })).toBeVisible();
+    expect(window.location.pathname).toBe("/admin/teams");
+    expect(window.location.search).toBe("?id=team");
+    expect(api.admin.save).not.toHaveBeenCalled();
+  });
+
+  it("uses styled AlertDialog instead of window.confirm on unsaved navigation and saves full settings", async () => {
+    const user = await openAdmin();
+    const confirmSpy = vi.spyOn(window, "confirm");
+    await user.click(screen.getByRole("button", { name: "系统设置" }));
+    const review = screen.getByRole("switch", { name: "审核新用户注册" });
+    await user.click(review);
+    await user.click(screen.getByRole("combobox", { name: "注册模式" }));
+    await user.click(await screen.findByRole("option", { name: "仅限邀请" }));
+    await user.click(screen.getByRole("button", { name: "概览" }));
+
+    expect(confirmSpy).not.toHaveBeenCalled();
+    const alert = within(await screen.findByRole("alertdialog"));
+    expect(alert.getByText("放弃未保存的更改？")).toBeVisible();
+    await user.click(alert.getByRole("button", { name: "取消" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(review).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(api.admin.save).toHaveBeenCalledWith("settings", {
+      ...snapshot("root").settings,
+      registrationMode: "invite_only",
+      reviewRequired: false,
+    });
+  });
+
+  it("reviews selected applications only after confirmation and supports quick reject chips", async () => {
     const user = await openAdmin("operator");
     await user.click(screen.getByText("1 份申请等待审核"));
     expect(screen.getByText("Test request")).toBeVisible();
     await user.click(screen.getByLabelText("全选"));
     await user.click(screen.getAllByRole("button", { name: "拒绝" })[0]);
     const dialog = within(screen.getByRole("dialog"));
-    await user.type(dialog.getByLabelText("拒绝原因"), "Invalid");
+    await user.click(dialog.getByRole("button", { name: "当前暂不对外开放注册。" }));
+    const reasonBox = dialog.getByLabelText("拒绝原因");
+    expect(reasonBox).toHaveValue("当前暂不对外开放注册。");
+    await user.clear(reasonBox);
+    await user.type(reasonBox, "Invalid");
     expect(api.admin.save).not.toHaveBeenCalled();
     await user.click(dialog.getByRole("button", { name: "确认" }));
-    expect(api.admin.save).toHaveBeenCalledWith("review", { ids: ["pending"], approve: false, reason: "Invalid" });
+    expect(api.admin.save).toHaveBeenCalledWith("review", {
+      ids: ["pending"],
+      approve: false,
+      reason: "Invalid",
+    });
   });
 
   it("disables mutations for auditors even in team detail", async () => {
@@ -109,7 +317,9 @@ describe("site administration", () => {
     await user.click(screen.getByRole("button", { name: "团队" }));
     await user.click(screen.getByRole("button", { name: "Engineering" }));
     const dialog = within(screen.getByRole("dialog"));
-    expect(dialog.getByRole("checkbox")).toBeDisabled();
+    expect(
+      dialog.getByRole("switch", { name: "允许此团队邀请新用户注册" }),
+    ).toBeDisabled();
     expect(dialog.queryByRole("button", { name: "撤销邀请码" })).toBeNull();
     expect(api.admin.save).not.toHaveBeenCalled();
   });
@@ -129,6 +339,2023 @@ describe("site administration", () => {
     await user.clear(limit);
     await user.type(limit, "0");
     await user.click(screen.getByRole("button", { name: "保存" }));
-    expect(api.admin.save).toHaveBeenCalledWith("settings", { ...snapshot("root").settings, inviteDays: 7, createLimit: 0 });
+    expect(api.admin.save).toHaveBeenCalledWith("settings", {
+      ...snapshot("root").settings,
+      inviteDays: 7,
+      createLimit: 0,
+    });
+  });
+
+  it("syncs section/id URLs, normalizes unknown /admin subpaths, and responds to popstate", async () => {
+    await openAdmin("root", session.user, undefined, "/admin/unknown/path");
+    await screen.findByText("1 份申请等待审核");
+    await waitFor(() => expect(window.location.pathname).toBe("/admin"));
+
+    act(() => {
+      window.history.pushState(null, "", "/admin/users?id=member");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
+
+    act(() => {
+      window.history.pushState(null, "", "/admin/teams?id=team");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await screen.findByRole("dialog", { name: "Engineering" })).toBeVisible();
+  });
+
+  it("navigates SPA between starter workspace and /admin and silently refreshes /api/auth/me on exit", async () => {
+    const meSpy = vi
+      .spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root" })
+      .mockResolvedValueOnce({
+        ...session,
+        adminRole: "root",
+        announcement: "已更新全站公告",
+      });
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+    const user = userEvent.setup();
+
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+    const adminLink = await screen.findByRole("link", { name: "系统管理" });
+    await user.click(adminLink);
+
+    expect(await screen.findByText("1 份申请等待审核")).toBeVisible();
+    expect(window.location.pathname).toBe("/admin");
+
+    const backLink = screen.getByRole("link", { name: "返回工作区" });
+    await user.click(backLink);
+
+    expect(window.location.pathname).toBe("/");
+    await waitFor(() => expect(meSpy).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("已更新全站公告")).toBeVisible();
+  });
+
+  it("resets UserDetails state when switching between users via key", async () => {
+    const base = snapshot("root");
+    const extraUser: AdminUser = {
+      ...base.users[2],
+      id: "auditor-user",
+      displayName: "Zhou",
+      email: "zhou@example.com",
+      role: "auditor",
+    };
+    const user = await openAdmin(
+      "root",
+      session.user,
+      { ...base, users: [...base.users, extraUser] },
+      "/admin/users?id=member",
+    );
+
+    const chenDialog = within(await screen.findByRole("dialog", { name: "Chen" }));
+    await user.click(chenDialog.getByRole("combobox", { name: "系统角色" }));
+    await user.click(await screen.findByRole("option", { name: "运营管理员" }));
+    expect(chenDialog.getByRole("combobox", { name: "系统角色" })).toHaveTextContent(
+      "运营管理员",
+    );
+
+    act(() => {
+      window.history.pushState(null, "", "/admin/users?id=auditor-user");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const zhouDialog = within(await screen.findByRole("dialog", { name: "Zhou" }));
+    expect(zhouDialog.getByRole("combobox", { name: "系统角色" })).toHaveTextContent("审计员");
+    expect(zhouDialog.getByText(/运营管理员和审计员需先降级为普通用户/)).toBeVisible();
+  });
+
+  it("handles totalMb = 0 storage warnings and jumps from top storage teams to team details", async () => {
+    const base = snapshot("root");
+    const zeroUsedSnap: AdminSnapshot = {
+      ...base,
+      settings: { ...base.settings, totalMb: 0 },
+    };
+    const user = await openAdmin("root", session.user, zeroUsedSnap);
+    const bar = screen.getByRole("progressbar", { name: "附件存储" });
+    expect(bar).toHaveAttribute("aria-valuemin", "0");
+    expect(bar).toHaveAttribute("aria-valuemax", "100");
+    expect(bar).toHaveAttribute("aria-valuenow", "100");
+    expect(screen.getByText("100.0%")).toBeVisible();
+    expect(screen.getByText("附件用量达到预警阈值。")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Engineering/ }));
+    expect(await screen.findByRole("dialog", { name: "Engineering" })).toBeVisible();
+    expect(window.location.pathname).toBe("/admin/teams");
+    expect(window.location.search).toBe("?id=team");
+  });
+
+  it("shows zero-quota blocked note when totalMb = 0 and used = 0", async () => {
+    const base = snapshot("root");
+    const emptyZeroSnap: AdminSnapshot = {
+      ...base,
+      settings: { ...base.settings, totalMb: 0 },
+      teams: [{ ...base.teams[0], bytes: 0 }],
+    };
+    await openAdmin("root", session.user, emptyZeroSnap);
+    expect(screen.getByText("0 B / 0 MB")).toBeVisible();
+    expect(screen.getByText("总配额为 0 MB，当前禁止上传新附件。")).toBeVisible();
+    expect(screen.queryByRole("progressbar", { name: "附件存储" })).toBeNull();
+  });
+
+  it("displays persistent maintenance banner and confirms maintenance activation via AlertDialog", async () => {
+    const base = snapshot("root");
+    const user = await openAdmin("root", session.user, {
+      ...base,
+      settings: { ...base.settings, maintenance: true },
+    });
+    expect(screen.getByText("系统当前处于维护模式")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "前往关闭" }));
+    expect(window.location.pathname).toBe("/admin/settings");
+  });
+
+  it("enforces settings SMTP guard, invite-only conflict warning, exact dirty reset, and maintenance AlertDialog", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const user = await openAdmin("root", session.user, undefined, "/admin/settings");
+    const emailSwitch = await screen.findByRole("switch", { name: "邮件通知审核结果" });
+    expect(emailSwitch).toBeDisabled();
+
+    const saveBtn = screen.getByRole("button", { name: "保存" });
+    expect(saveBtn).toBeDisabled();
+
+    // Exact dirty tracking: edit and revert back to original -> clean again
+    const reviewSwitch = screen.getByRole("switch", { name: "审核新用户注册" });
+    await user.click(reviewSwitch);
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
+    expect(saveBtn).toBeEnabled();
+    await user.click(reviewSwitch);
+    expect(screen.getByText("所有更改已保存")).toBeVisible();
+    expect(saveBtn).toBeDisabled();
+
+    // Invite-only conflict warning
+    await user.click(screen.getByRole("combobox", { name: "注册模式" }));
+    await user.click(await screen.findByRole("option", { name: "仅限邀请" }));
+    await user.click(screen.getByRole("switch", { name: "允许团队邀请新用户注册" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/新用户将完全无法注册/);
+
+    // Maintenance mode AlertDialog confirmation
+    await user.click(screen.getByRole("switch", { name: "维护模式" }));
+    await user.click(saveBtn);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    const alert = within(await screen.findByRole("alertdialog"));
+    expect(alert.getByText("确认开启维护模式？")).toBeVisible();
+    await user.click(alert.getByRole("button", { name: "确认开启" }));
+    await waitFor(() =>
+      expect(api.admin.save).toHaveBeenCalledWith(
+        "settings",
+        expect.objectContaining({ maintenance: true, registrationMode: "invite_only" }),
+      ),
+    );
+  });
+
+  it("supports cross-sheet jumping between UserDetails and TeamDetails and AlertDialog for invite rotation", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm");
+    const user = await openAdmin("root", session.user, undefined, "/admin/users?id=member");
+    const userSheet = within(await screen.findByRole("dialog", { name: "Chen" }));
+    expect(userSheet.getByText(/请先配置 SMTP 邮件服务/)).toBeVisible();
+
+    await user.click(userSheet.getByRole("button", { name: "Engineering" }));
+    const teamSheet = within(await screen.findByRole("dialog", { name: "Engineering" }));
+    expect(window.location.pathname).toBe("/admin/teams");
+
+    await user.click(teamSheet.getByRole("button", { name: "重新生成邀请码" }));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    const alert = within(await screen.findByRole("alertdialog"));
+    await user.click(alert.getByRole("button", { name: "确认" }));
+    await waitFor(() =>
+      expect(api.admin.save).toHaveBeenCalledWith("team", {
+        id: "team",
+        action: "rotate",
+        inviteDays: -1,
+        inviteUses: -1,
+      }),
+    );
+
+    await user.click(teamSheet.getByRole("button", { name: "Chen" }));
+    expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
+    expect(window.location.pathname).toBe("/admin/users");
+  });
+
+  it("preserves UI data with warning banner when post-save reload fails, and offers Retry on initial load error", async () => {
+    window.history.replaceState(null, "", "/admin/settings");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const loadSpy = vi
+      .spyOn(api.admin, "load")
+      .mockRejectedValueOnce(new Error("Network down"))
+      .mockResolvedValueOnce(snapshot("root"))
+      .mockRejectedValueOnce(new Error("Reload failed"));
+    vi.spyOn(api.admin, "save").mockResolvedValue(undefined);
+
+    const user = userEvent.setup();
+    render(<App />);
+    const errorCard = await screen.findByRole("alert");
+    expect(errorCard).toHaveTextContent("Network down");
+    await user.click(within(errorCard).getByRole("button", { name: "重试" }));
+
+    const reviewSwitch = await screen.findByRole("switch", { name: "审核新用户注册" });
+    await user.click(reviewSwitch);
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    const reloadAlert = await screen.findByRole("alert");
+    expect(reloadAlert).toHaveTextContent("操作已完成，刷新失败。请重新加载数据。");
+    // Data is NOT wiped!
+    expect(screen.getByRole("switch", { name: "审核新用户注册" })).toBeVisible();
+    expect(loadSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("renders Diagnostics uptime with days, WAL bytes, backup hint, and root SMTP test-mail form", async () => {
+    const base = snapshot("root");
+    const diagSnap: AdminSnapshot = {
+      ...base,
+      diagnostics: {
+        ...base.diagnostics,
+        uptimeSeconds: 90_060, // 1d 1h 1m
+        databaseWalBytes: 4096,
+        mailConfigured: true,
+        lastBackupAt: null,
+      },
+    };
+    const testMailSpy = vi.spyOn(api.admin, "testMail").mockResolvedValue(undefined);
+    const user = await openAdmin("root", session.user, diagSnap, "/admin/diagnostics");
+
+    expect(await screen.findByText("1 天 1 小时 1 分钟")).toBeVisible();
+    expect(screen.getByText("4.1 KB")).toBeVisible();
+    expect(screen.getByText(/SystemAdmin:BackupMarker/)).toBeVisible();
+
+    const recipientInput = screen.getByLabelText("收件人邮箱");
+    expect(recipientInput).toHaveValue("root@example.com");
+    await user.click(screen.getByRole("button", { name: "发送测试邮件" }));
+
+    await waitFor(() =>
+      expect(testMailSpy).toHaveBeenCalledWith({ to: "root@example.com" }),
+    );
+    expect(await screen.findByText("测试邮件已发送至 root@example.com")).toBeVisible();
+  });
+
+  it("localizes, filters, jumps from ActivityLog targets, and exports CSV safely without formula injection", async () => {
+    const base = snapshot("root");
+    const logSnap: AdminSnapshot = {
+      ...base,
+      diagnostics: { ...base.diagnostics, totalLogsCount: 620 },
+      logs: [
+        {
+          at: "2026-01-02T10:00:00Z",
+          actorId: "me",
+          action: "settings",
+          target: "NextTodo",
+          detail: "RegistrationMode open → invite_only · ReviewRequired true → false",
+        },
+        {
+          at: "2026-01-02T11:00:00Z",
+          actorId: "me",
+          action: "team.disable",
+          target: "team",
+          detail: "Disabled false → true",
+        },
+        {
+          at: "2026-01-02T12:00:00Z",
+          actorId: "me",
+          action: "mail.test",
+          target: "root@example.com",
+          detail: "",
+        },
+      ],
+    };
+    const user = await openAdmin("root", session.user, logSnap, "/admin/logs");
+
+    expect(await screen.findByText("更新系统设置")).toBeVisible();
+    expect(screen.getByText(/注册模式: 开放注册 → 仅限邀请/)).toBeVisible();
+    expect(screen.getByText(/当前仅显示最新 3 条，数据库共记录 620 条/)).toBeVisible();
+
+    // Filter by category
+    await user.click(screen.getByRole("combobox", { name: "操作分类" }));
+    await user.click(await screen.findByRole("option", { name: "团队管理" }));
+    expect(screen.queryByText("更新系统设置")).toBeNull();
+    expect(screen.getByText("禁用团队")).toBeVisible();
+
+    // Click target team -> jumps directly to team DetailSheet
+    await user.click(screen.getByRole("button", { name: "Engineering" }));
+    expect(await screen.findByRole("dialog", { name: "Engineering" })).toBeVisible();
+    expect(window.location.pathname).toBe("/admin/teams");
+
+    // Verify safe CSV & JSON export helpers directly
+    expect(sanitizeCsvCell("=CMD|' /C calc'!A0")).toBe("\"'=CMD|' /C calc'!A0\"");
+    expect(sanitizeCsvCell("+1+1")).toBe("\"'+1+1\"");
+    expect(sanitizeCsvCell("-100")).toBe("\"'-100\"");
+    expect(sanitizeCsvCell("@SUM(A1)")).toBe("\"'@SUM(A1)\"");
+    expect(sanitizeCsvCell('hello "world", ok')).toBe('"hello ""world"", ok"');
+
+    const csv = buildLogsCsv(
+      [
+        {
+          time: "2026-01-02T10:00:00Z",
+          actor: "Admin",
+          action: "更新系统设置",
+          actionCode: "settings",
+          target: "=danger",
+          detail: "A → B",
+          rawDetail: "A → B",
+        },
+      ],
+      ["时间", "操作人", "操作", "对象", "详情"],
+    );
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    expect(csv).toContain("\"'=danger\"");
+
+    const json = buildLogsJson([
+      {
+        time: "2026-01-02T10:00:00Z",
+        actor: "Admin",
+        action: "更新系统设置",
+        actionCode: "settings",
+        target: "NextTodo",
+        detail: "A → B",
+        rawDetail: "A → B",
+      },
+    ]);
+    expect(JSON.parse(json)[0].actionCode).toBe("settings");
+  });
+
+  it("supports trend range switching with interactive zero-value days and newest-first table summary", async () => {
+    const base = snapshot("root");
+    const trend = Array.from({ length: 14 }, (_, idx) => ({
+      date: `2026-01-${String(idx + 1).padStart(2, "0")}`,
+      users: idx === 13 ? 4 : 0,
+      tasks: idx === 13 ? 9 : idx === 10 ? 2 : 0,
+    }));
+    const user = await openAdmin("root", session.user, { ...base, trend });
+
+    await user.click(screen.getByRole("radio", { name: "近 7 天" }));
+    const zeroDayButtons = screen.getAllByRole("button", { name: "2026-01-08: 0" });
+    expect(zeroDayButtons.length).toBeGreaterThan(0);
+    await user.click(zeroDayButtons[0]);
+    expect(screen.getAllByText("2026-01-08 · 0").length).toBeGreaterThan(0);
+
+    await user.click(screen.getByText("查看每日数据（UTC）"));
+    expect(screen.getByText("合计")).toBeVisible();
+  });
+
+  it("shows indeterminate select-all, source filter in Applications, UserDetails recent logs jump, and empty transfer hint", async () => {
+    const base = snapshot("root");
+    const secondPending: AdminUser = {
+      ...base.users[1],
+      id: "pending-2",
+      displayName: "Wu",
+      email: "wu@example.com",
+      invitedTeam: "Engineering",
+      reason: "Invited friend",
+    };
+    const soloTeam = {
+      ...base.teams[0],
+      id: "solo-team",
+      name: "Solo",
+      memberIds: ["me"],
+    };
+    const customSnap: AdminSnapshot = {
+      ...base,
+      users: [...base.users, secondPending],
+      teams: [base.teams[0], soloTeam],
+      logs: [
+        {
+          at: "2026-01-02T09:00:00Z",
+          actorId: "me",
+          action: "user.logout",
+          target: "member",
+          detail: "TokenVersion 1 → 2",
+        },
+      ],
+    };
+    const user = await openAdmin("root", session.user, customSnap, "/admin/review");
+
+    const checkboxes = screen.getAllByRole("checkbox");
+    // checkboxes[0] is Select All, [1] and [2] are row checkboxes
+    await user.click(checkboxes[1]);
+    expect((checkboxes[0] as HTMLInputElement).indeterminate).toBe(true);
+
+    // Filter by source: invited only -> only Wu visible
+    await user.click(screen.getByRole("combobox", { name: "注册来源" }));
+    await user.click(await screen.findByRole("option", { name: "受邀注册" }));
+    expect(screen.getByText("Wu")).toBeVisible();
+    expect(screen.queryByText("Lin")).toBeNull();
+
+    // Open Solo team -> empty transfer candidates hint & disabled selector
+    await user.click(screen.getByRole("button", { name: "团队" }));
+    await user.click(screen.getByRole("button", { name: "Solo" }));
+    const soloSheet = within(await screen.findByRole("dialog", { name: "Solo" }));
+    expect(soloSheet.getByText("暂无其他活跃成员可移交所有权。")).toBeVisible();
+    expect(soloSheet.getByRole("combobox", { name: "新所有者" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+
+    // Open Chen -> recent activity logs -> jump to Logs pre-filtered by chen@example.com
+    await user.click(screen.getByRole("button", { name: "用户" }));
+    await user.click(screen.getByRole("button", { name: /Chen chen@example.com/ }));
+    const chenSheet = within(await screen.findByRole("dialog", { name: "Chen" }));
+    expect(chenSheet.getByText(/会话版本: 1 → 2/)).toBeVisible();
+    await user.click(chenSheet.getByRole("button", { name: "查看全部日志" }));
+    expect(window.location.pathname).toBe("/admin/logs");
+    expect(screen.getByRole("searchbox", { name: "搜索操作、对象、操作人或详情" })).toHaveValue(
+      "chen@example.com",
+    );
+  });
+
+  it("leaves test-mail recipient empty for non-email root accounts and hides the form for non-root roles", async () => {
+    const base = snapshot("root");
+    const mailSnap: AdminSnapshot = {
+      ...base,
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+    };
+    const rootNoEmail = { ...session.user, email: "admin" };
+    const snapNoEmail: AdminSnapshot = {
+      ...mailSnap,
+      users: [{ ...mailSnap.users[0], email: "admin" }, ...mailSnap.users.slice(1)],
+    };
+    await openAdmin("root", rootNoEmail, snapNoEmail, "/admin/diagnostics");
+    expect(await screen.findByLabelText("收件人邮箱")).toHaveValue("");
+  });
+
+  it("hides the SMTP test-mail form for operators", async () => {
+    const base = snapshot("operator");
+    const mailSnap: AdminSnapshot = {
+      ...base,
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+    };
+    await openAdmin("operator", session.user, mailSnap, "/admin/diagnostics");
+    await screen.findByText("已配置");
+    expect(screen.queryByRole("button", { name: "发送测试邮件" })).toBeNull();
+  });
+
+  it("guards real browser back and forward navigation via AlertDialog when AdminSettings is dirty", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin");
+    await user.click(screen.getByRole("button", { name: "系统设置" }));
+    expect(window.location.pathname).toBe("/admin/settings");
+
+    // Navigate forward to logs, then back cleanly to settings so we have both Back and Forward entries
+    await user.click(screen.getByRole("button", { name: "操作日志" }));
+    expect(window.location.pathname).toBe("/admin/logs");
+
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/settings"));
+    const reviewSwitch = await screen.findByRole("switch", { name: "审核新用户注册" });
+    expect(reviewSwitch).toBeChecked();
+
+    // Dirty the settings form
+    await user.click(reviewSwitch);
+    expect(reviewSwitch).not.toBeChecked();
+
+    // 1. Browser Back -> AlertDialog; Cancel keeps draft and URL intact
+    act(() => {
+      window.history.back();
+    });
+    const backAlert = within(await screen.findByRole("alertdialog"));
+    expect(backAlert.getByText("放弃未保存的更改？")).toBeVisible();
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/settings"));
+    await user.click(backAlert.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(window.location.pathname).toBe("/admin/settings");
+    expect(reviewSwitch).not.toBeChecked();
+
+    // 2. Browser Forward -> AlertDialog; Cancel keeps draft, then Forward + Confirm navigates without re-prompting
+    act(() => {
+      window.history.forward();
+    });
+    const fwdAlert1 = within(await screen.findByRole("alertdialog"));
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/settings"));
+    await user.click(fwdAlert1.getByRole("button", { name: "取消" }));
+    expect(reviewSwitch).not.toBeChecked();
+
+    act(() => {
+      window.history.forward();
+    });
+    const fwdAlert2 = within(await screen.findByRole("alertdialog"));
+    await user.click(fwdAlert2.getByRole("button", { name: "放弃更改" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/logs"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    // 3. Go back cleanly to settings, dirty again, then Browser Back + Confirm navigates cleanly to /admin
+    act(() => {
+      window.history.back();
+    });
+    const reviewSwitchAgain = await screen.findByRole("switch", { name: "审核新用户注册" });
+    await user.click(reviewSwitchAgain);
+    act(() => {
+      window.history.back();
+    });
+    const backAlert2 = within(await screen.findByRole("alertdialog"));
+    await user.click(backAlert2.getByRole("button", { name: "放弃更改" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/admin"));
+    expect(await screen.findByText("1 份申请等待审核")).toBeVisible();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    // 4. Unknown external popstate (no __ntHistoryIdx) while dirty restores via pushState & confirms via navigatePath
+    await user.click(screen.getByRole("button", { name: "系统设置" }));
+    const reviewSwitchThird = await screen.findByRole("switch", { name: "审核新用户注册" });
+    await user.click(reviewSwitchThird);
+    act(() => {
+      window.history.pushState(null, "", "/admin/logs");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const extAlert = within(await screen.findByRole("alertdialog"));
+    expect(window.location.pathname).toBe("/admin/settings");
+    await user.click(extAlert.getByRole("button", { name: "放弃更改" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/logs"));
+  });
+
+  it("commits settings immediately on POST 204 even when GET reload fails and guards reload banner button when dirty", async () => {
+    window.history.replaceState(null, "", "/admin/settings");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const initialSnap = snapshot("root");
+    const loadSpy = vi
+      .spyOn(api.admin, "load")
+      .mockResolvedValueOnce(initialSnap)
+      .mockRejectedValueOnce(new Error("Reload failed"))
+      .mockResolvedValueOnce({
+        ...initialSnap,
+        settings: { ...initialSnap.settings, maintenance: false },
+      });
+    const saveSpy = vi.spyOn(api.admin, "save").mockResolvedValue(undefined);
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    const maintenanceSwitch = await screen.findByRole("switch", { name: "维护模式" });
+    expect(maintenanceSwitch).not.toBeChecked();
+    expect(screen.queryByText("系统当前处于维护模式")).toBeNull();
+
+    // Turn maintenance ON -> confirm AlertDialog -> POST 204 succeeds, GET reload fails
+    await user.click(maintenanceSwitch);
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    const confirmDialog = within(await screen.findByRole("alertdialog"));
+    await user.click(confirmDialog.getByRole("button", { name: "确认开启" }));
+
+    // Maintenance banner appears immediately AND reload-failed banner is shown
+    expect(await screen.findByText("系统当前处于维护模式")).toBeVisible();
+    const reloadAlert = await screen.findByRole("alert");
+    expect(reloadAlert).toHaveTextContent("操作已完成，刷新失败。请重新加载数据。");
+
+    // Form baseline is synced to committed maintenance: true (clean, Save disabled)
+    expect(screen.getByText("所有更改已保存")).toBeVisible();
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(maintenanceSwitch).toBeChecked();
+
+    // Toggling Maintenance back OFF marks form dirty (1 change) and enables Save
+    await user.click(maintenanceSwitch);
+    expect(maintenanceSwitch).not.toBeChecked();
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+
+    // Clicking the reload-failed banner's Reload button while dirty opens discard AlertDialog
+    await user.click(within(reloadAlert).getByRole("button", { name: "刷新" }));
+    const discardDialog = within(await screen.findByRole("alertdialog"));
+    expect(discardDialog.getByText("放弃未保存的更改？")).toBeVisible();
+    expect(loadSpy).toHaveBeenCalledTimes(2);
+    await user.click(discardDialog.getByRole("button", { name: "取消" }));
+    expect(maintenanceSwitch).not.toBeChecked();
+
+    // Cancel reverts to committed maintenance: true (NOT the stale false!)
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(maintenanceSwitch).toBeChecked();
+    expect(screen.getByText("所有更改已保存")).toBeVisible();
+
+    // Toggle Maintenance back OFF and save -> succeeds cleanly
+    await user.click(maintenanceSwitch);
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(saveSpy).toHaveBeenLastCalledWith(
+        "settings",
+        expect.objectContaining({ maintenance: false }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText("系统当前处于维护模式")).toBeNull());
+  });
+
+  it("does not overwrite dirty AdminSettings drafts when a delayed testMail reload completes", async () => {
+    const base = snapshot("root");
+    const mailSnap: AdminSnapshot = {
+      ...base,
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+    };
+    const testMailDeferred = createDeferred<void>();
+    const reloadDeferred = createDeferred<AdminSnapshot>();
+
+    window.history.replaceState(null, "", "/admin/diagnostics");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const loadSpy = vi
+      .spyOn(api.admin, "load")
+      .mockResolvedValueOnce(mailSnap)
+      .mockReturnValueOnce(reloadDeferred.promise);
+    vi.spyOn(api.admin, "testMail").mockReturnValueOnce(testMailDeferred.promise);
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "发送测试邮件" }));
+
+    // Navigate to settings while testMail is still in flight and edit loginNotice
+    await user.click(screen.getByRole("button", { name: "系统设置" }));
+    const loginNotice = await screen.findByLabelText("登录页公告");
+    await user.type(loginNotice, "Unsaved maintenance notice");
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
+
+    // Resolve delayed testMail and its follow-up snapshot reload (fresh object with identical settings)
+    await act(async () => {
+      testMailDeferred.resolve(undefined);
+    });
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      reloadDeferred.resolve({
+        ...mailSnap,
+        settings: { ...mailSnap.settings },
+        logs: [
+          {
+            at: "2026-01-03T00:00:00Z",
+            actorId: "me",
+            action: "mail.test",
+            target: "root@example.com",
+            detail: "",
+          },
+        ],
+      });
+    });
+
+    // Dirty draft must remain completely untouched
+    expect(loginNotice).toHaveValue("Unsaved maintenance notice");
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
+  });
+
+  it("never triggers GET /api/admin if an admin logs out and an ordinary user signs in while testMail is in flight (C1)", async () => {
+    const base = snapshot("root");
+    const mailSnap: AdminSnapshot = {
+      ...base,
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+    };
+    const testMailDeferred = createDeferred<void>();
+
+    window.history.replaceState(null, "", "/admin/diagnostics");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const loadSpy = vi.spyOn(api.admin, "load").mockResolvedValue(mailSnap);
+    vi.spyOn(api.admin, "testMail").mockReturnValueOnce(testMailDeferred.promise);
+    vi.spyOn(api.auth, "logout").mockResolvedValue(undefined);
+    vi.spyOn(api.auth, "config").mockResolvedValue({ registrationMode: "open" });
+    vi.spyOn(api.auth, "login").mockResolvedValue({
+      ...session,
+      adminRole: "none",
+      user: {
+        ...session.user,
+        id: "regular-user",
+        displayName: "Regular",
+        email: "regular@example.com",
+      },
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "发送测试邮件" }));
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+
+    // Log out while testMail is in flight
+    await user.click(screen.getByRole("button", { name: "退出登录" }));
+    await screen.findByRole("button", { name: "登录" });
+
+    // Log in as an ordinary user
+    await user.type(screen.getByLabelText("邮箱或管理员账号"), "regular@example.com");
+    await user.type(screen.getByLabelText("密码"), "Password123!");
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    await screen.findByText(/已达到创建上限/);
+
+    // Now resolve the old admin's in-flight testMail
+    await act(async () => {
+      testMailDeferred.resolve(undefined);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Must NOT have queried /api/admin under the ordinary user session
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles 401, cross-account user switches, and out-of-order silent /api/auth/me refreshes on SPA exit", async () => {
+    const user = userEvent.setup();
+
+    // 1. 401 on SPA exit clears expired session
+    window.history.replaceState(null, "", "/");
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root" })
+      .mockRejectedValueOnce(new ApiError(401, "UNAUTHORIZED", "Expired"));
+    vi.spyOn(api.auth, "config").mockResolvedValue({ registrationMode: "open" });
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+
+    const first = render(<App />);
+    await user.click(await screen.findByRole("link", { name: "系统管理" }));
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+    expect(await screen.findByText("登录会话已过期，请重新登录。")).toBeVisible();
+    first.unmount();
+
+    // 2. Cross-account me.user.id atomically applies new user without cross-account mixing
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root" })
+      .mockResolvedValueOnce({
+        ...session,
+        adminRole: "none",
+        announcement: "Other account notice",
+        user: {
+          ...session.user,
+          id: "other-user",
+          displayName: "Other",
+          email: "other@example.com",
+        },
+        workspaces: [],
+      });
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+
+    const second = render(<App />);
+    await user.click(await screen.findByRole("link", { name: "系统管理" }));
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+    expect(await screen.findByText("Other account notice")).toBeVisible();
+    // New ordinary account must NOT retain the old admin link
+    expect(screen.queryByRole("link", { name: "系统管理" })).toBeNull();
+    second.unmount();
+
+    // 3. Out-of-order silent refreshes ignore the late older response
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+    const firstExitMe = createDeferred<AuthResponse>();
+    const secondExitMe = createDeferred<AuthResponse>();
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root" })
+      .mockReturnValueOnce(firstExitMe.promise)
+      .mockReturnValueOnce(secondExitMe.promise);
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+
+    render(<App />);
+    await user.click(await screen.findByRole("link", { name: "系统管理" }));
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+
+    // Re-enter /admin and exit again before firstExitMe resolves
+    await user.click(await screen.findByRole("link", { name: "系统管理" }));
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+
+    // Resolve newer refresh first, then stale older refresh
+    await act(async () => {
+      secondExitMe.resolve({ ...session, adminRole: "root", announcement: "最新公告" });
+    });
+    expect(await screen.findByText("最新公告")).toBeVisible();
+
+    await act(async () => {
+      firstExitMe.resolve({ ...session, adminRole: "root", announcement: "过期旧公告" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByText("最新公告")).toBeVisible();
+    expect(screen.queryByText("过期旧公告")).toBeNull();
+  });
+
+  it("clears snapshot and renders Denied or Maintenance cards on real 403 responses", async () => {
+    const user = userEvent.setup();
+
+    // 1. Initial load 403 ADMIN_REQUIRED -> Denied card
+    window.history.replaceState(null, "", "/admin");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    vi.spyOn(api.admin, "load").mockRejectedValueOnce(
+      new ApiError(403, "ADMIN_REQUIRED", "Permission denied"),
+    );
+
+    const first = render(<App />);
+    const deniedCard = await screen.findByRole("alert");
+    expect(deniedCard).toHaveTextContent("无权访问系统管理");
+    expect(within(deniedCard).getByRole("link", { name: "返回工作区" })).toBeVisible();
+    first.unmount();
+
+    // 2. Refresh on /admin/logs with existing snapshot returns 403 ADMIN_REQUIRED -> clears snapshot & hides CSV export
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/admin/logs");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const logSnap: AdminSnapshot = {
+      ...snapshot("root"),
+      logs: [
+        {
+          at: "2026-01-02T10:00:00Z",
+          actorId: "me",
+          action: "mail.test",
+          target: "root@example.com",
+          detail: "",
+        },
+      ],
+    };
+    vi.spyOn(api.admin, "load")
+      .mockResolvedValueOnce(logSnap)
+      .mockRejectedValueOnce(new ApiError(403, "ADMIN_REQUIRED", "Revoked"))
+      .mockResolvedValueOnce(logSnap)
+      .mockRejectedValueOnce(new ApiError(403, "MAINTENANCE", "系统维护中"));
+
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "导出 CSV" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    const deniedAfterRefresh = await screen.findByRole("alert");
+    expect(deniedAfterRefresh).toHaveTextContent("无权访问系统管理");
+    expect(screen.queryByRole("button", { name: "导出 CSV" })).toBeNull();
+
+    // Recover and then hit 403 MAINTENANCE on refresh -> clears snapshot & renders Retry + Back buttons
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByRole("button", { name: "导出 CSV" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    const maintenanceCard = await screen.findByRole("alert");
+    expect(maintenanceCard).toHaveTextContent("系统维护中");
+    expect(within(maintenanceCard).getByRole("button", { name: "重试" })).toBeVisible();
+    expect(within(maintenanceCard).getByRole("link", { name: "返回工作区" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "导出 CSV" })).toBeNull();
+  });
+
+  it("resets UserDetails role on status change and resets TeamDetails transfer candidate and rotate form", async () => {
+    const base = snapshot("root");
+    const activeChen = base.users[2];
+    const disabledChen: AdminUser = { ...activeChen, status: "disabled" };
+
+    window.history.replaceState(null, "", "/admin/users?id=member");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const loadSpy = vi
+      .spyOn(api.admin, "load")
+      .mockResolvedValueOnce(base)
+      .mockResolvedValueOnce({ ...base, users: [base.users[0], base.users[1], disabledChen] })
+      .mockResolvedValueOnce(base);
+    vi.spyOn(api.admin, "save").mockResolvedValue(undefined);
+
+    const user = userEvent.setup();
+    const first = render(<App />);
+    const chenSheet = within(await screen.findByRole("dialog", { name: "Chen" }));
+    await user.click(chenSheet.getByRole("combobox", { name: "系统角色" }));
+    await user.click(await screen.findByRole("option", { name: "运营管理员" }));
+    expect(chenSheet.getByRole("combobox", { name: "系统角色" })).toHaveTextContent("运营管理员");
+
+    // Disable Chen -> status changes -> re-enable -> role selector must be reset to 普通用户
+    await user.click(chenSheet.getByRole("button", { name: "禁用" }));
+    const confirmDisable = within(await screen.findByRole("alertdialog"));
+    await user.click(confirmDisable.getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(2));
+
+    await user.click(chenSheet.getByRole("button", { name: "启用" }));
+    const confirmEnable = within(await screen.findByRole("alertdialog"));
+    await user.click(confirmEnable.getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(3));
+    expect(chenSheet.getByRole("combobox", { name: "系统角色" })).toHaveTextContent("普通用户");
+    first.unmount();
+
+    // TeamDetails: candidate removal clears ownerId and rotate resets form inputs even if values match
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/admin/teams?id=team");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const teamWithNoCandidate: AdminSnapshot = {
+      ...base,
+      users: [base.users[0], base.users[1], disabledChen],
+    };
+    vi.spyOn(api.admin, "load")
+      .mockResolvedValueOnce(base)
+      .mockResolvedValueOnce(base) // rotate returns identical inviteExpiresAt/inviteLimit (-1/null)
+      .mockResolvedValueOnce(teamWithNoCandidate);
+    vi.spyOn(api.admin, "save").mockResolvedValue(undefined);
+
+    render(<App />);
+    const teamSheet = within(await screen.findByRole("dialog", { name: "Engineering" }));
+
+    // Edit rotate form inputs, rotate, and verify form resets back to global settings (-1)
+    const daysInput = teamSheet.getByLabelText("有效天数");
+    await user.clear(daysInput);
+    await user.type(daysInput, "14");
+    expect(daysInput).toHaveValue(14);
+    await user.click(teamSheet.getByRole("button", { name: "重新生成邀请码" }));
+    const rotateAlert = within(await screen.findByRole("alertdialog"));
+    await user.click(rotateAlert.getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(teamSheet.getByLabelText("有效天数")).toHaveValue(-1));
+
+    // Select candidate Chen, then disable team/refresh so Chen is no longer eligible -> transfer disabled & cleared
+    await user.click(teamSheet.getByRole("combobox", { name: "新所有者" }));
+    await user.click(await screen.findByRole("option", { name: /Chen/ }));
+    expect(teamSheet.getByRole("button", { name: "转移所有权" })).toBeEnabled();
+
+    await user.click(teamSheet.getByRole("button", { name: "禁用" }));
+    const disableTeamAlert = within(await screen.findByRole("alertdialog"));
+    await user.click(disableTeamAlert.getByRole("button", { name: "确认" }));
+
+    await waitFor(() =>
+      expect(teamSheet.getByText("暂无其他活跃成员可移交所有权。")).toBeVisible(),
+    );
+    expect(teamSheet.getByRole("button", { name: "转移所有权" })).toBeDisabled();
+  });
+
+  it("restores focus cleanly when closing Confirm and controlled ConfirmDialog inside DetailSheet", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/teams?id=team");
+    const teamSheet = within(await screen.findByRole("dialog", { name: "Engineering" }));
+
+    // 1. <Confirm> (native AlertDialogTrigger): Cancel and Escape both restore focus
+    const revokeBtn = teamSheet.getByRole("button", { name: "撤销邀请码" });
+    await user.click(revokeBtn);
+    const revokeAlert1 = within(await screen.findByRole("alertdialog"));
+    await user.click(revokeAlert1.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(revokeBtn).toHaveFocus());
+
+    await user.click(revokeBtn);
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(revokeBtn).toHaveFocus());
+
+    // 2. Controlled <ConfirmDialog> (Rotate invite): Cancel and Escape both restore focus
+    const rotateBtn = teamSheet.getByRole("button", { name: "重新生成邀请码" });
+    await user.click(rotateBtn);
+    const rotateAlert1 = within(await screen.findByRole("alertdialog"));
+    await user.click(rotateAlert1.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(rotateBtn).toHaveFocus());
+
+    await user.click(rotateBtn);
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(rotateBtn).toHaveFocus());
+  });
+
+  it("classifies disabled teams' invite status as Team disabled and filters them accurately", async () => {
+    const base = snapshot("root");
+    const disabledTeam: AdminTeam = {
+      ...base.teams[0],
+      id: "team-disabled",
+      name: "Archived Ops",
+      disabled: true,
+      inviteRevoked: false,
+      inviteExpiresAt: null,
+      inviteLimit: -1,
+    };
+    const user = await openAdmin(
+      "root",
+      session.user,
+      { ...base, teams: [base.teams[0], disabledTeam] },
+      "/admin/teams",
+    );
+
+    // Filter invite status = 团队已禁用 -> only Archived Ops visible
+    await user.click(screen.getByRole("combobox", { name: "邀请码状态" }));
+    await user.click(await screen.findByRole("option", { name: "团队已禁用" }));
+    expect(screen.getByRole("button", { name: "Archived Ops" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Engineering" })).toBeNull();
+
+    // Open disabled team -> Invitations shows 团队已禁用 badge and explanatory note
+    await user.click(screen.getByRole("button", { name: "Archived Ops" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "Archived Ops" }));
+    expect(sheet.getByText("团队已禁用")).toBeVisible();
+    expect(sheet.getByText(/该团队当前已禁用，所有邀请码均已暂停生效/)).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Archived Ops" })).toBeNull());
+
+    // Filter invite status = 正常 -> excludes disabled team
+    await user.click(screen.getByRole("combobox", { name: "邀请码状态" }));
+    await user.click(await screen.findByRole("option", { name: "正常" }));
+    expect(screen.getByRole("button", { name: "Engineering" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Archived Ops" })).toBeNull();
+  });
+
+  it("maintains WCAG AA contrast without opacity-60 on dependent settings and high-contrast notice counters", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/settings");
+
+    // Turning off uploadsEnabled uses dashed surface helper note instead of opacity-60
+    await user.click(await screen.findByRole("switch", { name: "允许上传附件" }));
+    expect(screen.getByText(/当前已暂停上传附件/)).toBeVisible();
+    expect(document.querySelector(".opacity-60")).toBeNull();
+
+    // Turning off reviewRequired uses dashed surface helper note without opacity-60
+    await user.click(screen.getByRole("switch", { name: "审核新用户注册" }));
+    expect(screen.getByText(/未开启注册审核/)).toBeVisible();
+    expect(document.querySelector(".opacity-60")).toBeNull();
+
+    // Notice character counter >= 1800 uses high-contrast amber-800, >= 2000 uses destructive
+    const bannerBox = screen.getByLabelText("工作区横幅") as HTMLTextAreaElement;
+    await user.click(bannerBox);
+    await user.paste("a".repeat(1850));
+    const nearLimitCounter = screen.getByText("1850 / 2000");
+    expect(nearLimitCounter).toHaveClass("text-amber-800");
+    expect(nearLimitCounter).not.toHaveClass("text-warning");
+
+    await user.paste("b".repeat(150));
+    const atLimitCounter = screen.getByText("2000 / 2000");
+    expect(atLimitCounter).toHaveClass("text-destructive");
+  });
+
+  it("supports multi-column sorting and 20-row (Users/Teams) & 25-row (Logs) pagination boundaries", async () => {
+    const base = snapshot("root");
+    const extraUsers: AdminUser[] = Array.from({ length: 21 }, (_, idx) => ({
+      ...base.users[2],
+      id: `u-${idx + 1}`,
+      displayName: `User ${String(idx + 1).padStart(2, "0")}`,
+      email: `user${idx + 1}@example.com`,
+      createdAt: `2026-01-${String(Math.min(28, idx + 1)).padStart(2, "0")}T00:00:00Z`,
+      bytes: idx === 0 ? 9_000_000 : idx * 1000,
+    }));
+    const extraTeams: AdminTeam[] = Array.from({ length: 21 }, (_, idx) => ({
+      ...base.teams[0],
+      id: `t-${idx + 1}`,
+      name: `Team ${String(idx + 1).padStart(2, "0")}`,
+      createdAt: `2026-01-${String(Math.min(28, idx + 1)).padStart(2, "0")}T00:00:00Z`,
+      taskCount: idx === 0 ? 500 : idx,
+      bytes: idx * 10_000,
+    }));
+    const extraLogs = Array.from({ length: 26 }, (_, idx) => ({
+      at: `2026-01-02T${String(idx % 24).padStart(2, "0")}:00:00Z`,
+      actorId: "me",
+      action: "mail.test",
+      target: `log-target-${idx + 1}@example.com`,
+      detail: "",
+    }));
+
+    const user = await openAdmin(
+      "root",
+      session.user,
+      { ...base, users: [base.users[0], ...extraUsers], teams: extraTeams, logs: extraLogs },
+      "/admin/users",
+    );
+
+    // Users: 22 total -> page 1 of 2 (20 rows)
+    expect(await screen.findByText("第 1 / 2 页 · 共 22 条")).toBeVisible();
+    // Sort by storage_desc -> User 01 (9 MB) moves to page 1
+    await user.click(screen.getByRole("combobox", { name: "排序方式" }));
+    await user.click(await screen.findByRole("option", { name: "附件用量从高到低" }));
+    expect(screen.getByRole("button", { name: /User 01/ })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    expect(screen.getByText("第 2 / 2 页 · 共 22 条")).toBeVisible();
+
+    // Teams: 21 total -> page 1 of 2 (20 rows)
+    await user.click(screen.getByRole("button", { name: "团队" }));
+    expect(await screen.findByText("第 1 / 2 页 · 共 21 条")).toBeVisible();
+    await user.click(screen.getByRole("combobox", { name: "排序方式" }));
+    await user.click(await screen.findByRole("option", { name: "任务数从高到低" }));
+    expect(screen.getByRole("button", { name: "Team 01" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    expect(screen.getByText("第 2 / 2 页 · 共 21 条")).toBeVisible();
+
+    // Logs: 26 total -> page 1 of 2 (25 rows), page 2 has 26th log
+    await user.click(screen.getByRole("button", { name: "操作日志" }));
+    expect(await screen.findByText("第 1 / 2 页 · 共 26 条")).toBeVisible();
+    expect(screen.queryByText("log-target-26@example.com")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    expect(screen.getByText("第 2 / 2 页 · 共 26 条")).toBeVisible();
+    expect(screen.getByText("log-target-26@example.com")).toBeVisible();
+  });
+
+  it("formats quoted/type-strict admin logs losslessly, handles mail.failed reset, and displays Peak 0 for all-zero trends", async () => {
+    const tZh = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+      translate("zh-CN", key, params);
+    const tEn = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+      translate("en", key, params);
+    const helpersZh = {
+      t: tZh,
+      resolveName: (id: string) => (id === "u1" ? "Alice" : id),
+      formatDate: (iso: string | null) => iso ?? "—",
+    };
+    const helpersEn = { ...helpersZh, t: tEn };
+
+    // Important #7: accurate user.reset label & mail.failed "reset" detail
+    expect(formatLogAction("user.reset", tZh).label).toBe("发起密码重置");
+    expect(formatLogAction("user.reset", tEn).label).toBe("Password reset requested");
+    expect(
+      formatLogDetail(
+        { at: "2026-01-01T00:00:00Z", actorId: "me", action: "mail.failed", target: "u1", detail: "reset" },
+        helpersZh,
+      ),
+    ).toBe("密码重置邮件发送失败");
+    expect(
+      formatLogDetail(
+        { at: "2026-01-01T00:00:00Z", actorId: "me", action: "mail.failed", target: "u1", detail: "reset" },
+        helpersEn,
+      ),
+    ).toBe("Password reset email delivery failed");
+
+    // Important #8: quote-aware & type-strict parsing
+    expect(
+      formatLogDetail(
+        {
+          at: "2026-01-01T00:00:00Z",
+          actorId: "me",
+          action: "settings",
+          target: "NextTodo",
+          detail: 'Banner "" → "hello · world → \\"true\\"" · Maintenance false → true',
+        },
+        helpersZh,
+      ),
+    ).toBe('工作区横幅: — → hello · world → "true" · 维护模式: 否 → 是');
+
+    // Text fields never coerce literal "true"/"false"/"null"
+    expect(
+      formatLogDetail(
+        {
+          at: "2026-01-01T00:00:00Z",
+          actorId: "me",
+          action: "settings",
+          target: "NextTodo",
+          detail: 'Popup "true" → "null" · LoginNotice "false" → ""',
+        },
+        helpersZh,
+      ),
+    ).toBe("首次登录弹窗: true → null · 登录页公告: false → —");
+
+    // Malformed legacy detail falls back safely without mangling
+    const legacyRaw = "Banner hello · world → broken · Maintenance false → true";
+    expect(
+      formatLogDetail(
+        { at: "2026-01-01T00:00:00Z", actorId: "me", action: "settings", target: "NextTodo", detail: legacyRaw },
+        helpersZh,
+      ),
+    ).toBe(legacyRaw);
+
+    const unclosedRaw = 'Banner "" → "unclosed';
+    expect(
+      formatLogDetail(
+        { at: "2026-01-01T00:00:00Z", actorId: "me", action: "settings", target: "NextTodo", detail: unclosedRaw },
+        helpersZh,
+      ),
+    ).toBe(unclosedRaw);
+
+    // Nit #2 & Nit #4: all-zero trend chart shows Peak 0 and segmented controls have zero dangling aria-controls
+    const base = snapshot("root");
+    const zeroTrendSnap: AdminSnapshot = {
+      ...base,
+      trend: [
+        { date: "2026-01-01", users: 0, tasks: 0 },
+        { date: "2026-01-02", users: 0, tasks: 0 },
+      ],
+    };
+    const user = await openAdmin("root", session.user, zeroTrendSnap, "/admin");
+    expect(screen.getAllByText("峰值 0")).toHaveLength(2);
+    expect(document.querySelectorAll("[aria-controls]")).toHaveLength(0);
+
+    // Applications radiogroup also has zero dangling aria-controls
+    await user.click(screen.getByRole("button", { name: /注册审核/ }));
+    expect(screen.getByRole("radiogroup", { name: "审核记录" })).toBeVisible();
+    const pendingRadio = screen.getByRole("radio", { name: /待审核/ });
+    expect(pendingRadio).toHaveAttribute("aria-checked", "true");
+    expect(pendingRadio).not.toHaveAttribute("aria-controls");
+  });
+
+  it("handles clean DetailSheet history, invalid ?id= cleanup, and one-shot Logs filter jump without resurrecting old filters", async () => {
+    // 1. Invalid ?id= is cleared via replaceState once data loads
+    const user = await openAdmin("root", session.user, undefined, "/admin/users?id=nonexistent");
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(window.location.pathname).toBe("/admin/users");
+
+    // 2. Opening DetailSheet from list and closing via Escape calls history.back (no duplicate /admin/users entry)
+    const backSpy = vi.spyOn(window.history, "back");
+    await user.click(screen.getByRole("button", { name: /Chen chen@example.com/ }));
+    expect(window.location.search).toBe("?id=member");
+    expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chen" })).toBeNull());
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe("");
+    backSpy.mockRestore();
+
+    // 3. One-shot Logs filter jump does NOT resurrect when leaving Logs and clicking Logs in sidebar
+    await user.click(screen.getByRole("button", { name: /Chen chen@example.com/ }));
+    const chenSheet = within(await screen.findByRole("dialog", { name: "Chen" }));
+    await user.click(chenSheet.getByRole("button", { name: "查看全部日志" }));
+    expect(window.location.pathname).toBe("/admin/logs");
+    expect(screen.getByRole("searchbox", { name: "搜索操作、对象、操作人或详情" })).toHaveValue(
+      "chen@example.com",
+    );
+
+    await user.click(screen.getByRole("button", { name: "概览" }));
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("button", { name: "操作日志" }));
+    expect(screen.getByRole("searchbox", { name: "搜索操作、对象、操作人或详情" })).toHaveValue("");
+  });
+
+  it("closes a deep-linked DetailSheet with replaceState rather than history.back", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/users?id=member");
+    expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
+    const backSpy = vi.spyOn(window.history, "back");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chen" })).toBeNull());
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(replaceSpy).toHaveBeenCalledWith(expect.anything(), "", "/admin/users");
+    expect(window.location.search).toBe("");
+  });
+
+  it("prevents stale in-flight GET from resurrecting snapshot after 403 mutation and stops follow-up GET after 403 load", async () => {
+    const user = userEvent.setup();
+    const base = snapshot("root");
+    const mailSnap: AdminSnapshot = {
+      ...base,
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+    };
+
+    // 1a. In-flight GET /api/admin + testMail returns 403 ADMIN_REQUIRED -> later GET resolution must NOT resurrect snapshot
+    window.history.replaceState(null, "", "/admin/diagnostics");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const delayedRefreshGet = createDeferred<AdminSnapshot>();
+    const testMail403 = createDeferred<void>();
+    vi.spyOn(api.admin, "load")
+      .mockResolvedValueOnce(mailSnap)
+      .mockReturnValueOnce(delayedRefreshGet.promise);
+    vi.spyOn(api.admin, "testMail").mockReturnValueOnce(testMail403.promise);
+
+    const first = render(<App />);
+    await user.click(await screen.findByRole("button", { name: "发送测试邮件" }));
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+
+    await act(async () => {
+      testMail403.reject(new ApiError(403, "ADMIN_REQUIRED", "Revoked"));
+    });
+    expect(await screen.findByText("无权访问系统管理")).toBeVisible();
+
+    // Earlier in-flight GET resolves later (even ignoring AbortSignal)
+    await act(async () => {
+      delayedRefreshGet.resolve(mailSnap);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByText("无权访问系统管理")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "发送测试邮件" })).toBeNull();
+    first.unmount();
+
+    // 1b. In-flight background GET + save returns 403 MAINTENANCE -> later GET resolution must NOT resurrect snapshot
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/admin/diagnostics");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const delayedBgGet = createDeferred<AdminSnapshot>();
+    const save403 = createDeferred<void>();
+    vi.spyOn(api.admin, "load")
+      .mockResolvedValueOnce(mailSnap)
+      .mockReturnValueOnce(delayedBgGet.promise);
+    vi.spyOn(api.admin, "testMail").mockResolvedValueOnce(undefined);
+    vi.spyOn(api.admin, "save").mockReturnValueOnce(save403.promise);
+
+    const second = render(<App />);
+    await user.click(await screen.findByRole("button", { name: "发送测试邮件" }));
+    await waitFor(() => expect(api.admin.load).toHaveBeenCalledTimes(2));
+
+    await user.click(screen.getByRole("button", { name: "系统设置" }));
+    await user.click(await screen.findByRole("switch", { name: "审核新用户注册" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await act(async () => {
+      save403.reject(new ApiError(403, "MAINTENANCE", "系统维护中"));
+    });
+    const maintenanceCard = await screen.findByRole("alert");
+    expect(maintenanceCard).toHaveTextContent("系统维护中");
+
+    await act(async () => {
+      delayedBgGet.resolve(mailSnap);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("系统维护中");
+    expect(screen.queryByRole("switch", { name: "审核新用户注册" })).toBeNull();
+    second.unmount();
+
+    // 2. testMail in flight + GET /api/admin returns 403 ADMIN_REQUIRED -> delayed testMail completes -> NO follow-up GET
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/admin/diagnostics");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const loadSpy = vi
+      .spyOn(api.admin, "load")
+      .mockResolvedValueOnce(mailSnap)
+      .mockRejectedValueOnce(new ApiError(403, "ADMIN_REQUIRED", "Revoked"));
+    const delayedTestMail = createDeferred<void>();
+    vi.spyOn(api.admin, "testMail").mockReturnValueOnce(delayedTestMail.promise);
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "发送测试邮件" }));
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByText("无权访问系统管理")).toBeVisible();
+    expect(loadSpy).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      delayedTestMail.resolve(undefined);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(loadSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("无权访问系统管理")).toBeVisible();
+  });
+
+  it("isolates inviteCodeInput and remounts WorkspaceShell across account switches sharing a workspace ID", async () => {
+    const user = userEvent.setup();
+
+    // 1. No-workspace Admin A enters inviteCodeInput -> visits /admin -> returns as no-workspace Account B -> input cleared
+    window.history.replaceState(null, "", "/");
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root", workspaces: [] })
+      .mockResolvedValueOnce({
+        ...session,
+        adminRole: "none",
+        user: {
+          ...session.user,
+          id: "account-b",
+          displayName: "Account B",
+          email: "b@example.com",
+        },
+        workspaces: [],
+      });
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+
+    const first = render(<App />);
+    const inviteInput = await screen.findByLabelText("通过邀请码加入");
+    await user.type(inviteInput, "SECRET99");
+    expect(inviteInput).toHaveValue("SECRET99");
+
+    await user.click(screen.getByRole("link", { name: "系统管理" }));
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+
+    await waitFor(() => expect(screen.queryByRole("link", { name: "系统管理" })).toBeNull());
+    expect(screen.getByLabelText("通过邀请码加入")).toHaveValue("");
+    first.unmount();
+
+    // 2. Two accounts sharing the SAME workspace ID switch on /admin exit -> WorkspaceShell remounts cleanly
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/admin");
+    const sharedWorkspace: WorkspaceSummaryDto = {
+      id: "shared-ws",
+      name: "Shared Team",
+      role: "admin",
+      inviteCode: "SHARED01",
+      memberCount: 2,
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+    const exitMeDeferred = createDeferred<AuthResponse>();
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({
+        ...session,
+        adminRole: "root",
+        workspaces: [sharedWorkspace],
+      })
+      .mockReturnValueOnce(exitMeDeferred.promise);
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+    vi.spyOn(api.members, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.tags, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.summary, "get").mockResolvedValue({
+      inboxCount: 0,
+      todayCount: 0,
+      upcomingCount: 0,
+      allOpenCount: 0,
+      completedCount: 0,
+      overdueCount: 0,
+      unreadNotificationCount: 0,
+    });
+    vi.spyOn(api.tasks, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.notifications, "list").mockResolvedValue({ items: [], unreadCount: 0 });
+
+    render(<App />);
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+
+    // Account A is briefly shown in shared-ws before silent /auth/me switches to Account B;
+    // dirty local UI state inside WorkspaceShell (QuickAdd input)
+    const quickAdd = await screen.findByPlaceholderText(/添加今天要完成的任务|添加任务/);
+    await user.type(quickAdd, "Account A draft");
+    expect(quickAdd).toHaveValue("Account A draft");
+
+    // Silent /auth/me resolves with Account B sharing the exact same workspace ID "shared-ws"
+    await act(async () => {
+      exitMeDeferred.resolve({
+        ...session,
+        adminRole: "none",
+        user: {
+          ...session.user,
+          id: "account-b",
+          displayName: "Account B",
+          email: "b@example.com",
+        },
+        workspaces: [{ ...sharedWorkspace, role: "member" }],
+      });
+    });
+
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText(/添加今天要完成的任务|添加任务/)).toHaveValue(""),
+    );
+  });
+
+  it("clears busy cleanly when testMail background reload supersedes an active manual Refresh", async () => {
+    const base = snapshot("root");
+    const mailSnap: AdminSnapshot = {
+      ...base,
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+    };
+    const testMailDeferred = createDeferred<void>();
+    const manualRefreshDeferred = createDeferred<AdminSnapshot>();
+    const bgReloadDeferred = createDeferred<AdminSnapshot>();
+
+    window.history.replaceState(null, "", "/admin/diagnostics");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const loadSpy = vi
+      .spyOn(api.admin, "load")
+      .mockResolvedValueOnce(mailSnap)
+      .mockReturnValueOnce(manualRefreshDeferred.promise)
+      .mockReturnValueOnce(bgReloadDeferred.promise);
+    vi.spyOn(api.admin, "testMail").mockReturnValueOnce(testMailDeferred.promise);
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "发送测试邮件" }));
+    const refreshBtn = screen.getByRole("button", { name: "刷新" });
+    await user.click(refreshBtn);
+    expect(refreshBtn).toBeDisabled();
+    expect(loadSpy).toHaveBeenCalledTimes(2);
+
+    // testMail finishes while manual Refresh is still in flight -> starts background reload (#3) & aborts #2
+    await act(async () => {
+      testMailDeferred.resolve(undefined);
+    });
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(3));
+
+    // Reject aborted manual Refresh (#2) and resolve background reload (#3)
+    await act(async () => {
+      manualRefreshDeferred.reject(new DOMException("Aborted", "AbortError"));
+      bgReloadDeferred.resolve(mailSnap);
+    });
+
+    // busy MUST clear so Refresh is enabled and sidebar navigation works
+    await waitFor(() => expect(refreshBtn).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "系统设置" }));
+    expect(window.location.pathname).toBe("/admin/settings");
+    expect(await screen.findByRole("switch", { name: "审核新用户注册" })).toBeVisible();
+  });
+
+  it("keeps contiguous history indices across Personal Settings and guards multi-step history.go(-3) back to Workspace", async () => {
+    const sharedWorkspace: WorkspaceSummaryDto = {
+      id: "ws-history",
+      name: "History Team",
+      role: "admin",
+      inviteCode: "HIST0001",
+      memberCount: 1,
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+
+    window.history.replaceState(null, "", "/");
+    vi.spyOn(api.auth, "me").mockResolvedValue({
+      ...session,
+      adminRole: "root",
+      workspaces: [sharedWorkspace],
+    });
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+    vi.spyOn(api.members, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.tags, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.summary, "get").mockResolvedValue({
+      inboxCount: 0,
+      todayCount: 0,
+      upcomingCount: 0,
+      allOpenCount: 0,
+      completedCount: 0,
+      overdueCount: 0,
+      unreadNotificationCount: 0,
+    });
+    vi.spyOn(api.tasks, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.notifications, "list").mockResolvedValue({ items: [], unreadCount: 0 });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1. Initial Workspace (/) -> open Personal Settings (#/settings -> replaceState to #/settings/appearance)
+    await user.click(await screen.findByRole("button", { name: /^打开账户菜单（/ }));
+    await user.click(screen.getByRole("menuitem", { name: "设置" }));
+    await screen.findByRole("heading", { name: "设置" });
+    expect(window.location.hash).toBe("#/settings");
+    await user.click(screen.getByRole("button", { name: "外观与语言" }));
+    expect(window.location.hash).toBe("#/settings/appearance");
+
+    // 2. Navigate from Personal Settings -> /admin -> /admin/settings
+    await user.click(screen.getByRole("button", { name: /^打开账户菜单（/ }));
+    await user.click(screen.getByRole("menuitem", { name: "系统管理" }));
+    await screen.findByText("1 份申请等待审核");
+    expect(window.location.pathname).toBe("/admin");
+
+    await user.click(screen.getByRole("button", { name: "系统设置" }));
+    expect(window.location.pathname).toBe("/admin/settings");
+    const reviewSwitch = await screen.findByRole("switch", { name: "审核新用户注册" });
+    await user.click(reviewSwitch);
+    expect(reviewSwitch).not.toBeChecked();
+
+    // 3. Jump back 3 entries (/admin/settings -> /admin -> /#/settings/appearance -> /) -> Cancel keeps URL & draft intact
+    act(() => {
+      window.history.go(-3);
+    });
+    const alert1 = within(await screen.findByRole("alertdialog"));
+    expect(alert1.getByText("放弃未保存的更改？")).toBeVisible();
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/settings"));
+    expect(window.location.hash).toBe("");
+    await user.click(alert1.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(window.location.pathname).toBe("/admin/settings");
+    expect(reviewSwitch).not.toBeChecked();
+
+    // 4. Jump back 3 entries again -> Confirm navigates cleanly back to initial Workspace (/)
+    act(() => {
+      window.history.go(-3);
+    });
+    const alert2 = within(await screen.findByRole("alertdialog"));
+    await user.click(alert2.getByRole("button", { name: "放弃更改" }));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/");
+      expect(window.location.hash).toBe("");
+    });
+    expect(await screen.findByPlaceholderText(/添加今天要完成的任务|添加任务/)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "设置" })).toBeNull();
+
+    // 5. Re-enter /admin/settings (dirty) and verify an unexpected popstate while restore is pending is NOT blindly dropped
+    await user.click(screen.getByRole("button", { name: /^打开账户菜单（/ }));
+    await user.click(screen.getByRole("menuitem", { name: "系统管理" }));
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("button", { name: "系统设置" }));
+    const reviewSwitchAgain = await screen.findByRole("switch", { name: "审核新用户注册" });
+    await user.click(reviewSwitchAgain);
+    const goSpy = vi.spyOn(window.history, "go").mockImplementationOnce(() => {});
+    act(() => {
+      window.history.back();
+    });
+    const pendingAlert = within(await screen.findByRole("alertdialog"));
+    expect(goSpy).toHaveBeenCalledWith(1);
+    goSpy.mockRestore();
+    await user.click(pendingAlert.getByRole("button", { name: "取消" }));
+    // Dispatch an unexpected popstate that does NOT match expectedUrl (/admin/settings) -> must be guarded, not dropped
+    act(() => {
+      window.history.pushState(null, "", "/admin/logs");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const unexpectedAlert = within(await screen.findByRole("alertdialog"));
+    expect(window.location.pathname).toBe("/admin/settings");
+    await user.click(unexpectedAlert.getByRole("button", { name: "放弃更改" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/logs"));
+  });
+
+  it("resets AdminSettings draft on discard so a failed logout does not disarm the leave guard", async () => {
+    const logoutSpy = vi
+      .spyOn(api.auth, "logout")
+      .mockRejectedValueOnce(new ApiError(502, "HTTP_502", "Bad Gateway"));
+    const user = await openAdmin("root", session.user, undefined, "/admin/settings");
+
+    const reviewSwitch = await screen.findByRole("switch", { name: "审核新用户注册" });
+    expect(reviewSwitch).toBeChecked();
+    await user.click(reviewSwitch);
+    expect(reviewSwitch).not.toBeChecked();
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
+
+    // Sign Out -> Confirm discard -> logout fails (502)
+    await user.click(screen.getByRole("button", { name: "退出登录" }));
+    const discardDialog = within(await screen.findByRole("alertdialog"));
+    await user.click(discardDialog.getByRole("button", { name: "放弃更改" }));
+
+    await waitFor(() => expect(logoutSpy).toHaveBeenCalledTimes(1));
+    // Draft must be cleanly reset to saved baseline (reviewRequired: true)
+    await waitFor(() => expect(reviewSwitch).toBeChecked());
+    expect(screen.getByText("所有更改已保存")).toBeVisible();
+
+    // Edit again and attempt navigation -> discard AlertDialog MUST still trigger
+    await user.click(reviewSwitch);
+    expect(reviewSwitch).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "概览" }));
+    const navAlert = within(await screen.findByRole("alertdialog"));
+    expect(navAlert.getByText("放弃未保存的更改？")).toBeVisible();
+  });
+
+  it("preserves literal null in legacy unquoted notice logs while treating quoted empty string as dash", () => {
+    const tZh = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+      translate("zh-CN", key, params);
+    const helpersZh = {
+      t: tZh,
+      resolveName: (id: string) => id,
+      formatDate: (iso: string | null) => iso ?? "—",
+    };
+
+    expect(
+      formatLogDetail(
+        {
+          at: "2026-01-01T00:00:00Z",
+          actorId: "me",
+          action: "settings",
+          target: "NextTodo",
+          detail: "Banner hello → null",
+        },
+        helpersZh,
+      ),
+    ).toBe("工作区横幅: hello → null");
+
+    expect(
+      formatLogDetail(
+        {
+          at: "2026-01-01T00:00:00Z",
+          actorId: "me",
+          action: "settings",
+          target: "NextTodo",
+          detail: 'Banner "" → "null"',
+        },
+        helpersZh,
+      ),
+    ).toBe("工作区横幅: — → null");
+  });
+
+  it("preserves DetailSheet list-origin in history.state across browser Back and Forward", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/users");
+
+    await user.click(screen.getByRole("button", { name: /Chen chen@example.com/ }));
+    expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
+    expect(window.location.search).toBe("?id=member");
+
+    // Browser Back closes sheet to /admin/users
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chen" })).toBeNull());
+    expect(window.location.pathname).toBe("/admin/users");
+    expect(window.location.search).toBe("");
+
+    // Browser Forward reopens sheet with list-origin preserved in history.state
+    act(() => {
+      window.history.forward();
+    });
+    expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
+    expect(window.location.search).toBe("?id=member");
+
+    // Closing sheet uses history.back() instead of replaceState (no duplicate adjacent list entry)
+    const backSpy = vi.spyOn(window.history, "back");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chen" })).toBeNull());
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(replaceSpy).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/admin/users");
+    expect(window.location.search).toBe("");
+  });
+
+  it("ignores delayed starter workspace create/join responses after silent /admin exit switches accounts (B1)", async () => {
+    const user = userEvent.setup();
+    const createWsDeferred = createDeferred<WorkspaceSummaryDto>();
+    const joinWsDeferred = createDeferred<WorkspaceSummaryDto>();
+    const accountB: AuthResponse = {
+      ...session,
+      adminRole: "none",
+      createLimit: 3,
+      createdCount: 0,
+      user: {
+        ...session.user,
+        id: "account-b",
+        displayName: "Account B",
+        email: "b@example.com",
+      },
+      workspaces: [],
+    };
+
+    // 1. Delayed create from Admin A must NOT pollute Account B
+    window.history.replaceState(null, "", "/");
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root", createLimit: 3, createdCount: 0, workspaces: [] })
+      .mockResolvedValueOnce(accountB);
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+    vi.spyOn(api.workspaces, "create").mockReturnValueOnce(createWsDeferred.promise);
+
+    const first = render(<App />);
+    await user.click(await screen.findByRole("button", { name: "创建工作区" }));
+    await user.click(screen.getByRole("link", { name: "系统管理" }));
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+
+    await waitFor(() => expect(screen.queryByRole("link", { name: "系统管理" })).toBeNull());
+    expect(screen.getByRole("heading", { name: "暂无工作区" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "创建工作区" })).toBeEnabled();
+
+    await act(async () => {
+      createWsDeferred.resolve({
+        id: "ws-from-a",
+        name: "Admin A Secret Workspace",
+        inviteCode: "SECRETAA",
+        role: "admin",
+        memberCount: 1,
+        createdAt: "2026-01-01T00:00:00Z",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByRole("heading", { name: "暂无工作区" })).toBeVisible();
+    expect(screen.queryByText("Admin A Secret Workspace")).toBeNull();
+    expect(screen.getByText(/已创建团队 0 \/ 3/)).toBeVisible();
+    first.unmount();
+
+    // 2. Delayed join from Admin A must NOT pollute Account B
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root", createLimit: 3, createdCount: 0, workspaces: [] })
+      .mockResolvedValueOnce(accountB);
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+    vi.spyOn(api.workspaces, "join").mockReturnValueOnce(joinWsDeferred.promise);
+
+    render(<App />);
+    const inviteInput = await screen.findByLabelText("通过邀请码加入");
+    await user.type(inviteInput, "JOIN1234");
+    await user.click(screen.getByRole("button", { name: "加入" }));
+    await user.click(screen.getByRole("link", { name: "系统管理" }));
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+
+    await waitFor(() => expect(screen.queryByRole("link", { name: "系统管理" })).toBeNull());
+    expect(screen.getByLabelText("通过邀请码加入")).toHaveValue("");
+
+    await act(async () => {
+      joinWsDeferred.resolve({
+        id: "ws-joined-by-a",
+        name: "Joined By A",
+        inviteCode: "JOINEDAA",
+        role: "member",
+        memberCount: 2,
+        createdAt: "2026-01-01T00:00:00Z",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByRole("heading", { name: "暂无工作区" })).toBeVisible();
+    expect(screen.queryByText("Joined By A")).toBeNull();
+  });
+
+  it("invalidates stale silent /auth/me refresh when user creates a workspace after exiting /admin (I1)", async () => {
+    const user = userEvent.setup();
+    const staleMeDeferred = createDeferred<AuthResponse>();
+    const createdWorkspace: WorkspaceSummaryDto = {
+      id: "ws-newly-created",
+      name: "Fresh Team",
+      inviteCode: "FRESH001",
+      role: "admin",
+      memberCount: 1,
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+
+    window.history.replaceState(null, "", "/admin");
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root", createLimit: 3, createdCount: 0, workspaces: [] })
+      .mockReturnValueOnce(staleMeDeferred.promise);
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+    vi.spyOn(api.workspaces, "create").mockResolvedValueOnce(createdWorkspace);
+    vi.spyOn(api.members, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.tags, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.summary, "get").mockResolvedValue({
+      inboxCount: 0,
+      todayCount: 0,
+      upcomingCount: 0,
+      allOpenCount: 0,
+      completedCount: 0,
+      overdueCount: 0,
+      unreadNotificationCount: 0,
+    });
+    vi.spyOn(api.tasks, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.notifications, "list").mockResolvedValue({ items: [], unreadCount: 0 });
+
+    render(<App />);
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+
+    // Create a new workspace while the silent /auth/me from /admin exit is still pending
+    await user.click(await screen.findByRole("button", { name: "创建工作区" }));
+    expect(await screen.findByText("Fresh Team")).toBeVisible();
+
+    // Now the older /auth/me resolves with stale empty workspaces -> MUST NOT wipe the newly created workspace
+    await act(async () => {
+      staleMeDeferred.resolve({
+        ...session,
+        adminRole: "root",
+        createLimit: 3,
+        createdCount: 0,
+        workspaces: [],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByText("Fresh Team")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "暂无工作区" })).toBeNull();
+  });
+
+  it("marks list-origin in history.state when opening a DetailSheet from same-section sidebar search (N1)", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/users");
+
+    const nav = screen.getByRole("navigation", { name: "系统管理" });
+    const quickSearch = screen.getByRole("searchbox", { name: "搜索用户或团队" });
+    await user.type(quickSearch, "Chen");
+    await user.click(within(nav).getByRole("button", { name: /Chen/ }));
+    expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
+    expect(window.location.pathname).toBe("/admin/users");
+    expect(window.location.search).toBe("?id=member");
+
+    // Back -> Forward -> Close must use history.back() without creating duplicate /admin/users entries
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chen" })).toBeNull());
+
+    act(() => {
+      window.history.forward();
+    });
+    expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
+
+    const backSpy = vi.spyOn(window.history, "back");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chen" })).toBeNull());
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(replaceSpy).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/admin/users");
+    expect(window.location.search).toBe("");
+    backSpy.mockRestore();
+    replaceSpy.mockRestore();
+
+    // Same check on Teams section via sidebar quick search
+    await user.click(within(nav).getByRole("button", { name: "团队" }));
+    expect(window.location.pathname).toBe("/admin/teams");
+    await user.type(quickSearch, "Engin");
+    await user.click(within(nav).getByRole("button", { name: /Engineering/ }));
+    expect(await screen.findByRole("dialog", { name: "Engineering" })).toBeVisible();
+    expect(window.location.search).toBe("?id=team");
+
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Engineering" })).toBeNull());
+    act(() => {
+      window.history.forward();
+    });
+    expect(await screen.findByRole("dialog", { name: "Engineering" })).toBeVisible();
+
+    const teamBackSpy = vi.spyOn(window.history, "back");
+    const teamReplaceSpy = vi.spyOn(window.history, "replaceState");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Engineering" })).toBeNull());
+    expect(teamBackSpy).toHaveBeenCalledTimes(1);
+    expect(teamReplaceSpy).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/admin/teams");
+    expect(window.location.search).toBe("");
+  });
+
+  it("still applies cross-account silent /auth/me switch when Account A create/join resolves before /auth/me returns (Round 4 B1/I1)", async () => {
+    const user = userEvent.setup();
+    const accountB: AuthResponse = {
+      ...session,
+      adminRole: "none",
+      createLimit: 3,
+      createdCount: 0,
+      user: {
+        ...session.user,
+        id: "account-b",
+        displayName: "Account B",
+        email: "b@example.com",
+      },
+      workspaces: [],
+    };
+    const mockWorkspaceApis = () => {
+      vi.spyOn(api.members, "list").mockResolvedValue({ items: [] });
+      vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+      vi.spyOn(api.tags, "list").mockResolvedValue({ items: [] });
+      vi.spyOn(api.summary, "get").mockResolvedValue({
+        inboxCount: 0,
+        todayCount: 0,
+        upcomingCount: 0,
+        allOpenCount: 0,
+        completedCount: 0,
+        overdueCount: 0,
+        unreadNotificationCount: 0,
+      });
+      vi.spyOn(api.tasks, "list").mockResolvedValue({ items: [] });
+      vi.spyOn(api.notifications, "list").mockResolvedValue({ items: [], unreadCount: 0 });
+    };
+
+    // 1. Account A exits /admin -> silent /auth/me (for Account B) pending -> Account A creates workspace FIRST -> /auth/me (B) resolves SECOND -> MUST switch to Account B
+    window.history.replaceState(null, "", "/admin");
+    const switchMeCreate = createDeferred<AuthResponse>();
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root", createLimit: 3, createdCount: 0, workspaces: [] })
+      .mockReturnValueOnce(switchMeCreate.promise);
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+    vi.spyOn(api.workspaces, "create").mockResolvedValueOnce({
+      id: "ws-created-by-a",
+      name: "Admin A Team",
+      inviteCode: "TEAMAAAA",
+      role: "admin",
+      memberCount: 1,
+      createdAt: "2026-01-01T00:00:00Z",
+    });
+    mockWorkspaceApis();
+
+    const first = render(<App />);
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+    await user.click(await screen.findByRole("button", { name: "创建工作区" }));
+    expect(await screen.findByText("Admin A Team")).toBeVisible();
+
+    // Now silent /auth/me returns Account B -> must NOT be dropped despite workspaceStateEpoch bump!
+    await act(async () => {
+      switchMeCreate.resolve(accountB);
+    });
+    expect(await screen.findByRole("heading", { name: "暂无工作区" })).toBeVisible();
+    expect(screen.queryByText("Admin A Team")).toBeNull();
+    expect(screen.queryByRole("link", { name: "系统管理" })).toBeNull();
+    first.unmount();
+
+    // 2. Same opposite-order check for join path
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/admin");
+    const switchMeJoin = createDeferred<AuthResponse>();
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root", createLimit: 3, createdCount: 0, workspaces: [] })
+      .mockReturnValueOnce(switchMeJoin.promise);
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+    vi.spyOn(api.workspaces, "join").mockResolvedValueOnce({
+      id: "ws-joined-by-a",
+      name: "Admin A Joined Team",
+      inviteCode: "JOINAAAA",
+      role: "member",
+      memberCount: 2,
+      createdAt: "2026-01-01T00:00:00Z",
+    });
+    mockWorkspaceApis();
+
+    render(<App />);
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+    const inviteInput = await screen.findByLabelText("通过邀请码加入");
+    await user.type(inviteInput, "JOINAAAA");
+    await user.click(screen.getByRole("button", { name: "加入" }));
+    expect(await screen.findByText("Admin A Joined Team")).toBeVisible();
+
+    await act(async () => {
+      switchMeJoin.resolve(accountB);
+    });
+    expect(await screen.findByRole("heading", { name: "暂无工作区" })).toBeVisible();
+    expect(screen.queryByText("Admin A Joined Team")).toBeNull();
+    expect(screen.queryByRole("link", { name: "系统管理" })).toBeNull();
+  });
+
+  it("does not double-increment createdCount when same-account /auth/me already includes the newly created workspace (Round 4 Important)", async () => {
+    const user = userEvent.setup();
+    const createWsDeferred = createDeferred<WorkspaceSummaryDto>();
+    const exitMeDeferred = createDeferred<AuthResponse>();
+    const createdWorkspace: WorkspaceSummaryDto = {
+      id: "ws-once",
+      name: "Single Created Team",
+      inviteCode: "ONCE0001",
+      role: "admin",
+      memberCount: 1,
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+
+    window.history.replaceState(null, "", "/admin");
+    vi.spyOn(api.auth, "me")
+      .mockResolvedValueOnce({ ...session, adminRole: "root", createLimit: 3, createdCount: 0, workspaces: [] })
+      .mockReturnValueOnce(exitMeDeferred.promise);
+    vi.spyOn(api.admin, "load").mockResolvedValue(snapshot("root"));
+    vi.spyOn(api.workspaces, "create").mockReturnValueOnce(createWsDeferred.promise);
+    vi.spyOn(api.members, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.tags, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.summary, "get").mockResolvedValue({
+      inboxCount: 0,
+      todayCount: 0,
+      upcomingCount: 0,
+      allOpenCount: 0,
+      completedCount: 0,
+      overdueCount: 0,
+      unreadNotificationCount: 0,
+    });
+    vi.spyOn(api.tasks, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.notifications, "list").mockResolvedValue({ items: [], unreadCount: 0 });
+
+    render(<App />);
+    await screen.findByText("1 份申请等待审核");
+    await user.click(screen.getByRole("link", { name: "返回工作区" }));
+
+    // Click Create Workspace while silent /auth/me is still in flight
+    await user.click(await screen.findByRole("button", { name: "创建工作区" }));
+
+    // Silent /auth/me returns FIRST already reflecting createdWorkspace and createdCount: 1
+    await act(async () => {
+      exitMeDeferred.resolve({
+        ...session,
+        adminRole: "root",
+        createLimit: 3,
+        createdCount: 1,
+        workspaces: [createdWorkspace],
+      });
+    });
+    expect(await screen.findByText("Single Created Team")).toBeVisible();
+
+    // Then the create response resolves SECOND -> must NOT increment createdCount to 2
+    await act(async () => {
+      createWsDeferred.resolve(createdWorkspace);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Open Team Settings -> Create Team tab to verify TeamUsage displays 1 / 3 (NOT 2 / 3)
+    await user.click(screen.getByRole("button", { name: /Single Created Team/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "创建团队" }));
+    expect(await screen.findByText("已创建团队 1 / 3")).toBeVisible();
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Ref } from "react";
-import { VisuallyHidden } from "radix-ui";
+import { AppSidebar, SidebarToggle, sidebarItemClass as PINNED_VIEW_CLASS } from "@/components/AppShell";
 import type {
   ProjectDto,
   SmartView,
@@ -9,6 +9,7 @@ import type {
   WorkspaceSummaryDto,
 } from "@contracts/api";
 import { useSiteAccess } from "@/components/admin/SiteAccess";
+import { isUnmodifiedPrimaryClick } from "@/components/admin/adminRoutes";
 import {
   Archive,
   Bell,
@@ -24,7 +25,6 @@ import {
   Layers,
   LogOut,
   MoreHorizontal,
-  PanelLeftClose,
   Pencil,
   Plus,
   Search,
@@ -47,21 +47,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
-import {
-  isFocusableLiveElement,
-  resolveFocusTarget,
-  type FocusTargetResolver,
-} from "@/lib/focusRestore";
+import type { FocusTargetResolver } from "@/lib/focusRestore";
 import { getSmartViewMeta, getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { MY_TASKS_VIEW_ID, type SavedTaskView } from "@/lib/savedTaskViews";
-import { useIsDesktop } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 
@@ -120,8 +114,6 @@ const SMART_VIEWS: {
   { id: "archived", shortcut: "6", icon: Archive },
 ];
 
-const PINNED_VIEW_CLASS = "group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-text-secondary outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:bg-active-surface aria-[current=page]:font-medium aria-[current=page]:text-foreground";
-
 export function Sidebar({
   user,
   workspaces,
@@ -158,31 +150,13 @@ export function Sidebar({
   onDeleteTag,
   onLogout,
 }: SidebarProps) {
-  const { admin } = useSiteAccess();
+  const { admin, navigatePath } = useSiteAccess();
   const { locale, t } = useI18n();
-  const isDesktopViewport = useIsDesktop();
   const [showArchived, setShowArchived] = useState(false);
   const desktopAccountTriggerRef = useRef<HTMLButtonElement>(null);
   const pendingAccountSettingsRef = useRef(false);
   const suppressMenuCloseFocusRef = useRef(false);
   const suppressMobileCloseFocusRef = useRef(false);
-  const mobileOpenerRef = useRef<HTMLElement | null>(null);
-  const wasMobileOpenRef = useRef(false);
-  const mobileDrawerOpen = isOpenMobile && !isDesktopViewport;
-
-  if (mobileDrawerOpen && !wasMobileOpenRef.current) {
-    const active =
-      typeof document !== "undefined" ? document.activeElement : null;
-    mobileOpenerRef.current = isFocusableLiveElement(active) ? active : null;
-  }
-  wasMobileOpenRef.current = mobileDrawerOpen;
-
-  useEffect(() => {
-    if (isDesktopViewport && isOpenMobile) {
-      onCloseMobile();
-    }
-  }, [isDesktopViewport, isOpenMobile, onCloseMobile]);
-
   useEffect(() => {
     if (isOpenMobile) {
       suppressMobileCloseFocusRef.current = false;
@@ -212,10 +186,7 @@ export function Sidebar({
   };
 
   const renderSidebarContent = (isDesktop: boolean) => (
-    <aside
-      data-sidebar-surface={isDesktop ? "desktop" : "mobile"}
-      className="flex h-full w-64 flex-col border-r border-border bg-sidebar select-none"
-    >
+    <>
       {/* Workspace switcher header */}
       <div className="px-3 pt-3 pb-2">
         <div className="flex items-center gap-0.5">
@@ -291,8 +262,24 @@ export function Sidebar({
                   );
                 })}
               </div>
-
               <DropdownMenuSeparator />
+              {admin && (
+                <DropdownMenuItem asChild>
+                  <a
+                    href="/admin"
+                    onClick={(event) => {
+                      if (navigatePath && isUnmodifiedPrimaryClick(event)) {
+                        event.preventDefault();
+                        onCloseMobile();
+                        navigatePath("/admin");
+                      }
+                    }}
+                  >
+                    <Settings className="size-3.5" />
+                    {t("admin.title")}
+                  </a>
+                </DropdownMenuItem>
+              )}
 
               <DropdownMenuItem
                 onSelect={() => {
@@ -342,32 +329,11 @@ export function Sidebar({
             <TooltipContent>{t("sidebar.teamSettings")}</TooltipContent>
           </Tooltip>
 
-          {isDesktop ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={onToggleCollapseDesktop}
-                  aria-label={t("sidebar.collapse")}
-                  className="hidden lg:inline-flex"
-                >
-                  <PanelLeftClose className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("sidebar.collapse")}</TooltipContent>
-            </Tooltip>
-          ) : (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={onCloseMobile}
-              aria-label={t("sidebar.close")}
-              className="lg:hidden"
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          )}
+          <SidebarToggle
+            isDesktop={isDesktop}
+            onToggleCollapseDesktop={onToggleCollapseDesktop}
+            onCloseMobile={onCloseMobile}
+          />
         </div>
       </div>
 
@@ -848,7 +814,18 @@ export function Sidebar({
               </DropdownMenuItem>
               {admin && (
                 <DropdownMenuItem asChild>
-                  <a href="/admin">{t("admin.title")}</a>
+                  <a
+                    href="/admin"
+                    onClick={(event) => {
+                      if (navigatePath && isUnmodifiedPrimaryClick(event)) {
+                        event.preventDefault();
+                        onCloseMobile();
+                        navigatePath("/admin");
+                      }
+                    }}
+                  >
+                    {t("admin.title")}
+                  </a>
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
@@ -887,61 +864,30 @@ export function Sidebar({
           </Tooltip>
         </div>
       </div>
-    </aside>
+    </>
   );
 
   return (
-    <>
-      {/* Desktop collapsible sidebar */}
-      {!isCollapsedDesktop && (
-        <div
-          data-viewport-only="desktop"
-          data-sidebar-shell="desktop"
-          className="hidden h-full shrink-0 lg:block"
-        >
-          {renderSidebarContent(true)}
-        </div>
-      )}
-
-      {/* Mobile off-canvas drawer */}
-      <Sheet
-        open={mobileDrawerOpen}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) onCloseMobile();
-        }}
-      >
-        <SheetContent
-          side="left"
-          aria-describedby={undefined}
-          onCloseAutoFocus={(event) => {
-            if (pendingAccountSettingsRef.current) {
-              pendingAccountSettingsRef.current = false;
-              event.preventDefault();
-              onOpenSettings(null);
-              return;
-            }
-            if (suppressMobileCloseFocusRef.current) {
-              suppressMobileCloseFocusRef.current = false;
-              event.preventDefault();
-              return;
-            }
-            const target = resolveFocusTarget([
-              mobileOpenerRef.current,
-              mobileReturnFocusTo,
-            ]);
-            if (target) {
-              event.preventDefault();
-              target.focus({ preventScroll: true });
-            }
-          }}
-          className="w-64 p-0 lg:hidden"
-        >
-          <VisuallyHidden.Root>
-            <SheetTitle>{t("sidebar.workspaces")}</SheetTitle>
-          </VisuallyHidden.Root>
-          {renderSidebarContent(false)}
-        </SheetContent>
-      </Sheet>
-    </>
+    <AppSidebar
+      title={t("sidebar.workspaces")}
+      isCollapsedDesktop={isCollapsedDesktop}
+      isOpenMobile={isOpenMobile}
+      onCloseMobile={onCloseMobile}
+      mobileReturnFocusTo={mobileReturnFocusTo}
+      onBeforeRestoreFocus={() => {
+        if (pendingAccountSettingsRef.current) {
+          pendingAccountSettingsRef.current = false;
+          onOpenSettings(null);
+          return true;
+        }
+        if (suppressMobileCloseFocusRef.current) {
+          suppressMobileCloseFocusRef.current = false;
+          return true;
+        }
+        return false;
+      }}
+    >
+      {renderSidebarContent}
+    </AppSidebar>
   );
 }

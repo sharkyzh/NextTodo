@@ -11,13 +11,12 @@ import {
   CalendarDays,
   Kanban,
   List,
-  Menu,
-  PanelLeftOpen,
   Plus,
   RotateCcw,
   SlidersHorizontal,
   X,
 } from "lucide-react";
+import { AppHeader } from "@/components/AppShell";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -183,173 +182,128 @@ export function WorkspaceHeader({
   const doneMeta = getStatusMeta("done", locale);
 
   return (
-    <header
-      data-glass-surface="header"
-      data-calendar-header={isCalendar || undefined}
-      className="max-h-[60dvh] shrink-0 overflow-y-auto border-b border-border bg-background/95 px-4 py-1.5 backdrop-blur-sm [scrollbar-gutter:stable] sm:px-6 md:py-3"
-    >
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-start">
-        <div className="flex min-w-0 items-center gap-2.5 md:items-start">
-          <Button
-            ref={mobileMenuTriggerRef}
-            variant="outline"
-            size="icon-sm"
-            data-viewport-only="mobile"
-            onClick={onOpenMobileSidebar}
-            aria-label={t("header.openNavAria")}
-            className="size-11 lg:hidden"
-          >
-            <Menu className="h-4 w-4" />
-          </Button>
+    <AppHeader
+      title={title}
+      description={description}
+      count={countLabel}
+      projectColor={navigation.kind === "project" ? activeProject?.color : undefined}
+      showMobileDescription={navigation.kind === "project"}
+      isCalendar={isCalendar}
+      sidebarCollapsedDesktop={sidebarCollapsedDesktop}
+      onExpandDesktopSidebar={onExpandDesktopSidebar}
+      onOpenMobileSidebar={onOpenMobileSidebar}
+      mobileMenuTriggerRef={mobileMenuTriggerRef}
+      expandSidebarTriggerRef={expandSidebarTriggerRef}
+      actions={
+        <>
+          <div className="flex flex-wrap items-center gap-2 max-md:col-span-2 max-md:row-start-2">
+            {personalView && (
+              <div role="group" aria-label={t("header.viewModeAria")} data-glass-surface="segmented" className="inline-flex rounded-lg border border-border bg-sidebar p-0.5">
+                <Button type="button" size="sm" variant={isCalendar ? "ghost" : "secondary"} aria-label={t("header.list")} aria-pressed={!isCalendar} onClick={() => personalView.onChangePresentation("list")} className="max-md:size-9 max-md:p-0">
+                  <List className="size-3.5" aria-hidden="true" />
+                  <span className="hidden md:inline">{t("header.list")}</span>
+                </Button>
+                <Button type="button" size="sm" variant={isCalendar ? "secondary" : "ghost"} aria-label={t("calendar.title")} aria-pressed={isCalendar} onClick={() => personalView.onChangePresentation("calendar")} className="max-md:size-9 max-md:p-0">
+                  <CalendarDays className="size-3.5" aria-hidden="true" />
+                  <span className="hidden md:inline">{t("calendar.title")}</span>
+                </Button>
+              </div>
+            )}
+            {!isArchivedView && !isCalendar && !personalView && (
+              <div
+                role="group"
+                data-glass-surface="segmented"
+                aria-label={t("header.viewModeAria")}
+                className="inline-flex rounded-lg border border-border bg-sidebar p-0.5"
+              >
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => onChangeDisplayMode("list")}
+                      aria-label={t("header.list")}
+                      aria-pressed={displayMode === "list"}
+                      className={cn(
+                        "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
+                        displayMode === "list"
+                          ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
+                          : "text-text-secondary hover:text-foreground",
+                      )}
+                    >
+                      <List className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="hidden md:inline">{t("header.list")}</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("header.listViewTitle")}</TooltipContent>
+                </Tooltip>
 
-          {sidebarCollapsedDesktop && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => onChangeDisplayMode("board")}
+                      aria-label={t("header.board")}
+                      aria-pressed={displayMode === "board"}
+                      className={cn(
+                        "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
+                        displayMode === "board"
+                          ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
+                          : "text-text-secondary hover:text-foreground",
+                      )}
+                    >
+                      <Kanban className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="hidden md:inline">{t("header.board")}</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{t("header.boardViewTitle")}</TooltipContent>
+                </Tooltip>
+              </div>
+            )}
+
+            <Button
+              type="button"
+              variant={hasActiveFilters ? "secondary" : "outline"}
+              data-filter-active={hasActiveFilters || undefined}
+              aria-expanded={filtersOpen}
+              aria-controls={filtersId}
+              onClick={() => setFiltersOpen(!filtersOpen)}
+              className="ml-auto h-11 gap-1.5 px-2.5 shadow-none md:hidden"
+            >
+              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+              {t("header.filters")}
+              {hasActiveFilters && (
+                <Badge variant="muted" className="px-1.5 tabular-nums">
+                  {activeFilterCount}
+                </Badge>
+              )}
+            </Button>
+
+            {onSaveView && (
+              <Button type="button" variant="ghost" aria-label={saveViewLabel} title={saveViewLabel} onClick={onSaveView} className="text-text-secondary max-md:size-11 max-md:p-0">
+                <Bookmark className="size-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">{saveViewLabel}</span>
+              </Button>
+            )}
+          </div>
+
+          {!isArchivedView && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
-                  ref={expandSidebarTriggerRef}
-                  variant="outline"
-                  size="icon-sm"
-                  data-viewport-only="desktop"
-                  onClick={onExpandDesktopSidebar}
-                  aria-label={t("header.expandSidebar")}
-                  className="mt-0.5 hidden lg:inline-flex"
+                  onClick={onNewTaskClick}
+                  aria-label={t("header.newTask")}
+                  className="col-start-2 row-start-1 text-[13px] max-md:size-11 max-md:p-0 md:col-start-3"
                 >
-                  <PanelLeftOpen className="h-4 w-4" />
+                  <Plus className="size-4 stroke-[2.5]" aria-hidden="true" />
+                  <span className="hidden md:inline">{t("header.newTask")}</span>
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>{t("header.expandSidebar")}</TooltipContent>
+              <TooltipContent>{t("header.newTaskTitle")}</TooltipContent>
             </Tooltip>
           )}
-
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <h1 title={title} className="truncate text-xl font-semibold tracking-tight text-foreground md:text-[22px]">
-                {navigation.kind === "project" && activeProject && (
-                  <span className="mr-2 inline-block size-3 rounded-full align-middle" style={{ backgroundColor: activeProject.color }} />
-                )}
-                {title}
-              </h1>
-              <Badge variant="muted" className="min-w-6 max-w-full justify-center bg-brand-soft text-xs whitespace-normal text-primary tabular-nums">
-                {countLabel}
-              </Badge>
-            </div>
-            <p
-              className={cn(
-                "mt-0.5 truncate text-xs text-muted-foreground",
-                navigation.kind !== "project" && "max-md:sr-only",
-              )}
-            >
-              {description}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 max-md:col-span-2 max-md:row-start-2">
-          {personalView && (
-            <div role="group" aria-label={t("header.viewModeAria")} data-glass-surface="segmented" className="inline-flex rounded-lg border border-border bg-sidebar p-0.5">
-              <Button type="button" size="sm" variant={isCalendar ? "ghost" : "secondary"} aria-label={t("header.list")} aria-pressed={!isCalendar} onClick={() => personalView.onChangePresentation("list")} className="max-md:size-9 max-md:p-0">
-                <List className="size-3.5" aria-hidden="true" />
-                <span className="hidden md:inline">{t("header.list")}</span>
-              </Button>
-              <Button type="button" size="sm" variant={isCalendar ? "secondary" : "ghost"} aria-label={t("calendar.title")} aria-pressed={isCalendar} onClick={() => personalView.onChangePresentation("calendar")} className="max-md:size-9 max-md:p-0">
-                <CalendarDays className="size-3.5" aria-hidden="true" />
-                <span className="hidden md:inline">{t("calendar.title")}</span>
-              </Button>
-            </div>
-          )}
-          {!isArchivedView && !isCalendar && !personalView && (
-            <div
-              role="group"
-              data-glass-surface="segmented"
-              aria-label={t("header.viewModeAria")}
-              className="inline-flex rounded-lg border border-border bg-sidebar p-0.5"
-            >
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={() => onChangeDisplayMode("list")}
-                    aria-label={t("header.list")}
-                    aria-pressed={displayMode === "list"}
-                    className={cn(
-                      "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
-                      displayMode === "list"
-                        ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                        : "text-text-secondary hover:text-foreground",
-                    )}
-                  >
-                    <List className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden md:inline">{t("header.list")}</span>
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>{t("header.listViewTitle")}</TooltipContent>
-              </Tooltip>
-
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={() => onChangeDisplayMode("board")}
-                    aria-label={t("header.board")}
-                    aria-pressed={displayMode === "board"}
-                    className={cn(
-                      "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
-                      displayMode === "board"
-                        ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                        : "text-text-secondary hover:text-foreground",
-                    )}
-                  >
-                    <Kanban className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden md:inline">{t("header.board")}</span>
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>{t("header.boardViewTitle")}</TooltipContent>
-              </Tooltip>
-            </div>
-          )}
-
-          <Button
-            type="button"
-            variant={hasActiveFilters ? "secondary" : "outline"}
-            data-filter-active={hasActiveFilters || undefined}
-            aria-expanded={filtersOpen}
-            aria-controls={filtersId}
-            onClick={() => setFiltersOpen(!filtersOpen)}
-            className="ml-auto h-11 gap-1.5 px-2.5 shadow-none md:hidden"
-          >
-            <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-            {t("header.filters")}
-            {hasActiveFilters && (
-              <Badge variant="muted" className="px-1.5 tabular-nums">
-                {activeFilterCount}
-              </Badge>
-            )}
-          </Button>
-
-          {onSaveView && (
-            <Button type="button" variant="ghost" aria-label={saveViewLabel} title={saveViewLabel} onClick={onSaveView} className="text-text-secondary max-md:size-11 max-md:p-0">
-              <Bookmark className="size-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">{saveViewLabel}</span>
-            </Button>
-          )}
-        </div>
-
-        {!isArchivedView && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                onClick={onNewTaskClick}
-                aria-label={t("header.newTask")}
-                className="col-start-2 row-start-1 text-[13px] max-md:size-11 max-md:p-0 md:col-start-3"
-              >
-                <Plus className="size-4 stroke-[2.5]" aria-hidden="true" />
-                <span className="hidden md:inline">{t("header.newTask")}</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("header.newTaskTitle")}</TooltipContent>
-          </Tooltip>
-        )}
-      </div>
+        </>
+      }
+    >
 
       {/* Facet filters bar */}
       <div
@@ -561,6 +515,6 @@ export function WorkspaceHeader({
           ))}
         </div>
       )}
-    </header>
+    </AppHeader>
   );
 }

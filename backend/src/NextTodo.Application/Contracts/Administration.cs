@@ -76,6 +76,29 @@ public sealed record SiteDefaults(SiteSettings Settings, HashSet<Guid> Roots)
     public string Role(User user) => Roots.Contains(user.Id) ? "root" : user.AdminRole;
 }
 
+public sealed record AdminUserDto(Guid Id, string Email, string DisplayName, string AvatarColor, string Status,
+    string Role, DateTime CreatedAt, DateTime? LastLoginAt, DateTime? ReviewedAt, string Reason, string Rejection,
+    string? InvitedTeam, int? CreateLimit, int? UserMb, long Bytes);
+
+public sealed record AdminInviteUseDto(Guid UserId, DateTime At);
+
+public sealed record AdminTeamDto(Guid Id, string Name, Guid OwnerId, DateTime CreatedAt, bool Disabled,
+    int? MemberLimit, int? TeamMb, int TaskCount, long Bytes, IReadOnlyList<Guid> MemberIds, bool InviteRevoked,
+    DateTime? InviteExpiresAt, int InviteUses, int InviteLimit, bool AllowRegistration,
+    IReadOnlyList<AdminInviteUseDto> InviteHistory);
+
+public sealed record AdminLogDto(DateTime At, Guid ActorId, string Action, string Target, string Detail);
+public sealed record AdminTrendPointDto(string Date, int Users, int Tasks);
+
+public sealed record AdminDiagnosticsDto(string Version, int SchemaVersion, long UptimeSeconds, long DatabaseBytes,
+    long DatabaseWalBytes, long AttachmentBytes, bool MailConfigured, DateTime? LastBackupAt, bool Healthy,
+    DateTime GeneratedAt, int TotalLogsCount);
+
+public sealed record AdminSnapshotDto(SiteSettings Settings, IReadOnlyList<AdminUserDto> Users,
+    IReadOnlyList<AdminTeamDto> Teams, IReadOnlyList<AdminLogDto> Logs, IReadOnlyList<AdminTrendPointDto> Trend,
+    AdminDiagnosticsDto Diagnostics);
+
+public sealed record AdminTestMailRequest(string To);
 public sealed record ReviewRequest(Guid[] Ids, [property: JsonRequired] bool Approve, string? Reason);
 public sealed record AdminUserRequest(Guid Id, string Action, int? CreateLimit, int? UserMb, string? Role);
 public sealed record AdminTeamRequest(Guid Id, string Action, Guid? OwnerId, int? MemberLimit, int? TeamMb,
