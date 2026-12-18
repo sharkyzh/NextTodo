@@ -20,9 +20,9 @@
 
 ## 本机一键升级
 
-已部署到 `C:\tools\NextTodo` 且使用 Windows 服务 `NextTodo.Api` 时，在仓库根目录双击 `Upgrade.cmd`，同意管理员权限提示。请只使用可信的发布产物。脚本按名称中的时间戳，从 `artifacts/publish/<时间戳>/` 和 `Deploy/dist/nexttodo-<时间戳>-windows-x64.zip` 中选最新的一份，不重新构建，也不合并单组件包。
+已部署到 `C:\tools\NextTodo` 且使用 Windows 服务 `NextTodo.Api` 时，在仓库根目录双击 `Upgrade.cmd`。脚本先调用 `Publish.ps1` 发布前后端，需要上文列出的构建环境。发布成功后同意管理员权限提示，即可使用本次生成的 `artifacts/publish/<时间戳>/` 升级。发布失败时不会停服或使用旧包。
 
-可在仓库根目录预览选择结果，或在管理员 PowerShell 中指定发布目录或 ZIP。
+直接运行 `Deploy/upgrade.ps1` 可跳过构建。默认按名称中的时间戳，从 `artifacts/publish/<时间戳>/` 和 `Deploy/dist/nexttodo-<时间戳>-windows-x64.zip` 中选最新的一份。可先预览，或在管理员 PowerShell 中指定可信的发布目录或 ZIP。
 
 ```powershell
 .\Deploy\upgrade.ps1 -WhatIf
@@ -32,7 +32,7 @@
 - 含后端时先停服，再备份 `backend` 和 `data`，包括本机的 `backend\data` 数据库及 `data\attachments` 附件。含前端时同时备份 `frontend`。仅升级前端且服务已运行时，后端保持运行。服务原先停止时也会备份后端和数据，升级后启动服务。
 - 保留服务器的 `appsettings*.json`、两端的 `web.config`、`nssm.exe` 和日志。按文件覆盖，旧版多余文件不会自动删除。新版需要的配置变更请单独核对。
 - 等待 `http://127.0.0.1:15180/api/health` 返回 `status=ok`，看到 `NextTodo upgrade succeeded.` 即完成。文件更新或健康检查失败时，脚本尝试恢复本次备份和原服务状态。升级期间请暂停写入，回退会把数据恢复到备份时点。
-- 备份保存在 `C:\tools\NextTodo\backups\<时间戳>\`，回退时会将失败现场移入其中的 `failed\`。请预留空间并限制备份访问权限。若数据库或附件改放在上述目录之外，须另行备份和恢复。
+- 备份保存在 `C:\tools\NextTodo\backups\nexttodo-<时间戳>.zip`。每次压缩成功后，所有组件合计保留最新 3 份，旧版目录备份不参与清理。回退时会将失败现场移入 `backups\failed-<时间戳>\`。请为临时副本和 ZIP 预留空间并限制备份访问权限。若数据库或附件改放在上述目录之外，须另行备份和恢复。
 
 ## 部署后端
 

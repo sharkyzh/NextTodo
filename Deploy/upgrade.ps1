@@ -9,11 +9,11 @@ $ErrorActionPreference = 'Stop'
 $install = 'C:\tools\NextTodo'
 $service = 'NextTodo.Api'
 $healthUrl = 'http://127.0.0.1:15180/api/health'
+$stamp = '\d{8}-\d{6}-\d{3}'
 
 function Find-LatestPackage {
     $publish = Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts/publish'
     $dist = Join-Path $PSScriptRoot 'dist'
-    $stamp = '\d{8}-\d{6}-\d{3}'
     $candidates = @(
         if (Test-Path -LiteralPath $publish) {
             Get-ChildItem -LiteralPath $publish -Directory | Where-Object Name -Match "^$stamp$"
@@ -135,7 +135,7 @@ try {
     )
     Write-Host "Component: $component. Files: $($files.Count). Service: $status."
     if ($WhatIf) {
-        Write-Host "Preview only. Would back up $($folders -join ', '), update files and check $healthUrl."
+        Write-Host "Preview only. Would ZIP $($folders -join ', '), keep the latest 3 backups, update files and check $healthUrl."
         return
     }
 
@@ -143,15 +143,27 @@ try {
     if (!([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Run Upgrade.cmd or use an elevated PowerShell window.'
     }
-    $backup = Join-Path $install "backups\$(Get-Date -Format 'yyyyMMdd-HHmmss-fff')"
-    New-Item -ItemType Directory -Path $backup | Out-Null
-    Write-Host "Backup: $backup"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $backupRoot = Join-Path $install 'backups'
+    $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+    $backup = Join-Path $backupRoot "nexttodo-$timestamp.zip"
+    $staging = Join-Path $backupRoot ".pending-$timestamp"
+    New-Item -ItemType Directory -Path $staging | Out-Null
     $updating = $false
     try {
         if ($backend) { Stop-Api }
         foreach ($folder in $folders) {
-            Copy-Item -LiteralPath (Join-Path $install $folder) -Destination $backup -Recurse -Force
+            Copy-Item -LiteralPath (Join-Path $install $folder) -Destination $staging -Recurse -Force
         }
+
+        # Keep the snapshot available for rollback until the health check finishes.
+        [IO.Compression.ZipFile]::CreateFromDirectory($staging, "$backup.pending")
+        Rename-Item -LiteralPath "$backup.pending" -NewName "nexttodo-$timestamp.zip"
+        Write-Host "Backup: $backup"
+        Get-ChildItem -LiteralPath $backupRoot -File |
+            Where-Object Name -Match "^nexttodo-$stamp\.zip$" |
+            Sort-Object Name -Descending | Select-Object -Skip 3 |
+            Remove-Item -ErrorAction Continue
 
         $updating = $true
         foreach ($file in $files) {
@@ -168,10 +180,10 @@ try {
             if ($updating) {
                 Write-Warning 'Upgrade failed. Restoring backup...'
                 if ($manageApi) { Stop-Api }
-                $failed = New-Item -ItemType Directory -Path (Join-Path $backup 'failed')
+                $failed = New-Item -ItemType Directory -Path (Join-Path $backupRoot "failed-$timestamp")
                 foreach ($folder in $folders) {
                     Move-Item -LiteralPath (Join-Path $install $folder) -Destination $failed.FullName
-                    Copy-Item -LiteralPath (Join-Path $backup $folder) -Destination $install -Recurse -Force
+                    Copy-Item -LiteralPath (Join-Path $staging $folder) -Destination $install -Recurse -Force
                 }
             }
             if ($manageApi -and $wasRunning) { Start-HealthyApi }
@@ -179,6 +191,11 @@ try {
             throw "Upgrade failed: $failure. Recovery failed: $($_.Exception.Message). Inspect $backup"
         }
         throw "Upgrade failed: $failure. Previous state restored."
+    } finally {
+        Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction Continue
+        if (Test-Path -LiteralPath "$backup.pending") {
+            Remove-Item -LiteralPath "$backup.pending" -Force -ErrorAction Continue
+        }
     }
 } finally {
     if ($temp -and (Test-Path -LiteralPath $temp)) {
