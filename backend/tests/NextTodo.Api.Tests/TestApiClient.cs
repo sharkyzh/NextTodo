@@ -54,9 +54,10 @@ public sealed class TestApiClient
         return await Http.SendAsync(request);
     }
 
-    public async Task<AuthResponse> RegisterAsync(string email, string password, string displayName)
+    public async Task<AuthResponse> RegisterAsync(string email, string password, string displayName, string? username = null)
     {
-        var response = await PostJsonAsync("/api/auth/register", new { email, password, displayName });
+        username ??= Guid.NewGuid().ToString("N");
+        var response = await PostJsonAsync("/api/auth/register", new { email, username, password, displayName });
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions))!;
     }

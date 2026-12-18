@@ -102,6 +102,7 @@ export function AuthView({
   const [notice, setNotice] = useState<TranslationKey | null>(null);
   const [inviteCode, setInviteCode] = useState("");
   const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState("");
@@ -149,9 +150,17 @@ export function AuthView({
     setErrorState(null);
     setNotice(null);
 
-    const trimmedEmail = email.trim();
-    const adminLogin = mode === "login" && trimmedEmail.toLowerCase() === "admin";
-    if (!adminLogin && !trimmedEmail.includes("@")) {
+    const identifier = email.trim();
+    const trimmedUsername = username.trim();
+    if (mode === "login" && !identifier) {
+      setErrorState({ kind: "key", key: "auth.errorLoginId" });
+      return;
+    }
+    if (registering && !/^[a-zA-Z0-9_\u4e00-\u9fff-]{2,32}$/.test(trimmedUsername)) {
+      setErrorState({ kind: "key", key: "auth.errorUsername" });
+      return;
+    }
+    if (mode !== "login" && !identifier.includes("@")) {
       setErrorState({ kind: "key", key: "auth.errorInvalidEmail" });
       return;
     }
@@ -176,7 +185,7 @@ export function AuthView({
     setSubmitting(true);
     try {
       if (resetting) {
-        await api.auth.reset({ email: trimmedEmail, code: code.trim(), password });
+        await api.auth.reset({ email: identifier, code: code.trim(), password });
         changeMode("login");
         setNotice("auth.resetDone");
         return;
@@ -185,9 +194,10 @@ export function AuthView({
       if (!isMountedRef.current) return;
       const response =
         mode === "login"
-          ? await api.auth.login({ email: trimmedEmail, password })
+          ? await api.auth.login({ email: identifier, password })
           : await api.auth.register({
-              email: trimmedEmail,
+              email: identifier,
+              username: trimmedUsername,
               password,
               displayName: trimmedDisplayName,
               reason: config.reviewRequired ? reason.trim() : undefined,
@@ -229,6 +239,7 @@ export function AuthView({
   };
 
   const changeMode = (next: typeof mode) => {
+    if (mode === "login" && !email.includes("@")) setEmail("");
     setMode(next);
     setNotice(null);
     setReason("");
@@ -424,6 +435,21 @@ export function AuthView({
               </div>
             )}
 
+            {registering && (
+              <div className="animate-fade-up space-y-1.5">
+                <Label htmlFor="auth-username">{t("auth.username")}</Label>
+                <Input
+                  id="auth-username"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder={t("auth.usernamePlaceholder")}
+                />
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <Label htmlFor="auth-email">{t(mode === "login" ? "auth.loginId" : "auth.email")}</Label>
               <Input
@@ -435,7 +461,7 @@ export function AuthView({
                 spellCheck={false}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder={t("auth.emailPlaceholder")}
+                placeholder={t(mode === "login" ? "auth.loginIdPlaceholder" : "auth.emailPlaceholder")}
               />
             </div>
 

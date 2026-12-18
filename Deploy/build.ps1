@@ -21,13 +21,15 @@ $outputRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 }
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$packageName = "nexttodo-$timestamp-windows-x64.zip"
-$packagePath = Join-Path $outputRoot $packageName
 $stagingRoot = Join-Path $outputRoot "staging-$timestamp"
 
 Write-Host "Building NextTodo ($Component, $Configuration) in $stagingRoot"
 & (Join-Path $repositoryRoot 'Publish.ps1') -StagingDirectory $stagingRoot `
     -Component $Component -Configuration $Configuration -SkipInstall:$SkipInstall -SkipRestore:$SkipRestore
+
+$version = (Get-Content -Raw -LiteralPath (Join-Path $stagingRoot 'version.json') | ConvertFrom-Json).version
+$packageName = "nexttodo-v$version-$timestamp-windows-x64.zip"
+$packagePath = Join-Path $outputRoot $packageName
 
 if ($Component -in @('Backend', 'All')) {
     $backend = Join-Path $stagingRoot 'backend'
@@ -59,7 +61,8 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-
 
 @"
 APP_NAME=NextTodo
-VERSION=$timestamp
+VERSION=$version
+BUILD_ID=$timestamp
 CONFIGURATION=$Configuration
 COMPONENT=$Component
 TARGET=windows-x64

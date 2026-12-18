@@ -1,8 +1,16 @@
 # NextTodo Windows 打包与部署
 
+## 软件版本
+
+只在仓库根目录的 `version.json` 中填写基础版本，例如 `{ "version": "1.0.0" }`。三段均为 0 至 65534 的整数，不带前导零、`v`、预发布后缀或构建号。此版本与数据库架构版本无关。
+
+- `master` 使用基础版本。仅 `Dev` 自动追加 `-beta.N`。从最近一次修改 `version.json` 的提交开始计为 1，沿第一父提交链每次提交加 1，合并视作一次。请只在调整基础版本时改动该文件，未提交的版本调整会预览为 `beta.1`。Beta 构建需要完整历史，正式发布请在对应分支上构建，避免分离 HEAD。
+- `node Deploy/version.cjs` 可预览当前版本。前端「设置 → 关于 NextTodo」显示静态页面的构建版本，`/api/health` 的 `version`、后台诊断和系统更新显示运行中的后端版本。单独发布一个组件后两者可能不同。
+- 更新检测同时比较提交号和版本。即使基础版本没变，也能检测到新提交。同一提交在不同通道产生不同版本时也可安装。程序集的产品版本额外包含完整 Git 提交号，用于校验构建来源。
+
 ## 构建 ZIP
 
-在仓库根目录使用 Windows PowerShell 5.1 或 PowerShell 7。前端需要 Node.js 22+ 和 pnpm 9+，后端需要 .NET 11 SDK。
+在仓库根目录使用 Windows PowerShell 5.1 或 PowerShell 7。计算版本需要 Node.js 22+ 和 Git，前端还需要 pnpm 9+，后端需要 .NET 11 SDK。
 
 ```powershell
 .\Deploy\build.ps1
@@ -10,7 +18,7 @@
 .\Deploy\build.ps1 -Component Backend -SkipRestore -OutputDirectory ".\artifacts\packages"
 ```
 
-默认在 `Deploy/dist/` 生成 `nexttodo-<时间戳>-windows-x64.zip`。解压后查看 `manifest.env` 确认构建时间、组件和配置。脚本只生成文件，不启动服务。
+默认在 `Deploy/dist/` 生成 `nexttodo-v<软件版本>-<时间戳>-windows-x64.zip`。解压后，`version.json` 记录本次构建的完整软件版本，`manifest.env` 中的 `VERSION` 是软件版本，`BUILD_ID` 是构建时间戳。脚本只生成文件，不启动服务。
 
 - `-Component` 默认为 `All`。单组件包仅含所选组件及其配套文件、清单和本文档。
 - `-Configuration` 控制后端发布配置，默认为 `Release`，可选 `Debug`。前端始终执行 Vite 生产构建。
@@ -22,7 +30,7 @@
 
 已部署到 `C:\tools\NextTodo` 且使用 Windows 服务 `NextTodo.Api` 时，在仓库根目录双击 `Upgrade.cmd`。脚本先调用 `Publish.ps1` 发布前后端，需要上文列出的构建环境。发布成功后同意管理员权限提示，即可使用本次生成的 `artifacts/publish/<时间戳>/` 升级。发布失败时不会停服或使用旧包。
 
-直接运行 `Deploy/upgrade.ps1` 可跳过构建。默认按名称中的时间戳，从 `artifacts/publish/<时间戳>/` 和 `Deploy/dist/nexttodo-<时间戳>-windows-x64.zip` 中选最新的一份。可先预览，或在管理员 PowerShell 中指定可信的发布目录或 ZIP。
+直接运行 `Deploy/upgrade.ps1` 可跳过构建。默认按名称中的时间戳，从 `artifacts/publish/<时间戳>/` 和 `Deploy/dist/` 下的新旧两种 ZIP 包中选最新的一份。可先预览，或在管理员 PowerShell 中指定可信的发布目录或 ZIP。
 
 ```powershell
 .\Deploy\upgrade.ps1 -WhatIf
@@ -32,7 +40,31 @@
 - 含后端时先停服，再备份 `backend` 和 `data`，包括本机的 `backend\data` 数据库及 `data\attachments` 附件。含前端时同时备份 `frontend`。仅升级前端且服务已运行时，后端保持运行。服务原先停止时也会备份后端和数据，升级后启动服务。
 - 保留服务器的 `appsettings*.json`、两端的 `web.config`、`nssm.exe` 和日志。按文件覆盖，旧版多余文件不会自动删除。新版需要的配置变更请单独核对。
 - 等待 `http://127.0.0.1:15180/api/health` 返回 `status=ok`，看到 `NextTodo upgrade succeeded.` 即完成。文件更新或健康检查失败时，脚本尝试恢复本次备份和原服务状态。升级期间请暂停写入，回退会把数据恢复到备份时点。
-- 备份保存在 `C:\tools\NextTodo\backups\nexttodo-<时间戳>.zip`。每次压缩成功后，所有组件合计保留最新 3 份，旧版目录备份不参与清理。回退时会将失败现场移入 `backups\failed-<时间戳>\`。请为临时副本和 ZIP 预留空间并限制备份访问权限。若数据库或附件改放在上述目录之外，须另行备份和恢复。
+- 备份保存在 `C:\tools\NextTodo\backups\nexttodo-v<升级前后端版本>-<时间戳>.zip`，无法识别版本时沿用仅含时间戳的命名。每次压缩成功后，新旧命名的备份按时间合计保留最新 3 份，旧版目录备份不参与清理。回退时会将失败现场移入 `backups\failed-<时间戳>\`。请为临时副本和 ZIP 预留空间并限制备份访问权限。若数据库或附件改放在上述目录之外，须另行备份和恢复。
+
+## 管理后台在线升级
+
+首次启用前，先将含本功能的版本发布到受保护的 Gitea 分支，再用原来的 `Upgrade.cmd` 手动部署一次。建议从正式版 `master` 的干净工作区部署，未提交的本地修改不会反映在版本号中。管理后台的「系统更新」仅对 Root 开放，地址为 `/admin/updates`。没有安装更新程序时，页面显示未连接。
+
+### 一次性准备
+
+1. 本方案沿用 `C:\tools\NextTodo`、`NextTodo.Api`、本机健康检查和上面的备份策略。为更新任务准备一个独立的非管理员 Windows 账号，可作为批处理作业登录。该账号需要 Git、Node.js、pnpm、.NET SDK 和足够的构建、备份空间。用该账号预先配置 Gitea 只读凭据，确认能无交互读取仓库及还原依赖。不要将凭据写进 URL、脚本或网页。
+2. 管理员预建 `C:\tools\NextTodo\updater\inbox` 和 `C:\tools\NextTodo\backups`。更新账号需能在安装根目录创建和恢复目录，对 `backend`、`frontend`、`data`、`backups` 和 `updater` 有修改权限，并获授仅针对 `NextTodo.Api` 的查询、枚举依赖、停止和启动权限。脚本不会更改服务或目录的访问控制。更新程序通过 `-Delegated` 使用账号已获授权的权限，系统仍会检查实际访问权限。
+3. API 服务请使用独立的低权限身份。对更新目录只授予它读取 `state.json`、`worker.lock` 和修改 `inbox` 的权限。不要让 Web 进程或其他普通用户修改更新脚本、仓库地址、状态、构建目录或备份。限制日志和备份的读取权限。所选分支的构建脚本及依赖会以更新账号运行，应限制 `master` 和 `Dev` 两个分支的写入并审查变更。
+4. 在可信仓库根目录的管理员 Windows PowerShell 中执行下列命令，输入上述专用账号的 Windows 凭据。安装脚本会复制更新程序及版本脚本，记录不含凭据的 HTTPS origin，注册并启动开机任务 `NextTodo Update Worker`。账号凭据由 Windows 任务计划程序管理。不会自动安装新版本。
+
+```powershell
+.\Deploy\install-update-worker.ps1 -Credential (Get-Credential)
+```
+
+### 操作和排障
+
+- 更新通道默认为正式版 `master`，可由 Root 切换为 Beta 版 `Dev`。切换会保存选择并重新检查所选分支，不会立即安装。已开启的每日自动更新会跟随新通道。若从旧版仅支持 Dev 的更新程序迁移，请先停止任务，替换安装目录中的更新脚本并重启任务。首次读取无通道信息的旧状态时会清空旧候选版本，默认选中正式版并关闭自动更新，请核对后再开启。
+- 「检查更新」将所选分支的历史缓存到 `updater\repository.git`，用本地受信任的版本脚本读取指定提交的 `version.json`，不执行候选版本的构建脚本。点击「立即升级」需要确认通道和目标提交。若通道或提交已变化，请重新确认。开始构建前会校验提交历史，只允许向前升级。从 Beta 切回正式版后，若 `master` 尚未包含已安装的 Beta 提交，会跳过部署。请等待正式分支合入该提交，或在核对数据兼容性后另行安排手动迁移。
+- 默认关闭自动更新。Root 确认开启后，更新程序在服务器本地时间每天 03:00 这一分钟检查一次。错过该分钟不补跑，更新程序离线时可在恢复后手动检查。关闭自动更新不影响手动操作。请为升级安排暂停写入的维护窗口，升级期间避免同时运行 `Upgrade.cmd`。服务重启时页面会重试，成功后重新加载页面以使用最新前端。
+- 独立进程每 3 秒检查本地请求，超过 120 秒的请求会过期。只有检查或升级时才读取远程分支。新版本在独立临时目录克隆构建，校验提交后调用已安装的 `upgrade.ps1`。构建失败不会停服，部署失败时请确认回滚和健康检查结果。网页显示最近 20 条升级或失败记录，详细输出见 `updater\worker.log`，请按需归档。升级中断后先检查实际服务、数据及备份，再重新操作。
+- 更新程序自身不随网站升级。维护时先确认没有进行中的升级，停止计划任务后再由管理员将 `Deploy` 中的 `update-worker.ps1`、`upgrade.ps1` 和 `version.cjs` 一起复制到 `updater` 中并重新启动任务。若要停用整个功能，禁用并停止该任务即可。单独关闭网页中的自动更新开关仍可在线手动更新。
+- 在仓库执行 `.\Deploy\test-update-worker.ps1` 可离线验证调度、版本确认和失败处理。该测试模拟远程访问、构建和部署，只在临时目录读写状态。
 
 ## 部署后端
 

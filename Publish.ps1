@@ -12,6 +12,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$version = & node (Join-Path $PSScriptRoot 'Deploy/version.cjs')
+if ($LASTEXITCODE -ne 0 -or !$version) { throw 'Cannot resolve the NextTodo version.' }
+Write-Host "Publishing NextTodo v$version"
+
 $buildFrontend = $Component -in @('Frontend', 'All')
 $buildBackend = $Component -in @('Backend', 'All')
 if ($buildFrontend) {
@@ -58,7 +62,7 @@ try {
         $publishArguments = @('publish', $backendProject, '--configuration', $Configuration,
             '--output', $backendOutput, '--self-contained', 'false', '-p:UseAppHost=false')
         # Avoid overwriting assemblies loaded by a running development server.
-        $publishArguments += "-p:OutputPath=bin/Package/$Configuration/"
+        $publishArguments += "-p:OutputPath=bin/Package/$Configuration/", "-p:NextTodoVersion=$version"
         if ($SkipRestore) {
             $publishArguments += '--no-restore'
         }
@@ -68,6 +72,7 @@ try {
         }
     }
 
+    @{ version = $version } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $StagingDirectory 'version.json') -Encoding ASCII
     if ($publishRelease) {
         Rename-Item -LiteralPath $StagingDirectory -NewName $releaseName
         $releaseDirectory = Join-Path $publishDirectory $releaseName

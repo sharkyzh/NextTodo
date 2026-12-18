@@ -4,6 +4,7 @@ public sealed class User
 {
     public Guid Id { get; set; }
     public string Email { get; set; } = string.Empty;
+    public string? Username { get; set; }
     public string DisplayName { get; set; } = string.Empty;
     public string AvatarColor { get; set; } = "#4F46E5";
     public string Locale { get; set; } = "zh-CN";

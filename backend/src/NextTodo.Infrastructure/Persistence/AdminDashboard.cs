@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using NextTodo.Application.Common;
 using NextTodo.Application.Contracts;
 
 namespace NextTodo.Infrastructure.Persistence;
@@ -55,7 +56,7 @@ public sealed class AdminDashboard(NextTodoDbContext db, SitePolicy policy, Site
         var marker = config["SystemAdmin:BackupMarker"];
         using var process = Process.GetCurrentProcess();
         var diagnostics = new AdminDiagnosticsDto(
-            Version: typeof(AdminDashboard).Assembly.GetName().Version?.ToString() ?? "",
+            Version: AppVersion.Current,
             SchemaVersion: DatabaseInitializer.SchemaVersion,
             UptimeSeconds: Math.Max(0L, (long)(now - process.StartTime.ToUniversalTime()).TotalSeconds),
             DatabaseBytes: fileBacked ? FileBytes(path) : 0,

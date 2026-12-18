@@ -11,7 +11,7 @@ namespace NextTodo.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    public const int SchemaVersion = 5;
+    public const int SchemaVersion = 6;
 
     public static string ResolveConnectionString(string? configuredConnectionString, string contentRootPath)
     {
@@ -87,6 +87,7 @@ public static class DatabaseInitializer
                 {
                     Id = Guid.NewGuid(),
                     Email = "admin",
+                    Username = "admin",
                     DisplayName = "admin",
                     AdminRole = "root",
                     PasswordHash = "AQAAAAIAAYagAAAAEB2tBWlEoxKu3o09apHtSbZw13LoUFyk41/rITS2Cuct3NTM84TdaO6dEhialkxqMg==",
@@ -187,6 +188,19 @@ public static class DatabaseInitializer
                     "Password" TEXT NULL
                 );
                 """, ct);
+        }
+
+        if (version < 6)
+        {
+            var columns = await ReadColumnNamesAsync(db, "PRAGMA table_info('Users');", ct);
+            if (!columns.Contains("Username"))
+            {
+                await db.Database.ExecuteSqlRawAsync("""
+                    ALTER TABLE "Users" ADD COLUMN "Username" TEXT COLLATE NOCASE;
+                    UPDATE "Users" SET "Username" = 'admin' WHERE "Email" = 'admin';
+                    CREATE UNIQUE INDEX "IX_Users_Username" ON "Users" ("Username");
+                    """, ct);
+            }
         }
 
         command.CommandText = """SELECT "StorageId" FROM "AttachmentStorage" WHERE "Id" = 1;""";

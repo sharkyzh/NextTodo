@@ -11,6 +11,7 @@ public sealed record ListResponse<T>(IReadOnlyList<T> Items);
 public sealed record UserDto(
     Guid Id,
     string Email,
+    string? Username,
     string DisplayName,
     string AvatarColor,
     string Locale,
@@ -50,6 +51,7 @@ public sealed class RegisterRequest
 {
     public string? Reason { get; set; }
     public string? Email { get; set; }
+    public string? Username { get; set; }
     public string? Password { get; set; }
     public string? DisplayName { get; set; }
     public string? Locale { get; set; }
@@ -82,6 +84,7 @@ public sealed class ChangePasswordRequest
 
 public sealed class LoginRequest
 {
+    // The existing wire field accepts either an email address or a username.
     public string? Email { get; set; }
     public string? Password { get; set; }
 }

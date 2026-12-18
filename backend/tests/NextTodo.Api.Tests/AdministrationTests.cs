@@ -89,12 +89,14 @@ public sealed class AdministrationTests
         Assert.True(config.ReviewRequired);
         Assert.Equal(settings.LoginNotice, config.Announcement);
 
-        var application = new { email = "new@example.test", password = Password, displayName = "New", reason = "Join" };
+        var application = new { email = "new@example.test", username = "new-user", password = Password, displayName = "New", reason = "Join" };
         var pending = await client.PostJsonAsync("/api/auth/register", application);
         Assert.Equal(HttpStatusCode.Accepted, pending.StatusCode);
         Assert.False(pending.Headers.Contains("Set-Cookie"));
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
         await ErrorAsync(await client.PostJsonAsync("/api/auth/login", application), HttpStatusCode.Forbidden, "ACCOUNT_PENDING");
+        await ErrorAsync(await client.PostJsonAsync("/api/auth/login", new { email = application.username, application.password }),
+            HttpStatusCode.Forbidden, "ACCOUNT_PENDING");
         var dashboard = await DashboardAsync(root);
         var id = UserId(dashboard, application.email);
         Assert.Single(dashboard.GetProperty("teams").EnumerateArray());
@@ -108,10 +110,10 @@ public sealed class AdministrationTests
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostJsonAsync("/api/auth/register", application)).StatusCode);
         await SetAsync(root, "settings", settings);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostJsonAsync("/api/auth/register",
-            new { application.email, application.displayName, password = Password + "wrong" })).StatusCode);
+            new { application.email, application.username, application.displayName, password = Password + "wrong" })).StatusCode);
         Assert.Equal(HttpStatusCode.Accepted, (await client.PostJsonAsync("/api/auth/register", application)).StatusCode);
         await SetAsync(root, "review", new { ids = new[] { id }, approve = true });
-        var normal = await client.LoginAsync(application.email, Password);
+        var normal = await client.LoginAsync(application.username, Password);
         Assert.Equal(id, normal.User.Id);
         Assert.Single(normal.Workspaces);
         Assert.Equal(1, normal.CreatedCount);
@@ -146,7 +148,7 @@ public sealed class AdministrationTests
         async Task<Guid> ApplyAsync(string email, string inviteCode)
         {
             using var response = await factory.CreateApiClient().PostJsonAsync("/api/auth/register",
-                new { email, password = Password, displayName = email, inviteCode });
+                new { email, username = email.Split('@')[0], password = Password, displayName = email, inviteCode });
             Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
             return UserId(await DashboardAsync(root), email);
         }
@@ -261,7 +263,7 @@ public sealed class AdministrationTests
             Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync("/api/admin/settings", invalid)).StatusCode);
 
         await SetAsync(root, "settings", Open with { RegistrationMode = RegistrationMode.Disabled });
-        var applicant = new { email = "later@example.test", password = Password, displayName = "Later" };
+        var applicant = new { email = "later@example.test", username = "later", password = Password, displayName = "Later" };
         await ErrorAsync(await factory.CreateApiClient().PostJsonAsync("/api/auth/register", applicant),
             HttpStatusCode.Forbidden, "REGISTRATION_DISABLED");
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/auth/me")).StatusCode);
@@ -489,6 +491,72 @@ public sealed class AdministrationTests
     }
 
     [Fact]
+    public async Task Updates_RequireRootAndCsrfAndQueueOnlyTheCheckedRevision()
+    {
+        const string route = "/api/admin/updates";
+        await using var factory = new TestWebApplicationFactory();
+        var directory = Path.Combine(factory.AttachmentRootPath, "test-updater");
+        await using var host = factory.WithWebHostBuilder(web =>
+            web.UseSetting("Updates:Directory", directory));
+        var (root, account) = await BootstrapAsync(host);
+        var client = new TestApiClient(host.CreateClient());
+        var check = new { action = "check", channel = "master" };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(route)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await root.PostJsonAsync(route, check, includeCsrf: false)).StatusCode);
+        var user = (await client.RegisterAsync("updates@example.test", Password, "Member")).User;
+        foreach (var role in new[] { "operator", "auditor" })
+        {
+            await SetAsync(root, "user", new { id = user.Id, action = "role", role });
+            await client.LoginAsync(user.Email, Password);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(route)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.PostJsonAsync(route, check)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await root.PostJsonAsync(route, check)).StatusCode);
+        var inbox = Directory.CreateDirectory(Path.Combine(directory, "inbox")).FullName;
+        var latest = new string('b', 40);
+        var current = new string('a', 40);
+        await File.WriteAllTextAsync(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(new
+        {
+            phase = "available", channel = "master", current, latest, latestVersion = "1.2.3", automatic = false, history = Array.Empty<object>()
+        }));
+        using var worker = File.Open(Path.Combine(directory, "worker.lock"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        var status = await TestApiClient.ReadJsonAsync<JsonElement>(await root.GetAsync(route));
+        Assert.True(status.GetProperty("online").GetBoolean());
+        var diagnostics = (await DashboardAsync(root)).GetProperty("diagnostics");
+        Assert.Equal(diagnostics.GetProperty("version").GetString(), status.GetProperty("currentVersion").GetString());
+        Assert.Equal("1.2.3", status.GetProperty("state").GetProperty("latestVersion").GetString());
+        Assert.Equal("master", status.GetProperty("state").GetProperty("channel").GetString());
+        Assert.Equal(latest, status.GetProperty("state").GetProperty("latest").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, new { action = "shell", channel = "master" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, new { action = "check", channel = "master", path = "other" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, new { action = "channel", channel = "DEV" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, new { action = "channel", channel = "feature" })).StatusCode);
+        var install = new { action = "install", channel = "master", commit = latest };
+        Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, install with { commit = "../" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, install with { commit = current })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, install with { channel = "Dev" })).StatusCode);
+        Assert.Empty(Directory.GetFiles(inbox));
+        Assert.Equal(HttpStatusCode.Accepted, (await root.PostJsonAsync(route, install)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, check)).StatusCode);
+        var request = JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(Path.Combine(inbox, "request.json")));
+        Assert.Equal(latest, request.GetProperty("commit").GetString());
+        Assert.Equal("master", request.GetProperty("channel").GetString());
+        Assert.Equal(account.User.Id, request.GetProperty("actor").GetGuid());
+        File.Delete(Path.Combine(inbox, "request.json"));
+        Assert.Equal(HttpStatusCode.Accepted, (await root.PostJsonAsync(route, new { action = "channel", channel = "Dev" })).StatusCode);
+        var change = JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(Path.Combine(inbox, "request.json")));
+        Assert.Equal("Dev", change.GetProperty("channel").GetString());
+        File.Delete(Path.Combine(inbox, "request.json"));
+        var installedVersion = status.GetProperty("currentVersion").GetString();
+        var sameCommit = new { phase = "current", channel = "master", current = latest, latest, latestVersion = installedVersion, history = Array.Empty<object>() };
+        await File.WriteAllTextAsync(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(sameCommit));
+        Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, install)).StatusCode);
+        var otherBuild = sameCommit with { phase = "available", latestVersion = installedVersion == "1.0.0" ? "1.0.1" : "1.0.0" };
+        await File.WriteAllTextAsync(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(otherBuild));
+        Assert.Equal(HttpStatusCode.Accepted, (await root.PostJsonAsync(route, install)).StatusCode);
+    }
+
+    [Fact]
     public async Task TestMail_RequiresAuthenticationCsrfAndRootBeforeValidationOrDelivery()
     {
         var mailbox = new Mailbox();
@@ -566,7 +634,7 @@ public sealed class AdministrationTests
         var (root, _) = await BootstrapAsync(host);
         await SetAsync(root, "settings", Open with { ReviewRequired = true, EmailNotifications = true });
         var client = new TestApiClient(host.CreateClient());
-        var user = new { email = "mail@example.test", password = Password, displayName = "Mail" };
+        var user = new { email = "mail@example.test", username = "mail", password = Password, displayName = "Mail" };
         Assert.Equal(HttpStatusCode.Accepted, (await client.PostJsonAsync("/api/auth/register", user)).StatusCode);
         var id = UserId(await DashboardAsync(root), user.email);
         await SetAsync(root, "review", new { ids = new[] { id }, approve = true });
@@ -618,7 +686,7 @@ public sealed class AdministrationTests
         var client = factory.CreateApiClient();
         var settings = Open with { RegistrationMode = RegistrationMode.InviteOnly, ReviewRequired = true, InviteExempt = true };
         var inviteCode = account.Workspaces.Single().InviteCode;
-        var applicant = new { email = "invited@example.test", password = Password, displayName = "Invited", inviteCode };
+        var applicant = new { email = "invited@example.test", username = "invited", password = Password, displayName = "Invited", inviteCode };
         await SetAsync(root, "settings", settings with { AllowInvitedRegistration = false });
         var config = await TestApiClient.ReadJsonAsync<AuthConfigResponse>(await client.GetAsync("/api/auth/config"));
         Assert.Equal(RegistrationMode.Disabled, config.RegistrationMode);

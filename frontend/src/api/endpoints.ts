@@ -1,6 +1,8 @@
 import { API_BASE_PATH } from "@contracts/api";
 import type {
   AuthConfigResponse,
+  AdminUpdatesStatus,
+  UpdateCommand,
   AuthResponse,
   ChangePasswordRequest,
   CreateProjectRequest,
@@ -51,6 +53,9 @@ function taskAttachmentsPath(workspaceId: string, taskId: string) {
 export const api = {
   admin: {
     load: (signal?: AbortSignal) => apiRequest<AdminSnapshot>("/admin", { signal }),
+    updates: (signal?: AbortSignal) => apiRequest<AdminUpdatesStatus>("/admin/updates", { signal }),
+    submitUpdate: (body: UpdateCommand) =>
+      apiRequest<void>("/admin/updates", { method: "POST", body }),
     save: <K extends keyof AdminActions>(action: K, body: AdminActions[K]) =>
       apiRequest<void>(`/admin/${action}`, { method: "POST", body }),
     testMail: (body: AdminTestMailRequest) =>

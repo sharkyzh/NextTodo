@@ -8,6 +8,9 @@ internal sealed partial class EfNextTodoStore
     public Task<User?> FindUserByEmailAsync(string email, CancellationToken cancellationToken)
         => _db.Users.FirstOrDefaultAsync(user => user.Email == email, cancellationToken);
 
+    public Task<User?> FindUserByUsernameAsync(string username, CancellationToken cancellationToken)
+        => _db.Users.FirstOrDefaultAsync(user => user.Username == username, cancellationToken);
+
     public Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken)
         => _db.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == userId, cancellationToken);
 

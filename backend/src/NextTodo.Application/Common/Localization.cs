@@ -46,7 +46,9 @@ public static class BackendMessages
     public static readonly BackendMessage InvalidPasswordLength = new("密码长度必须为 8 至 128 个字符。", "Password must be between 8 and 128 characters.");
     public static readonly BackendMessage InvalidDisplayName = new("请输入显示名称，最多 100 个字符。", "Display name is required and must be at most 100 characters.");
     public static readonly BackendMessage EmailAlreadyExists = new("此邮箱已注册。", "An account with this email already exists.");
-    public static readonly BackendMessage InvalidCredentials = new("邮箱或密码不正确。", "Invalid email or password.");
+    public static readonly BackendMessage InvalidUsername = new("用户名需为 2–32 个字符，仅限汉字、英文字母、数字、下划线和短横线。", "Use 2–32 characters for the username: Chinese characters, English letters, numbers, underscores or hyphens.");
+    public static readonly BackendMessage UsernameAlreadyExists = new("此用户名已被使用。", "This username is already taken.");
+    public static readonly BackendMessage InvalidCredentials = new("邮箱、用户名或密码不正确。", "Invalid email, username or password.");
 
     public static readonly BackendMessage AtLeastOnePreferenceRequired = new("请至少提供一项偏好设置。", "At least one preference is required.");
     public static readonly BackendMessage InvalidThemeMode = new("主题模式必须为 system、light 或 dark。", "Theme mode must be system, light, or dark.");

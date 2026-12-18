@@ -1365,7 +1365,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     back.focus();
     await user.keyboard(" ");
     assertAuthForm("欢迎回来", "注册账号");
-    expect(screen.getByLabelText("邮箱或管理员账号")).toHaveFocus();
+    expect(screen.getByLabelText("邮箱或用户名")).toHaveFocus();
     expect(screen.queryByLabelText("显示名称")).not.toBeInTheDocument();
   });
 

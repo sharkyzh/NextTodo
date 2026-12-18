@@ -1,0 +1,12 @@
+<Project>
+  <Target Name="ResolveNextTodoVersion" BeforeTargets="GetAssemblyVersion">
+    <Exec Condition="'$(NextTodoVersion)' == ''"
+          Command="node &quot;$(MSBuildThisFileDirectory)../../Deploy/version.cjs&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="NextTodoVersion" />
+    </Exec>
+    <PropertyGroup>
+      <Version>$(NextTodoVersion)</Version>
+    </PropertyGroup>
+  </Target>
+</Project>

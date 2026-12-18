@@ -80,6 +80,7 @@ export const ADMIN_SECTIONS = [
   "teams",
   "settings",
   "diagnostics",
+  "updates",
   "logs",
 ] as const;
 

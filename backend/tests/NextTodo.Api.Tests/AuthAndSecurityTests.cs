@@ -26,6 +26,7 @@ public sealed class AuthAndSecurityTests
 
         var health = await TestApiClient.ReadJsonAsync<HealthResponse>(response);
         Assert.Equal("ok", health.Status);
+        Assert.Matches(@"^\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$", health.Version);
         Assert.Equal(DateTimeKind.Utc, health.Timestamp.Kind);
     }
 
@@ -62,7 +63,7 @@ public sealed class AuthAndSecurityTests
         var client = factory.CreateApiClient();
         var request = new RegisterRequest
         {
-            Email = "invited@example.com", Password = DemoDataSeeder.DemoPassword, DisplayName = "Invited"
+            Email = "invited@example.com", Username = "invited", Password = DemoDataSeeder.DemoPassword, DisplayName = "Invited"
         };
         var missing = await client.PostJsonAsync("/api/auth/register", request);
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
@@ -124,6 +125,7 @@ public sealed class AuthAndSecurityTests
         var regResponse = await client.PostJsonAsync("/api/auth/register", new
         {
             email = "  Alice@Example.com ",
+            username = "alice-vance",
             password = "StrongPassword123!",
             displayName = "Alice Vance"
         });
@@ -178,6 +180,61 @@ public sealed class AuthAndSecurityTests
     }
 
     [Fact]
+    public async Task Login_UsernameAndEmailIdentifyTheSameAccount_WithoutUsingDisplayName()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var password = DemoDataSeeder.DemoPassword;
+        var account = await factory.CreateApiClient().RegisterAsync("alice@example.com", password, "林晚", "  林_Alice-1  ");
+        Assert.Equal("林_Alice-1", account.User.Username);
+        var client = factory.CreateApiClient();
+        foreach (var (email, candidate) in new[] { ("林晚", password), ("林_alice-1", password + "wrong"), ("unknown", password) })
+        {
+            var denied = await client.PostJsonAsync("/api/auth/login", new { email, password = candidate });
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.Equal("INVALID_CREDENTIALS", (await TestApiClient.ReadErrorAsync(denied)).Error.Code);
+            Assert.False(denied.Headers.Contains("Set-Cookie"));
+        }
+
+        var byName = await client.LoginAsync("  林_aLiCe-1 ", password);
+        Assert.Equal(account.User.Id, byName.User.Id);
+        Assert.Equal("none", byName.AdminRole);
+        Assert.Equal(account.User.Id, (await TestApiClient.ReadJsonAsync<AuthResponse>(await client.GetAsync("/api/auth/me"))).User.Id);
+        Assert.Equal(account.User.Id, (await client.LoginAsync("ALICE@example.com", password)).User.Id);
+    }
+
+    [Fact]
+    public async Task Register_RejectsDuplicateAndReservedUsernamesRegardlessOfCase()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var password = DemoDataSeeder.DemoPassword;
+        await client.RegisterAsync("first@example.com", password, "Same", "First");
+        foreach (var username in new[] { " FIRST ", "Admin" })
+        {
+            var duplicate = await client.PostJsonAsync("/api/auth/register",
+                new { email = "other@example.com", username, password, displayName = "Same" });
+            Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+            Assert.Equal("USERNAME_ALREADY_EXISTS", (await TestApiClient.ReadErrorAsync(duplicate)).Error.Code);
+        }
+        await client.RegisterAsync("other@example.com", password, "Same", "其他");
+    }
+
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("a")]
+    [InlineData("a b")]
+    [InlineData("a@b")]
+    [InlineData("123456789012345678901234567890123")]
+    public async Task Register_RejectsInvalidUsername(string username)
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var invalid = await factory.CreateApiClient().PostJsonAsync("/api/auth/register",
+            new { email = "user@example.com", username, password = DemoDataSeeder.DemoPassword, displayName = "User" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.True((await TestApiClient.ReadErrorAsync(invalid)).Error.Details!.ContainsKey("username"));
+    }
+
+    [Fact]
     public async Task Register_ValidatesInputsAndRejectsDuplicateEmail()
     {
         await using var factory = new TestWebApplicationFactory();
@@ -194,6 +251,7 @@ public sealed class AuthAndSecurityTests
         Assert.Equal("VALIDATION_ERROR", err.Error.Code);
         Assert.NotNull(err.Error.Details);
         Assert.True(err.Error.Details!.ContainsKey("email"));
+        Assert.True(err.Error.Details.ContainsKey("username"));
         Assert.True(err.Error.Details.ContainsKey("password"));
         Assert.True(err.Error.Details.ContainsKey("displayName"));
 
@@ -201,6 +259,7 @@ public sealed class AuthAndSecurityTests
         var duplicate = await client.PostJsonAsync("/api/auth/register", new
         {
             email = "DUP@example.com",
+            username = "second",
             password = "Password123!",
             displayName = "Second User"
         });
@@ -487,6 +546,7 @@ public sealed class AuthAndSecurityTests
         var responses = await Task.WhenAll(clients.Select((c, i) => c.PostJsonAsync("/api/auth/register", new
         {
             email = "race@example.com",
+            username = $"race-{i}",
             password = "Password123!",
             displayName = $"Race User {i}"
         })));

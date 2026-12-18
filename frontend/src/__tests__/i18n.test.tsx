@@ -251,6 +251,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     // Register with active English locale
     await user.click(screen.getByRole("button", { name: "Create account" }));
     await user.type(screen.getByLabelText("Display name"), "Claire");
+    await user.type(screen.getByLabelText("Username"), "claire_s");
     await user.type(screen.getByLabelText("Email"), "claire@nexttodo.dev");
     await user.type(screen.getByLabelText("Password"), "Password123!");
     await user.click(
@@ -272,6 +273,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     );
     expect(JSON.parse(String(init?.body))).toEqual({
       email: "claire@nexttodo.dev",
+      username: "claire_s",
       password: "Password123!",
       displayName: "Claire",
       locale: "en",
@@ -730,7 +732,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     // 4. Sign in again, start PATCH 2, log out, log in as fresh session, start active PATCH 3,
     //    then settle stale PATCH 2 with 401 -> MUST NOT expire new session or break PATCH 3
-    await user.type(screen.getByLabelText("Email or admin username"), "alex@nexttodo.dev");
+    await user.type(screen.getByLabelText("Email or username"), "alex@nexttodo.dev");
     await user.type(screen.getByLabelText("Password"), "Password123!");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
@@ -744,7 +746,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     ).toBeInTheDocument();
 
     // Re-authenticate as a new session
-    await user.type(screen.getByLabelText("Email or admin username"), "alex@nexttodo.dev");
+    await user.type(screen.getByLabelText("Email or username"), "alex@nexttodo.dev");
     await user.type(screen.getByLabelText("Password"), "Password123!");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
@@ -950,6 +952,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
 
     await user.click(await screen.findByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "林晚");
+    await user.type(screen.getByLabelText("用户名"), "lin_wan");
     await user.type(screen.getByLabelText("邮箱"), "lin@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
 
@@ -1229,6 +1232,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     );
     await user.click(await screen.findByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "李");
+    await user.type(screen.getByLabelText("用户名"), "li");
     await user.type(screen.getByLabelText("邮箱"), "li@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     await user.click(screen.getByRole("button", { name: "创建工作区并继续" }));

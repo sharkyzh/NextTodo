@@ -10,4 +10,4 @@ public sealed record ApiErrorBody(
 
 public sealed record ApiErrorResponse(ApiErrorBody Error);
 
-public sealed record HealthResponse(string Status, DateTime Timestamp);
+public sealed record HealthResponse(string Status, DateTime Timestamp, string Version);

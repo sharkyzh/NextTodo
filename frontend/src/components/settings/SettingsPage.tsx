@@ -20,6 +20,7 @@ import {
   ArrowLeft,
   Bell,
   Building2,
+  Info,
   Keyboard,
   Menu,
   Palette,
@@ -115,6 +116,7 @@ const NAV_ITEMS: readonly NavItemDef[] = [
   { id: "notifications", icon: Bell, group: "account" },
   { id: "shortcuts", icon: Keyboard, group: "workspace" },
   { id: "workspaces", icon: Building2, group: "workspace" },
+  { id: "about", icon: Info, group: "workspace" },
 ];
 
 export function SettingsPage({
@@ -444,6 +446,16 @@ export function SettingsPage({
           )}
 
           {resolvedSection === "shortcuts" && <ShortcutsSection />}
+
+          {resolvedSection === "about" && (
+            <div className="space-y-5">
+              <h2 className="text-lg font-semibold">{t("settings.nav.about")}</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-y py-4">
+                <span className="text-sm text-text-secondary">{t("admin.version")}</span>
+                <span className="font-medium tabular-nums">v{import.meta.env.VITE_APP_VERSION}</span>
+              </div>
+            </div>
+          )}
 
           {resolvedSection === "workspaces" && (
             <TeamsSection

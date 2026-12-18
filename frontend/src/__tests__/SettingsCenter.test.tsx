@@ -41,6 +41,7 @@ import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 const BASE_USER: UserDto = {
   id: "u-admin",
   email: "alex@nexttodo.dev",
+  username: "lin_wan",
   displayName: "林晚",
   avatarColor: "#4F46E5",
   locale: "zh-CN",
@@ -221,6 +222,9 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     expect(shortcutsMain.getByText("Ctrl / ⌘")).toBeInTheDocument();
     expect(shortcutsMain.getByText("打开命令面板")).toBeInTheDocument();
     expect(shortcutsMain.getByText("在列表与看板视图间切换")).toBeInTheDocument();
+    await user.click(shortcutsMain.getByRole("button", { name: "关于 NextTodo" }));
+    expect(window.location.hash).toBe("#/settings/about");
+    expect(shortcutsMain.getByText(/^v\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$/)).toBeInTheDocument();
     first.unmount();
 
     // 2. Unknown sub-route #/settings/nonexistent falls back cleanly to profile
@@ -396,6 +400,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
 
     await user.click(saveBtn);
     expect(await screen.findByText("个人资料已更新")).toBeInTheDocument();
+    expect(screen.getByText("用户名 · lin_wan")).toBeVisible();
     expect(profilePayloads).toEqual([
       { displayName: "Nova Lin v1", avatarColor: "#14B8A6" },
     ]);
@@ -1116,7 +1121,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     ).toBeInTheDocument();
 
     // Sign in as Account B: login MUST wait until Account A's pending cookie writes settle
-    await user.type(screen.getByLabelText("邮箱或管理员账号"), "b@nexttodo.dev");
+    await user.type(screen.getByLabelText("邮箱或用户名"), "b@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     await user.click(screen.getByRole("button", { name: "登录" }));
     await act(async () => {
@@ -1981,7 +1986,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     ).toBeInTheDocument();
 
     // Submit Account B login -> button disables (submitting) and POST /api/auth/login MUST NOT fire yet
-    await user.type(screen.getByLabelText("邮箱或管理员账号"), "b@nexttodo.dev");
+    await user.type(screen.getByLabelText("邮箱或用户名"), "b@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     const loginSubmitBtn = screen.getByRole("button", { name: "登录" });
     await user.click(loginSubmitBtn);
@@ -2079,6 +2084,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     // Switch to registration and submit Account C registration
     await user.click(await screen.findByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "Account C");
+    await user.type(screen.getByLabelText("用户名"), "account-c");
     await user.type(screen.getByLabelText("邮箱"), "c@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     const registerSubmitBtn = screen.getByRole("button", {
@@ -2198,7 +2204,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
       await screen.findByRole("heading", { name: "欢迎回来" }),
     ).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("邮箱或管理员账号"), "b@nexttodo.dev");
+    await user.type(screen.getByLabelText("邮箱或用户名"), "b@nexttodo.dev");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     await user.click(screen.getByRole("button", { name: "登录" }));
     expect(

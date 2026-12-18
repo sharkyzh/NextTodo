@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.RegularExpressions;
 using NextTodo.Application.Common;
 using NextTodo.Application.Contracts;
 using NextTodo.Application.Persistence;
@@ -30,6 +31,7 @@ public sealed class AccountUseCases(
     ];
 
     private static readonly EmailAddressAttribute EmailValidator = new();
+    private static readonly Regex UsernamePattern = new(@"\A[a-zA-Z0-9_\u4e00-\u9fff-]{2,32}\z");
 
     public async Task<AuthResponse?> RegisterAsync(RegisterRequest request, string requestLocale, CancellationToken cancellationToken)
     {
@@ -51,12 +53,18 @@ public sealed class AccountUseCases(
         }
 
         var email = request.Email?.Trim().ToLowerInvariant() ?? string.Empty;
+        var username = request.Username?.Trim() ?? string.Empty;
         var password = request.Password ?? string.Empty;
         var displayName = request.DisplayName?.Trim() ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(email) || email.Length > 254 || !EmailValidator.IsValid(email))
         {
             InputValidation.AddError(errors, "email", BackendMessages.InvalidEmail);
+        }
+
+        if (!UsernamePattern.IsMatch(username))
+        {
+            InputValidation.AddError(errors, "username", BackendMessages.InvalidUsername);
         }
 
         if (password.Length < 8 || password.Length > 128)
@@ -108,6 +116,11 @@ public sealed class AccountUseCases(
                 user.Rejection = "";
                 user.ReviewedAt = null;
             }
+
+            var owner = await users.FindUserByUsernameAsync(username, cancellationToken);
+            if (username.Equals("admin", StringComparison.OrdinalIgnoreCase) || (owner is not null && owner.Id != user.Id))
+                throw UseCaseException.Conflict("USERNAME_ALREADY_EXISTS", BackendMessages.UsernameAlreadyExists);
+            user.Username = username;
 
             var team = inviteOnly
                 ? await workspaces.FindWorkspaceByInviteCodeAsync(inviteCode, cancellationToken)
@@ -192,15 +205,18 @@ public sealed class AccountUseCases(
 
     public async Task<(AuthResponse Response, int TokenVersion)> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
     {
-        var email = request.Email?.Trim().ToLowerInvariant() ?? string.Empty;
+        var identifier = request.Email?.Trim() ?? string.Empty;
         var password = request.Password ?? string.Empty;
+        var isEmail = identifier.Contains('@');
 
-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password))
+        if (string.IsNullOrEmpty(password) || (!isEmail && !UsernamePattern.IsMatch(identifier)))
         {
             throw UseCaseException.Unauthorized("INVALID_CREDENTIALS", BackendMessages.InvalidCredentials);
         }
 
-        var user = await users.FindUserByEmailAsync(email, cancellationToken);
+        var user = isEmail
+            ? await users.FindUserByEmailAsync(identifier.ToLowerInvariant(), cancellationToken)
+            : await users.FindUserByUsernameAsync(identifier, cancellationToken);
         if (user is null)
         {
             throw UseCaseException.Unauthorized("INVALID_CREDENTIALS", BackendMessages.InvalidCredentials);

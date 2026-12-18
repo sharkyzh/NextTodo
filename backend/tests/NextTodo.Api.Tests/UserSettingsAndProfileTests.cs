@@ -625,7 +625,7 @@ public sealed class UserSettingsAndProfileTests
     }
 
     private static Task<HttpResponseMessage> RegisterAsync(TestApiClient client)
-        => client.PostJsonAsync("/api/auth/register", new { email = AccountEmail, password = OriginalPassword, displayName = OriginalName });
+        => client.PostJsonAsync("/api/auth/register", new { email = AccountEmail, username = "profile", password = OriginalPassword, displayName = OriginalName });
 
     private static async Task<UserDto> ReadMeAsync(TestApiClient client)
     {

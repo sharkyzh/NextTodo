@@ -2,6 +2,7 @@
 
 param(
     [string]$PackagePath,
+    [switch]$Delegated,
     [switch]$WhatIf
 )
 
@@ -10,6 +11,8 @@ $install = 'C:\tools\NextTodo'
 $service = 'NextTodo.Api'
 $healthUrl = 'http://127.0.0.1:15180/api/health'
 $stamp = '\d{8}-\d{6}-\d{3}'
+$release = '\d+\.\d+\.\d+(?:-beta\.\d+)?'
+$archive = "^nexttodo-(?:v$release-)?$stamp"
 
 function Find-LatestPackage {
     $publish = Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts/publish'
@@ -19,7 +22,7 @@ function Find-LatestPackage {
             Get-ChildItem -LiteralPath $publish -Directory | Where-Object Name -Match "^$stamp$"
         }
         if (Test-Path -LiteralPath $dist) {
-            Get-ChildItem -LiteralPath $dist -File | Where-Object Name -Match "^nexttodo-$stamp-windows-x64\.zip$"
+            Get-ChildItem -LiteralPath $dist -File | Where-Object Name -Match "$archive-windows-x64\.zip$"
         }
     )
     if (!$candidates) { throw 'No package found in artifacts/publish or Deploy/dist.' }
@@ -140,13 +143,16 @@ try {
     }
 
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    if (!([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    if (!$Delegated -and !([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Run Upgrade.cmd or use an elevated PowerShell window.'
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $backupRoot = Join-Path $install 'backups'
     $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-    $backup = Join-Path $backupRoot "nexttodo-$timestamp.zip"
+    $installed = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $install 'backend\NextTodo.Api.dll')).ProductVersion
+    $prefix = if ($installed -match "^($release)(?:\+.*)?$") { "v$($Matches[1])-" } else { '' }
+    $backupName = "nexttodo-$prefix$timestamp.zip"
+    $backup = Join-Path $backupRoot $backupName
     $staging = Join-Path $backupRoot ".pending-$timestamp"
     New-Item -ItemType Directory -Path $staging | Out-Null
     $updating = $false
@@ -158,11 +164,11 @@ try {
 
         # Keep the snapshot available for rollback until the health check finishes.
         [IO.Compression.ZipFile]::CreateFromDirectory($staging, "$backup.pending")
-        Rename-Item -LiteralPath "$backup.pending" -NewName "nexttodo-$timestamp.zip"
+        Rename-Item -LiteralPath "$backup.pending" -NewName $backupName
         Write-Host "Backup: $backup"
         Get-ChildItem -LiteralPath $backupRoot -File |
-            Where-Object Name -Match "^nexttodo-$stamp\.zip$" |
-            Sort-Object Name -Descending | Select-Object -Skip 3 |
+            Where-Object Name -Match "$archive\.zip$" |
+            Sort-Object { [regex]::Match($_.Name, $stamp).Value } -Descending | Select-Object -Skip 3 |
             Remove-Item -ErrorAction Continue
 
         $updating = $true

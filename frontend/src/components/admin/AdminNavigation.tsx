@@ -5,6 +5,7 @@ import {
   Building2,
   ChevronDown,
   ClipboardCheck,
+  Download,
   History,
   LayoutDashboard,
   LogOut,
@@ -45,6 +46,7 @@ const CORE_SECTIONS: readonly { key: Section; icon: typeof LayoutDashboard }[] =
 const SYSTEM_SECTIONS: readonly { key: Section; icon: typeof Settings2 }[] = [
   { key: "settings", icon: Settings2 },
   { key: "diagnostics", icon: Activity },
+  { key: "updates", icon: Download },
   { key: "logs", icon: History },
 ];
 
@@ -129,6 +131,7 @@ export function AdminNavigation({
 
   function renderNavButton(key: Section, Icon: typeof LayoutDashboard) {
     if (key === "settings" && !canViewSettings) return null;
+    if (key === "updates" && current?.role !== "root") return null;
     return (
       <button
         key={key}

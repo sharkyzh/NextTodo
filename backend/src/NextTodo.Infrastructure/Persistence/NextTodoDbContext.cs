@@ -40,6 +40,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
             entity.ToTable("Users");
             entity.HasKey(u => u.Id);
             entity.Property(u => u.Email).IsRequired().HasMaxLength(254);
+            entity.Property(u => u.Username).HasMaxLength(32).UseCollation("NOCASE");
             entity.Property(u => u.DisplayName).IsRequired().HasMaxLength(100);
             entity.Property(u => u.AvatarColor).IsRequired().HasMaxLength(32);
             entity.Property(u => u.Locale).IsRequired().HasMaxLength(16).HasDefaultValue("zh-CN");
@@ -53,6 +54,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
             entity.Property(u => u.PasswordHash).IsRequired();
             entity.Property(u => u.TokenVersion).HasDefaultValue(0);
             entity.HasIndex(u => u.Email).IsUnique();
+            entity.HasIndex(u => u.Username).IsUnique();
         });
 
         modelBuilder.Entity<Workspace>(entity =>

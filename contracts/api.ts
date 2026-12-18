@@ -93,6 +93,7 @@ export interface ListResponse<T> {
 export interface HealthResponse {
   status: "ok";
   timestamp: string;
+  version: string;
 }
 
 // ============================================================================
@@ -102,6 +103,7 @@ export interface HealthResponse {
 export interface UserDto {
   id: string;
   email: string;
+  username?: string | null;
   displayName: string;
   avatarColor: string;
   locale: AppLocale;
@@ -146,6 +148,7 @@ export interface AuthConfigResponse {
 export interface RegisterRequest {
   reason?: string;
   email: string;
+  username: string;
   password: string;
   displayName: string;
   /** Required only for invite-only registration. */
@@ -155,6 +158,7 @@ export interface RegisterRequest {
 }
 
 export interface LoginRequest {
+  /** Email address or username. */
   email: string;
   password: string;
 }
@@ -271,6 +275,38 @@ export interface AdminSmtp {
 
 export interface AdminTestMailRequest {
   to: string;
+}
+
+export type UpdateChannel = "master" | "Dev";
+
+export type UpdateCommand =
+  | { action: "check" | "enable" | "disable" | "channel"; channel: UpdateChannel }
+  | { action: "install"; channel: UpdateChannel; commit: string };
+
+export type UpdateResult = "success" | "checkFailed" | "buildFailed" | "deployFailed" | "interrupted" | "notForward";
+
+export interface AdminUpdatesStatus {
+  currentVersion: string;
+  online: boolean;
+  queued: boolean;
+  state: {
+    channel: UpdateChannel;
+    phase: UpdateResult | "idle" | "checking" | "building" | "deploying" | "current"
+      | "available" | "changed" | "unknown" | "expired";
+    current: string | null;
+    latest: string | null;
+    latestVersion: string | null;
+    checkedAt: number | null;
+    automatic: boolean;
+    history: {
+      at: number;
+      commit: string | null;
+      version: string | null;
+      result: UpdateResult;
+      automatic: boolean;
+      channel: UpdateChannel | null;
+    }[];
+  } | null;
 }
 
 export interface AdminActions {

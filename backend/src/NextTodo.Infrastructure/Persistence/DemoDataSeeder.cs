@@ -28,6 +28,7 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             Email = "alex@nexttodo.dev",
+            Username = "alex",
             DisplayName = "陈宇",
             AvatarColor = "#4F46E5",
             Locale = "zh-CN",
@@ -39,6 +40,7 @@ public sealed class DemoDataSeeder(
         {
             Id = Guid.NewGuid(),
             Email = "maya@nexttodo.dev",
+            Username = "maya",
             DisplayName = "林雅",
             AvatarColor = "#10B981",
             Locale = "zh-CN",

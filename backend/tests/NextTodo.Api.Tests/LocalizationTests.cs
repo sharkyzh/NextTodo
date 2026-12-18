@@ -156,6 +156,7 @@ public sealed class LocalizationTests
         using var response = await client.PostJsonAsync("/api/auth/register", new
         {
             email = "register-locale@example.com",
+            username = "sam",
             password = Password,
             displayName = "Sam",
             locale = requestedLocale // The test client serializes null as an explicit JSON value.
@@ -205,6 +206,7 @@ public sealed class LocalizationTests
         using var response = await client.PostJsonAsync("/api/auth/register", new
         {
             email = "invalid-locale@example.com",
+            username = "locale-user",
             password = Password,
             displayName = "Locale User",
             locale
@@ -216,8 +218,8 @@ public sealed class LocalizationTests
     }
 
     [Theory]
-    [InlineData(null, "邮箱或密码不正确。", "请先登录。", "未找到请求的资源。", "此接口不支持该 HTTP 方法。", "不支持此 Content-Type 请求头。")]
-    [InlineData("en", "Invalid email or password.", "Authentication required.", "The requested resource was not found.", "HTTP method is not allowed for this endpoint.", "Unsupported Content-Type header.")]
+    [InlineData(null, "邮箱、用户名或密码不正确。", "请先登录。", "未找到请求的资源。", "此接口不支持该 HTTP 方法。", "不支持此 Content-Type 请求头。")]
+    [InlineData("en", "Invalid email, username or password.", "Authentication required.", "The requested resource was not found.", "HTTP method is not allowed for this endpoint.", "Unsupported Content-Type header.")]
     public async Task Errors_UseRequestLocaleAndStableCodes(
         string? acceptLanguage,
         string invalidCredentials,
@@ -479,7 +481,8 @@ public sealed class LocalizationTests
         Assert.Equal(0, user.TokenVersion);
         Assert.Equal("active", user.Status);
         Assert.Equal("none", user.AdminRole);
-        Assert.Equal(4L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
+        Assert.Null(user.Username);
+        Assert.Equal(6L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
         Assert.Equal(createdAt, user.CreatedAt);
         Assert.Equal(hasLocale ? "en" : "zh-CN", user.Locale);
         Assert.Equal("system", user.ThemeMode);

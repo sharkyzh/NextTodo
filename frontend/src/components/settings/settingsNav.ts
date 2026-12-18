@@ -4,7 +4,8 @@ export type SettingsSectionId =
   | "preferences"
   | "notifications"
   | "shortcuts"
-  | "workspaces";
+  | "workspaces"
+  | "about";
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
   "profile",
@@ -13,6 +14,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
   "notifications",
   "shortcuts",
   "workspaces",
+  "about",
 ];
 
 export const SETTINGS_BASE_HASH = "#/settings";

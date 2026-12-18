@@ -8,6 +8,7 @@ public static class MappingExtensions
     public static UserDto ToDto(this User user) => new(
         user.Id,
         user.Email,
+        user.Username,
         user.DisplayName,
         user.AvatarColor,
         LocaleHelper.NormalizeStoredLocale(user.Locale),

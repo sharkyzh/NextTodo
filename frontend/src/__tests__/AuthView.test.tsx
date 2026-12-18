@@ -72,7 +72,7 @@ describe("AuthView", () => {
     expect(login).toHaveBeenCalledOnce();
   });
 
-  it("accepts admin only as a login identifier and still rejects other non-email names", async () => {
+  it("accepts ordinary usernames and admin for login but still requires email for registration", async () => {
     const user = userEvent.setup();
     const login = vi.spyOn(api.auth, "login").mockResolvedValue(MOCK_AUTH_RESPONSE);
     const register = vi.spyOn(api.auth, "register").mockResolvedValue(MOCK_AUTH_RESPONSE);
@@ -83,20 +83,50 @@ describe("AuthView", () => {
         </ThemeProvider>
       </I18nProvider>,
     );
-    const identifier = screen.getByLabelText("邮箱或管理员账号");
+    const identifier = screen.getByLabelText("邮箱或用户名");
     const password = "fixture-" + "only";
-    await user.type(identifier, "other");
+    await user.type(identifier, "   ");
     await user.type(screen.getByLabelText("密码"), password);
     await user.click(screen.getByRole("button", { name: "登录" }));
     expect(login).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("请输入邮箱或用户名。");
+    await user.clear(identifier);
+    await user.type(identifier, "  林_Alice-1  ");
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    expect(login).toHaveBeenCalledWith({ email: "林_Alice-1", password });
     await user.clear(identifier);
     await user.type(identifier, "admin");
     await user.click(screen.getByRole("button", { name: "登录" }));
     expect(login).toHaveBeenCalledWith({ email: "admin", password });
     await user.click(screen.getByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "New");
+    expect(screen.getByLabelText("邮箱")).toHaveValue("");
+    await user.type(screen.getByLabelText("用户名"), "new-user");
+    await user.type(screen.getByLabelText("邮箱"), "other");
     await user.click(screen.getByRole("button", { name: "创建工作区并继续" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("请输入有效的邮箱地址。");
     expect(register).not.toHaveBeenCalled();
+  });
+
+  it("requires an email address for password reset even after entering a username", async () => {
+    const user = userEvent.setup();
+    const reset = vi.spyOn(api.auth, "reset").mockResolvedValue(undefined);
+    render(
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={vi.fn()} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+    await user.type(screen.getByLabelText("邮箱或用户名"), "lin_wan");
+    await user.click(screen.getByRole("button", { name: "重置密码" }));
+    expect(screen.getByLabelText("邮箱")).toHaveValue("");
+    await user.type(screen.getByLabelText("邮箱"), "lin_wan");
+    await user.type(screen.getByLabelText("重置码"), "123456");
+    await user.type(screen.getByLabelText("新密码"), "test-only");
+    await user.click(screen.getByRole("button", { name: "重置密码" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("请输入有效的邮箱地址。");
+    expect(reset).not.toHaveBeenCalled();
   });
 
   it("requires a team invite code and sends it only when registering by invitation", async () => {
@@ -114,15 +144,22 @@ describe("AuthView", () => {
     expect(screen.queryByLabelText("团队邀请码")).not.toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "新成员");
+    const username = screen.getByLabelText("用户名");
+    await user.type(username, "invalid@name");
     await user.type(screen.getByLabelText("邮箱"), "new@example.com");
     await user.type(screen.getByLabelText("密码"), "test-only");
     const submit = screen.getByRole("button", { name: "注册并加入团队" });
+    await user.click(submit);
+    expect(screen.getByRole("alert")).toHaveTextContent("用户名需为");
+    expect(register).not.toHaveBeenCalled();
+    await user.clear(username);
+    await user.type(username, "  林_Alice-1  ");
     await user.click(submit);
     expect(screen.getByText("请输入有效的邀请码。")).toBeInTheDocument();
     expect(register).not.toHaveBeenCalled();
     await user.type(screen.getByLabelText("团队邀请码"), " NEXTTEAM01 ");
     await user.click(submit);
-    expect(register).toHaveBeenCalledWith(expect.objectContaining({ inviteCode: "NEXTTEAM01" }));
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({ username: "林_Alice-1", inviteCode: "NEXTTEAM01" }));
     expect(onAuthenticated).toHaveBeenCalledWith(MOCK_AUTH_RESPONSE);
   });
 
@@ -147,7 +184,7 @@ describe("AuthView", () => {
 
     await user.click(screen.getByRole("button", { name: /^陈宇（管理员）/ }));
 
-    expect(screen.getByLabelText("邮箱或管理员账号")).toHaveValue("alex@nexttodo.dev");
+    expect(screen.getByLabelText("邮箱或用户名")).toHaveValue("alex@nexttodo.dev");
     expect(screen.getByLabelText(/^密码$/i)).toHaveValue("Password123!");
 
     await user.click(screen.getByRole("button", { name: /^登录$/i }));
@@ -179,7 +216,7 @@ describe("AuthView", () => {
       </I18nProvider>,
     );
 
-    await user.type(screen.getByLabelText("邮箱或管理员账号"), "maya@nexttodo.dev");
+    await user.type(screen.getByLabelText("邮箱或用户名"), "maya@nexttodo.dev");
     await user.type(screen.getByLabelText(/^密码$/i), "short");
     await user.click(screen.getByRole("button", { name: /^登录$/i }));
 
@@ -205,7 +242,7 @@ describe("AuthView", () => {
     const password = screen.getByLabelText("密码");
     expect(password).toHaveAttribute("type", "password");
     expect(password).toHaveAttribute("autocomplete", "current-password");
-    await user.type(screen.getByLabelText("邮箱或管理员账号"), "user@example.com");
+    await user.type(screen.getByLabelText("邮箱或用户名"), "user@example.com");
     await user.type(password, "test-only");
     await user.click(screen.getByRole("button", { name: "显示密码" }));
     expect(password).toHaveAttribute("type", "text");

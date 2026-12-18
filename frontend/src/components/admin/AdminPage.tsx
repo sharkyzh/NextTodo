@@ -74,6 +74,7 @@ import {
 import { Applications, UsersView } from "./AdminUsers";
 import { TeamsView } from "./AdminTeams";
 import { AdminSettings } from "./AdminSettings";
+import { AdminUpdates } from "./AdminUpdates";
 
 const LOGS_PAGE_SIZE = 25;
 
@@ -147,9 +148,11 @@ export default function AdminPage({
   const current = byId.get(user.id);
   const canViewSettings = current?.role === "root" || current?.role === "auditor";
   const { selectedId } = location;
-  const hideSettings = location.section === "settings" && !canViewSettings;
-  const section = hideSettings ? "overview" : location.section;
-  const canonicalPath = hideSettings && current ? buildAdminPath("overview") : location.canonicalPath;
+  const hidden =
+    (location.section === "settings" && !canViewSettings) ||
+    (location.section === "updates" && current?.role !== "root");
+  const section = hidden ? "overview" : location.section;
+  const canonicalPath = hidden && current ? buildAdminPath("overview") : location.canonicalPath;
   const pending = data?.users.filter((item) => item.status === "pending").length ?? 0;
 
   useEffect(() => {
@@ -827,6 +830,7 @@ export default function AdminPage({
                   />
                 )}
                 {section === "diagnostics" && <Diagnostics fetchedAt={fetchedAt} />}
+                {section === "updates" && <AdminUpdates />}
                 {section === "logs" && (
                   <ActivityLog
                     initialFilterSeed={logSearchSeed}

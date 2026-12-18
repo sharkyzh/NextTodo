@@ -24,7 +24,7 @@ public sealed class ContractWireFidelityTests
             var user = doc.RootElement.GetProperty("user");
             string[] expectedFields =
             [
-                "id", "email", "displayName", "avatarColor", "locale", "themeMode", "themePalette", "liquidGlassEnabled",
+                "id", "email", "username", "displayName", "avatarColor", "locale", "themeMode", "themePalette", "liquidGlassEnabled",
                 "taskDetailsPlacement", "taskDetailsWidth", "listDensity", "defaultView", "createdAt"
             ];
             var properties = user.EnumerateObject().ToArray();

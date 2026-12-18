@@ -1,10 +1,18 @@
 /// <reference types="vitest/config" />
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  define: {
+    "import.meta.env.VITE_APP_VERSION": JSON.stringify(
+      execFileSync(process.execPath, [path.resolve(__dirname, "../Deploy/version.cjs")], {
+        encoding: "utf8",
+      }).trim(),
+    ),
+  },
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

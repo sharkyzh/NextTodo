@@ -6,6 +6,7 @@ namespace NextTodo.Application.Persistence;
 public interface IUserStore
 {
     Task<User?> FindUserByEmailAsync(string email, CancellationToken cancellationToken);
+    Task<User?> FindUserByUsernameAsync(string username, CancellationToken cancellationToken);
     Task<User?> FindUserAsync(Guid userId, CancellationToken cancellationToken);
     Task<User?> FindUserForUpdateAsync(Guid userId, CancellationToken cancellationToken);
     Task<bool> UserExistsAsync(Guid userId, CancellationToken cancellationToken);

@@ -185,6 +185,75 @@ async function openAdmin(
 }
 
 describe("site administration", () => {
+  it.each(["operator", "auditor"] as const)("hides updates from %s even on a direct link", async (role) => {
+    const load = vi.spyOn(api.admin, "updates");
+    await openAdmin(role, session.user, undefined, "/admin/updates");
+    await waitFor(() => expect(window.location.pathname).toBe("/admin"));
+    expect(screen.queryByText("系统更新")).not.toBeInTheDocument();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("checks master and confirms the exact commit and daily schedule separately", async () => {
+    const latest = "b".repeat(40);
+    vi.spyOn(api.admin, "updates").mockResolvedValue({
+      currentVersion: "1.0.0", online: true, queued: false,
+      state: {
+        phase: "available", channel: "master", current: "a".repeat(40), latest, latestVersion: "1.0.0", automatic: false,
+        checkedAt: 1797650000, history: [],
+      },
+    });
+    const submit = vi.spyOn(api.admin, "submitUpdate").mockResolvedValue(undefined);
+    const user = await openAdmin("root", session.user, undefined, "/admin/updates");
+    await user.click(await screen.findByRole("button", { name: "检查更新" }));
+    expect(submit).toHaveBeenCalledWith({ action: "check", channel: "master" });
+    expect(screen.getAllByText("v1.0.0")).toHaveLength(2);
+    expect(screen.getByText(latest.slice(0, 10))).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "立即升级" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText(latest)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("v1.0.0");
+    expect(submit).toHaveBeenCalledTimes(1);
+    await user.click(within(dialog).getByRole("button", { name: "确认" }));
+    expect(submit).toHaveBeenLastCalledWith({ action: "install", channel: "master", commit: latest });
+    const toggle = screen.getByRole("switch", { name: "每天自动更新" });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("03:00");
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认" }));
+    expect(submit).toHaveBeenLastCalledWith({ action: "enable", channel: "master" });
+  });
+
+  it("confirms the impact on daily upgrades before switching from stable to Beta", async () => {
+    const state = {
+      phase: "current" as const, current: "a".repeat(40), latest: "a".repeat(40), latestVersion: "1.0.0",
+      automatic: true, checkedAt: 1797650000, history: [],
+    };
+    const read = vi.spyOn(api.admin, "updates").mockResolvedValue({
+      currentVersion: "1.0.0", online: true, queued: false, state: { ...state, channel: "master" },
+    });
+    const submit = vi.spyOn(api.admin, "submitUpdate").mockResolvedValue(undefined);
+    const user = await openAdmin("root", session.user, undefined, "/admin/updates");
+    const channel = await screen.findByRole("combobox", { name: "更新通道" });
+    expect(channel).toHaveTextContent("正式版 (master)");
+    await user.click(channel);
+    await user.click(await screen.findByRole("option", { name: "Beta 版 (Dev)" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("03:00");
+    expect(dialog).toHaveTextContent("Beta 版 (Dev)");
+    expect(submit).not.toHaveBeenCalled();
+    read.mockResolvedValue({
+      currentVersion: "1.0.0", online: true, queued: false,
+      state: { ...state, phase: "available", channel: "Dev", latestVersion: "1.0.0-beta.2" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "确认" }));
+    expect(submit).toHaveBeenCalledWith({ action: "channel", channel: "Dev" });
+    await waitFor(() => expect(channel).toHaveTextContent("Beta 版 (Dev)"));
+    expect(screen.getByText("v1.0.0-beta.2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "立即升级" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "检查更新" }));
+    expect(submit).toHaveBeenLastCalledWith({ action: "check", channel: "Dev" });
+  });
+
   it("keeps pending registrations signed out and displays the review notice", async () => {
     vi.spyOn(api.auth, "me").mockRejectedValue(new Error("signed out"));
     vi.spyOn(api.auth, "config").mockResolvedValue({
@@ -196,6 +265,7 @@ describe("site administration", () => {
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "注册账号" }));
     await user.type(screen.getByLabelText("显示名称"), "Lin");
+    await user.type(screen.getByLabelText("用户名"), "lin");
     await user.type(screen.getByLabelText("邮箱"), "lin@example.com");
     await user.type(screen.getByLabelText("密码"), "test-only");
     await user.type(screen.getByLabelText("申请理由（选填）"), "Team");
@@ -1123,7 +1193,7 @@ describe("site administration", () => {
     await screen.findByRole("button", { name: "登录" });
 
     // Log in as an ordinary user
-    await user.type(screen.getByLabelText("邮箱或管理员账号"), "regular@example.com");
+    await user.type(screen.getByLabelText("邮箱或用户名"), "regular@example.com");
     await user.type(screen.getByLabelText("密码"), "Password123!");
     await user.click(screen.getByRole("button", { name: "登录" }));
     await screen.findByText(/已达到创建上限/);
