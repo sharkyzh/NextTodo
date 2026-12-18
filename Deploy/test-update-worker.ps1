@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Only the queue, scheduling and state files are real. No network, service or production access.
+# Use temporary files and a local publish stub. No network, service or production access.
 . (Join-Path $PSScriptRoot 'update-worker.ps1')
 
 function Assert-True($condition, $message) {
@@ -30,9 +30,23 @@ function Get-CandidateVersion {
 }
 function Get-Revision { return $script:installed }
 function Get-InstalledVersion { return $script:installedVersion }
-function Build-Update {
+function Build-Update($work) {
     $script:builds++
-    if ($failBuild) { throw 'Simulated build failure.' }
+    $script:lastWork = $work
+    $publish = Join-Path $work 'Publish.ps1'
+    $stub = @'
+param($StagingDirectory)
+$ErrorActionPreference = 'Stop'
+& node -e "console.error('Simulated pnpm warning')"
+if ($LASTEXITCODE -ne 0) { throw 'Warning probe failed.' }
+$deep = $StagingDirectory + '\node_modules\.pnpm\' + ('x' * 170) + '\node_modules\@csstools\css-calc\dist'
+& node -e "require('node:fs').mkdirSync(process.argv[1], { recursive: true })" -- $deep
+if ($LASTEXITCODE -ne 0) { throw 'Cannot create the long path.' }
+Write-Host 'Finished after warning'
+'@
+    if ($failBuild) { $stub += "`nexit 17" }
+    [IO.File]::WriteAllText($publish, $stub)
+    Invoke-Publish $publish (Join-Path $work 'package')
 }
 function Install-Update {
     $script:installs++
@@ -54,6 +68,7 @@ try {
     $statePath = Join-Path $testRoot 'state.json'
     $cache = $testRoot
     $requestPath = Join-Path $testRoot 'request.json'
+    $log = Join-Path $testRoot 'worker.log'
     $state = Read-WorkerState
     Assert-True ($state.channel -ceq 'master') 'Fresh installations must use master.'
     $checks = $builds = $installs = 0
@@ -71,8 +86,10 @@ try {
     Send-Request 'install' ('c' * 40)
     Assert-True ($state.phase -eq 'changed' -and $builds -eq 0) 'Unconfirmed commit built.'
     $failBuild = $true
-    Send-Request 'install' $target
+    Send-Request 'install' $target *>> $log
     Assert-True ($state.phase -eq 'buildFailed' -and $installs -eq 0) 'Deployed after build failure.'
+    Assert-True ([IO.File]::ReadAllText($log).Contains('exit code 17')) 'Publish exit code was lost.'
+    Assert-True (![IO.Directory]::Exists($lastWork)) 'Failed build left its work directory.'
     $failBuild = $false
     $failInstall = $true
     Send-Request 'install' $target
@@ -107,8 +124,12 @@ try {
     $diverged = $false
     Invoke-Tick ($three.AddDays(2))
     Assert-True ($installs -eq 2) 'Disable ignored.'
-    Send-Request 'install' $target
+    $log = Join-Path $testRoot 'success.log'
+    Send-Request 'install' $target *>> $log
     Assert-True ($state.phase -eq 'success' -and $state.current -eq $target) 'Manual installation failed.'
+    $output = [IO.File]::ReadAllText($log)
+    Assert-True ($output.Contains('Simulated pnpm warning') -and $output.Contains('Finished after warning')) 'Warning or subsequent output missing.'
+    Assert-True (![IO.Directory]::Exists($lastWork)) 'Successful build left its work directory.'
     Assert-True ($cloned -ceq 'master' -and $state.history[0].channel -ceq 'master') 'Manual install used the wrong channel.'
     Send-Request 'channel' -channel 'Dev'
     Assert-True ($state.phase -eq 'available' -and $state.current -eq $state.latest) 'Channel build hidden at the same commit.'

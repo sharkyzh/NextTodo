@@ -99,10 +99,20 @@ function Test-Checkout($work) {
     return $LASTEXITCODE -eq 0
 }
 
+function Invoke-Publish($scriptPath, $package) {
+    # Windows PowerShell 5.1 treats redirected native stderr as errors under Stop.
+    # Keep Publish.ps1 strict in its own process and log both streams here.
+    $engine = (Get-Process -Id $PID).Path
+    $ErrorActionPreference = 'Continue'
+    & $engine -NoProfile -NonInteractive -File $scriptPath -StagingDirectory $package 2>&1 |
+        ForEach-Object { $_.ToString() }
+    if ($LASTEXITCODE -ne 0) { throw "Publish.ps1 failed (exit code $LASTEXITCODE)." }
+}
+
 function Build-Update($work) {
     $source = Join-Path $work 'src'
     $package = Join-Path $work 'package'
-    & (Join-Path $source 'Publish.ps1') -StagingDirectory $package
+    Invoke-Publish (Join-Path $source 'Publish.ps1') $package
     $dll = Join-Path $package 'backend\NextTodo.Api.dll'
     if ([Diagnostics.FileVersionInfo]::GetVersionInfo($dll).ProductVersion -cne "$($state.latestVersion)+$($state.latest)") {
         throw 'Build version or revision does not match the selected branch.'
@@ -135,8 +145,8 @@ function Invoke-Update($action, $commit, $automatic) {
         if (!$automatic -and $commit -cne $state.latest) { Save-State 'changed'; return }
         $failure = 'buildFailed'
         Save-State 'building'
-        $work = Join-Path (Split-Path -Parent $statePath) ("build-" + [guid]::NewGuid())
-        New-Item -ItemType Directory -Path $work | Out-Null
+        $workPath = Join-Path (Split-Path -Parent $statePath) ("build-" + [guid]::NewGuid())
+        $work = (New-Item -ItemType Directory -Path $workPath).FullName
         if (!(Test-Checkout $work)) { Complete-Update 'notForward' $automatic; return }
         Build-Update $work
         if ((Get-Revision $installedDll) -cne $state.current) { throw 'Installation changed during build.' }
@@ -153,7 +163,13 @@ function Invoke-Update($action, $commit, $automatic) {
         Complete-Update $failure $automatic
     } finally {
         if ($work -and [IO.Directory]::Exists($work)) {
-            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue
+            try {
+                # pnpm's nested paths can exceed Windows PowerShell 5.1's path limit.
+                & node -e "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 3 })" -- $work
+                if ($LASTEXITCODE -ne 0) { throw "Node exited with code $LASTEXITCODE." }
+            } catch {
+                Write-Warning "Cannot clean up $work. $($_.Exception.Message)"
+            }
         }
     }
 }
