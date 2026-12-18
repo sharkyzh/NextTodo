@@ -138,7 +138,10 @@ export function AdminNavigation({
         className={sidebarItemClass + " max-lg:min-h-11"}
         onClick={() => handleNavigate(key)}
       >
-        <Icon className="size-4 shrink-0" aria-hidden="true" />
+        <Icon
+          className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-text-secondary group-aria-[current=page]:text-primary"
+          aria-hidden="true"
+        />
         <span className="truncate">{t(`admin.${key}`)}</span>
         {key === "review" && pending > 0 && (
           <Badge variant="brand" className="ml-auto text-xs tabular-nums">
@@ -279,6 +282,7 @@ export function AdminNavigation({
                         <Avatar
                           name={item.displayName}
                           color={item.avatarColor || "var(--primary)"}
+                          className={item.avatarColor ? undefined : "text-primary-foreground"}
                           size="xs"
                           singleInitial
                           aria-hidden="true"
@@ -365,7 +369,8 @@ export function AdminNavigation({
           <div className="flex items-center gap-2.5 border-t border-border px-4 py-3">
             <Avatar
               name={user.displayName}
-              color={user.avatarColor}
+              color={user.avatarColor || "var(--primary)"}
+              className={user.avatarColor ? undefined : "text-primary-foreground"}
               size="md"
               singleInitial
               aria-hidden="true"

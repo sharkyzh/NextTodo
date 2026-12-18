@@ -897,7 +897,7 @@ function AdminLoadingSkeleton() {
         <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
         <span>{t("app.loading")}</span>
       </div>
-      <div className="h-12 rounded-xl border border-border bg-card/70 motion-safe:animate-pulse" />
+      <Card className="h-12 rounded-xl shadow-[var(--shadow-sm)] motion-safe:animate-pulse" />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
           <Card key={i} className="space-y-2.5 rounded-xl p-4 shadow-[var(--shadow-sm)]">
@@ -985,8 +985,9 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
       <button
         type="button"
         onClick={review}
+        data-glass-surface={pending > 0 ? "admin-warning-banner" : "admin-banner"}
         className={cn(
-          "flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+          "flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2",
           pending > 0
             ? "border-warning/45 bg-warning/10 text-foreground hover:border-warning/75"
             : "border-border bg-card/80 text-text-secondary hover:border-input hover:text-foreground",
@@ -1000,15 +1001,20 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
         <span className="font-medium">
           {pending ? t("admin.reviewCount", { count: pending }) : t("admin.reviewClear")}
         </span>
-        <span className="ml-auto text-xs text-primary">{t("admin.view")}</span>
-        <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden="true" />
+        <span className={cn("ml-auto text-xs font-medium", pending > 0 ? "text-warning-text" : "text-primary")}>
+          {t("admin.view")}
+        </span>
+        <ArrowRight
+          className={cn("size-4 shrink-0", pending > 0 ? "text-warning-text" : "text-primary")}
+          aria-hidden="true"
+        />
       </button>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <button
           type="button"
           onClick={() => navigate("users")}
-          className="group text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl"
+          className="group rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
         >
           <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors group-hover:border-primary/40">
             <div className="flex items-center justify-between text-xs text-text-secondary">
@@ -1032,7 +1038,7 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
         <button
           type="button"
           onClick={() => navigate("teams")}
-          className="group text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl"
+          className="group rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
         >
           <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors group-hover:border-primary/40">
             <div className="flex items-center justify-between text-xs text-text-secondary">
@@ -1067,7 +1073,7 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
         <button
           type="button"
           onClick={() => navigate("diagnostics")}
-          className="group text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl"
+          className="group rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
         >
           <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors group-hover:border-primary/40">
             <div className="flex items-center justify-between text-xs text-text-secondary">
@@ -1110,7 +1116,7 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
             role="radiogroup"
             aria-label={t("admin.trendRangeAria")}
             data-glass-surface="admin-pill-bar"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted/70 p-1"
+            className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted p-1"
           >
             {(["7", "14", "30"] as const).map((days, index, list) => {
               const active = trendRange === days;
@@ -1137,7 +1143,7 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
                     }
                   }}
                   className={cn(
-                    "inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2",
                     active
                       ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
                       : "text-text-secondary hover:text-foreground",

@@ -917,4 +917,74 @@ describe("Liquid Glass appearance setting", () => {
     expect(window.localStorage.getItem(THEME_PALETTE_STORAGE_KEY)).toBe("indigo");
     expect(window.localStorage.getItem(LIQUID_GLASS_STORAGE_KEY)).toBe("true");
   });
+
+  it("keeps Cloud light muted surfaces isolated via --bg-muted and aligns admin glass, focus rings, and forced-colors rules", () => {
+    // Cloud light separates --bg-muted from white sidebar while Cloud dark & other palettes reset it to --bg-sidebar
+    expect(indexCss).toMatch(/:root,\s*\[data-theme-palette\]\s*\{[^}]*--bg-muted:\s*var\(--bg-sidebar\);/);
+    expect(indexCss).toMatch(/\[data-theme-palette="cloud"\]\s*\{[^}]*--bg-muted:\s*#(?!ffffff\b)[0-9a-f]{6};/i);
+    expect(indexCss).toMatch(
+      /\.dark\[data-theme-palette="cloud"\],\s*\.dark \[data-theme-palette="cloud"\]\s*\{[^}]*--bg-muted:\s*var\(--bg-sidebar\);/,
+    );
+    expect(indexCss).toMatch(
+      /:root,\s*\[data-theme-palette\]\s*\{[^}]*--secondary:\s*var\(--bg-muted\);[^}]*--muted:\s*var\(--bg-muted\);/,
+    );
+
+    // Semantic high-contrast warning-text token defined on both :root and .dark and bridged to Tailwind
+    expect(indexCss).toMatch(/:root\s*\{[^}]*--warning-text:\s*#[0-9a-f]{6};/i);
+    expect(indexCss).toMatch(/\.dark\s*\{[^}]*--warning-text:\s*#[0-9a-f]{6};/i);
+    expect(indexCss).toContain("--color-warning-text: var(--warning-text);");
+
+    // Global forced-colors keeps distinct selected (1px inset) vs focus (2px outer) outlines across standard & glass modes,
+    // and preserves inset focus offset inside the clipped admin settings subnav
+    const forcedColorsStart = indexCss.indexOf("@media (forced-colors: active)");
+    expect(forcedColorsStart).toBeGreaterThan(-1);
+    const forcedColorsOpen = indexCss.indexOf("{", forcedColorsStart);
+    let depth = 0;
+    let forcedColorsEnd = -1;
+    for (let i = forcedColorsOpen; i < indexCss.length; i += 1) {
+      if (indexCss[i] === "{") depth += 1;
+      else if (indexCss[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          forcedColorsEnd = i;
+          break;
+        }
+      }
+    }
+    expect(forcedColorsEnd).toBeGreaterThan(forcedColorsOpen);
+    const forcedColorsBlock = indexCss.slice(forcedColorsOpen + 1, forcedColorsEnd);
+
+    expect(forcedColorsBlock).toMatch(
+      /\[data-glass-surface="admin-pill-bar"\] \[role="radio"\]\[aria-checked="true"\][^)]*\):not\(:focus-visible\)\s*\{\s*outline:\s*1px solid Highlight;\s*outline-offset:\s*-1px;\s*\}/,
+    );
+    expect(forcedColorsBlock).toMatch(
+      /:focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/,
+    );
+    expect(forcedColorsBlock).toMatch(
+      /\[data-glass-surface="admin-subnav"\] :is\(button, a\):focus-visible\s*\{\s*outline-offset:\s*-3px;\s*\}/,
+    );
+
+    // Admin glass surfaces align with workspace segmented control, preserve banner focus rings (even without backdrop-filter), and disable nested blur/shadow
+    expect(liquidGlassCss).toMatch(
+      /\[data-glass-surface="segmented"\],\s*\[data-glass-surface="admin-pill-bar"\]/,
+    );
+    expect(liquidGlassCss).toContain('[data-glass-surface="admin-subnav"]');
+    expect(liquidGlassCss).toContain('[data-glass-surface="admin-warning-card"]');
+    const bannerFocusMatch = liquidGlassCss.match(
+      /button\[data-glass-surface="admin-banner"\]:focus-visible\s*\{([^}]*)\}/,
+    );
+    expect(bannerFocusMatch).not.toBeNull();
+    const bannerFocusBody = bannerFocusMatch![1];
+    expect(bannerFocusBody).toContain("0 0 0 2px var(--ring)");
+    expect(bannerFocusBody.match(/var\(--glass-edge,\s*transparent\)/g)).toHaveLength(2);
+    expect(bannerFocusBody).not.toMatch(/var\(--glass-edge\)/);
+    expect(bannerFocusBody).toMatch(/var\(--glass-shadow,\s*transparent\)/);
+    expect(bannerFocusBody).not.toMatch(/var\(--glass-shadow\)/);
+
+    expect(liquidGlassCss).toContain('button[data-glass-surface="admin-warning-banner"]:focus-visible');
+    expect(liquidGlassCss).toContain(':is(button, a):is(:hover, :focus-visible) > [data-slot="card"]');
+    expect(liquidGlassCss).toMatch(
+      /:where\(\[data-slot="card"\],\s*\[data-slot="sheet-content"\]\)\s*\[data-slot="card"\]\s*\{[^}]*(?:^|;\s*|\n\s*)backdrop-filter:\s*none;[^}]*box-shadow:\s*none;/m,
+    );
+  });
 });

@@ -1437,12 +1437,12 @@ describe("site administration", () => {
     expect(screen.getByText(/未开启注册审核/)).toBeVisible();
     expect(document.querySelector(".opacity-60")).toBeNull();
 
-    // Notice character counter >= 1800 uses high-contrast amber-800, >= 2000 uses destructive
+    // Notice character counter >= 1800 uses high-contrast semantic warning-text token, >= 2000 uses destructive
     const bannerBox = screen.getByLabelText("工作区横幅") as HTMLTextAreaElement;
     await user.click(bannerBox);
     await user.paste("a".repeat(1850));
     const nearLimitCounter = screen.getByText("1850 / 2000");
-    expect(nearLimitCounter).toHaveClass("text-amber-800");
+    expect(nearLimitCounter).toHaveClass("text-warning-text");
     expect(nearLimitCounter).not.toHaveClass("text-warning");
 
     await user.paste("b".repeat(150));
@@ -2463,5 +2463,114 @@ describe("site administration", () => {
     await user.click(screen.getByRole("button", { name: /Single Created Team/ }));
     await user.click(await screen.findByRole("menuitem", { name: "创建团队" }));
     expect(await screen.findByText("已创建团队 1 / 3")).toBeVisible();
+  });
+
+  it("aligns admin sidebar icons, glass hooks, semantic warning token, status badges, forced-colors focus, and dark-mode avatar fallbacks with workspace theming", async () => {
+    const user = userEvent.setup();
+    const baseData = snapshot("root");
+    const dataWithEmptyAvatar: AdminSnapshot = {
+      ...baseData,
+      users: baseData.users.map((u) =>
+        u.id === "member" ? { ...u, avatarColor: "" } : u,
+      ),
+    };
+
+    window.history.replaceState(null, "", "/admin");
+    vi.spyOn(api.auth, "me").mockResolvedValue({
+      ...session,
+      user: {
+        ...session.user,
+        avatarColor: "",
+        themeMode: "dark",
+        themePalette: "cloud",
+        liquidGlassEnabled: true,
+      },
+    });
+    vi.spyOn(api.admin, "load").mockResolvedValue(dataWithEmptyAvatar);
+
+    const { container, unmount } = render(<App />);
+
+    // 1. Overview review banner has warning glass hook, high-contrast warning-text CTA, and forced-colors focus
+    const reviewBanner = await screen.findByRole("button", { name: /1 份申请等待审核/ });
+    expect(reviewBanner).toHaveAttribute("data-glass-surface", "admin-warning-banner");
+    expect(reviewBanner).toHaveClass("forced-colors:focus-visible:outline-2");
+    expect(within(reviewBanner).getByText("查看")).toHaveClass("text-warning-text");
+
+    // Interactive KPI card buttons & trend range radios keep forced-colors focus outlines
+    const activeUsersKpi = screen.getByRole("button", { name: /活跃用户/ });
+    expect(activeUsersKpi).toHaveClass("forced-colors:focus-visible:outline-2");
+    const trendRadio = screen.getByRole("radio", { name: "近 30 天" });
+    expect(trendRadio).toHaveClass("forced-colors:focus-visible:outline-2");
+
+    // 2. Sidebar nav icons highlight active section with text-primary matching workspace Sidebar
+    const desktopSidebar = container.querySelector('[data-sidebar-surface="desktop"]') as HTMLElement;
+    const nav = within(desktopSidebar);
+    const overviewBtn = nav.getByRole("button", { name: "概览" });
+    expect(overviewBtn.querySelector("svg")).toHaveClass("text-muted-foreground", "group-aria-[current=page]:text-primary");
+
+    // Footer user Avatar fallback also carries text-primary-foreground when avatarColor is empty
+    const footerAvatar = desktopSidebar.querySelector(':scope > div:last-child span[aria-hidden="true"]');
+    expect(footerAvatar).toHaveClass("text-primary-foreground");
+
+    // 3. Sidebar quick search fallback Avatar carries text-primary-foreground for dark-mode contrast
+    const quickSearch = nav.getByRole("searchbox", { name: "搜索用户或团队" });
+    await user.type(quickSearch, "Chen");
+    const quickSearchUserBtn = nav.getByRole("button", { name: /Chen/ });
+    const fallbackAvatar = quickSearchUserBtn.querySelector('span[aria-hidden="true"]');
+    expect(fallbackAvatar).toHaveClass("text-primary-foreground");
+    await user.clear(quickSearch);
+
+    // 4. Teams table header border/mobile sr-only, row-scoped StatusBadge bg-accent, and detail sheet fallback Avatar
+    await user.click(nav.getByRole("button", { name: "团队" }));
+    const teamBtn = await screen.findByRole("button", { name: /Engineering/ });
+    const tableHead = teamBtn.closest("table")?.querySelector("thead");
+    expect(tableHead).toHaveClass("border-b", "border-border", "max-md:sr-only");
+    const teamRow = teamBtn.closest("tr") as HTMLElement;
+    const statusBadge = teamRow.querySelector('[data-slot="badge"][data-variant="secondary"]');
+    expect(statusBadge).not.toBeNull();
+    expect(statusBadge).toHaveClass("bg-accent");
+    expect(statusBadge).not.toHaveClass("bg-muted/80");
+
+    await user.click(teamBtn);
+    const teamDialog = await screen.findByRole("dialog", { name: "Engineering" });
+    const memberChip = within(teamDialog).getByRole("button", { name: "Chen" });
+    expect(memberChip.querySelector('span[aria-hidden="true"]')).toHaveClass("text-primary-foreground");
+    await user.keyboard("{Escape}");
+
+    // Review segmented pill radios also carry forced-colors focus outline
+    await user.click(nav.getByRole("button", { name: /^注册审核/ }));
+    const reviewTabRadio = await screen.findByRole("radio", { name: /待审核/ });
+    expect(reviewTabRadio).toHaveClass("forced-colors:focus-visible:outline-2");
+
+    // 5. Settings sticky subnav, maintenance danger card glass hook, and semantic warning text token
+    await user.click(nav.getByRole("button", { name: "系统设置" }));
+    const settingsSubnav = await screen.findByRole("navigation", { name: "设置分类导航" });
+    expect(settingsSubnav).toHaveAttribute("data-glass-surface", "admin-subnav");
+    expect(settingsSubnav.className).toContain("bg-background/80");
+    expect(settingsSubnav.className).not.toMatch(/\bbg-background\b(?!\/)/);
+
+    const maintenanceCard = document.getElementById("settings-maintenance");
+    expect(maintenanceCard).toHaveAttribute("data-glass-surface", "admin-warning-card");
+
+    const loginNotice = screen.getByLabelText("登录页公告");
+    await user.click(loginNotice);
+    await user.paste("a".repeat(1850));
+    const counter = screen.getByText("1850 / 2000");
+    expect(counter).toHaveClass("text-warning-text");
+    expect(counter.className).not.toContain("amber-");
+    unmount();
+
+    // 6. Overview review banner switches to admin-banner glass hook and primary CTA when pending === 0
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/admin");
+    vi.spyOn(api.auth, "me").mockResolvedValue(session);
+    vi.spyOn(api.admin, "load").mockResolvedValue({
+      ...baseData,
+      users: baseData.users.filter((u) => u.status !== "pending"),
+    });
+    render(<App />);
+    const clearBanner = await screen.findByRole("button", { name: /已处理全部申请/ });
+    expect(clearBanner).toHaveAttribute("data-glass-surface", "admin-banner");
+    expect(within(clearBanner).getByText("查看")).toHaveClass("text-primary");
   });
 });

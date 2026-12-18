@@ -332,6 +332,7 @@ function TeamDetails({ team }: { team: AdminTeam }) {
         <Avatar
           name={label}
           color={member?.avatarColor || "var(--primary)"}
+          className={member?.avatarColor ? undefined : "text-primary-foreground"}
           size="xs"
           singleInitial
           aria-hidden="true"

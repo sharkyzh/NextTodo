@@ -118,7 +118,7 @@ export function Applications() {
           role="radiogroup"
           aria-label={t("admin.reviewTab")}
           data-glass-surface="admin-pill-bar"
-          className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted/70 p-1"
+          className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted p-1"
         >
           {(["pending", "active", "rejected"] as const).map((status, index, list) => {
             const active = filter === status;
@@ -149,7 +149,7 @@ export function Applications() {
                   }
                 }}
                 className={cn(
-                  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-9",
+                  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2 max-md:h-9",
                   active
                     ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
                     : "text-text-secondary hover:text-foreground",

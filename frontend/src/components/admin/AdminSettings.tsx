@@ -454,7 +454,8 @@ export function AdminSettings({
       <nav
         ref={navRef}
         aria-label={t("admin.settingsNavAria")}
-        className="sticky top-0 z-20 flex h-11 gap-1 overflow-x-auto border-b border-border bg-background [scrollbar-width:none] sm:gap-3"
+        data-glass-surface="admin-subnav"
+        className="sticky top-0 z-20 flex h-11 gap-1 overflow-x-auto border-b border-border bg-background/80 backdrop-blur-md [scrollbar-width:none] glass:rounded-b-xl glass:border-x glass:px-2 sm:gap-3"
       >
         {sections.map(({ id }) => {
           const count = counts.get(id);
@@ -695,7 +696,7 @@ export function AdminSettings({
                       len >= 2000
                         ? "font-medium text-destructive"
                         : len >= 1800
-                          ? "font-medium text-amber-800 dark:text-amber-300"
+                          ? "font-medium text-warning-text"
                           : "text-text-secondary",
                     )}
                   >
@@ -718,6 +719,7 @@ export function AdminSettings({
 
         <Card
           id="settings-maintenance"
+          data-glass-surface="admin-warning-card"
           className="space-y-4 rounded-xl border-warning/50 bg-warning/5 p-5 shadow-[var(--shadow-sm)] sm:p-6"
         >
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">

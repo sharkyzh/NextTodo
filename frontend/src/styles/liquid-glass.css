@@ -71,6 +71,7 @@
 
 :root[data-liquid-glass] :where(
   [data-slot="card"]:not([data-glass-surface="auth-card"]),
+  [data-glass-surface="admin-banner"],
   [data-glass-surface="composer"],
   [data-glass-surface="kanban-column"],
   [data-glass-surface="calendar"]
@@ -81,6 +82,26 @@
   border-color: var(--glass-line, var(--border));
   box-shadow: inset 0 1px var(--glass-edge), inset 1px 0 var(--glass-edge),
     0 3px 12px -8px var(--glass-shadow);
+}
+
+:root[data-liquid-glass] :is(button, a):is(:hover, :focus-visible) > [data-slot="card"] {
+  border-color: color-mix(in srgb, var(--glass-line, var(--border)) 55%, var(--primary));
+}
+
+:root[data-liquid-glass] :where([data-slot="card"], [data-slot="sheet-content"]) [data-slot="card"] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+:root[data-liquid-glass] button[data-glass-surface="admin-banner"]:hover {
+  border-color: color-mix(in srgb, var(--glass-line, var(--border)) 30%, var(--input));
+}
+
+:root[data-liquid-glass] button[data-glass-surface="admin-banner"]:focus-visible {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px var(--ring), inset 0 1px var(--glass-edge, transparent),
+    inset 1px 0 var(--glass-edge, transparent), 0 3px 12px -8px var(--glass-shadow, transparent);
 }
 
 :root[data-liquid-glass] [data-glass-surface="composer"]:focus-within {
@@ -164,7 +185,11 @@
   box-shadow: inset 0 1px var(--glass-edge);
 }
 
-:root[data-liquid-glass] :where([data-slot="tabs-list"], [data-glass-surface="segmented"]) {
+:root[data-liquid-glass] :where(
+  [data-slot="tabs-list"],
+  [data-glass-surface="segmented"],
+  [data-glass-surface="admin-pill-bar"]
+) {
   background-color: color-mix(in srgb, var(--bg-active) 52%, transparent);
   border-color: var(--glass-line, var(--border));
   box-shadow: inset 0 1px 3px var(--glass-shadow);
@@ -228,18 +253,32 @@
 }
 
 :root[data-liquid-glass] [data-glass-surface="admin-warning-banner"] {
-  background-color: color-mix(in srgb, var(--warning) 14%, var(--glass-surface, var(--card)));
+  background-color: color-mix(in srgb, var(--glass-surface, var(--card)) 86%, var(--warning));
   -webkit-backdrop-filter: var(--glass-filter, none);
   backdrop-filter: var(--glass-filter, none);
-  border-color: color-mix(in srgb, var(--warning) 35%, var(--glass-line, var(--border)));
+  border-color: color-mix(in srgb, var(--glass-line, var(--border)) 65%, var(--warning));
 }
 
-:root[data-liquid-glass] [data-glass-surface="admin-pill-bar"] {
-  background-color: var(--glass-surface, var(--card));
-  -webkit-backdrop-filter: var(--glass-filter, none);
-  backdrop-filter: var(--glass-filter, none);
+:root[data-liquid-glass] button[data-glass-surface="admin-warning-banner"]:hover {
+  border-color: color-mix(in srgb, var(--glass-line, var(--border)) 35%, var(--warning));
+}
+
+:root[data-liquid-glass] button[data-glass-surface="admin-warning-banner"]:focus-visible {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+:root[data-liquid-glass] [data-glass-surface="admin-warning-card"] {
+  background-color: color-mix(in srgb, var(--glass-surface, var(--card)) 90%, var(--warning));
+  border-color: color-mix(in srgb, var(--glass-line, var(--border)) 55%, var(--warning));
+}
+
+:root[data-liquid-glass] [data-glass-surface="admin-subnav"] {
+  background-color: var(--glass-navigation, var(--bg-sidebar));
+  -webkit-backdrop-filter: var(--glass-nav-filter, none);
+  backdrop-filter: var(--glass-nav-filter, none);
   border-color: var(--glass-line, var(--border));
-  box-shadow: inset 0 1px var(--glass-edge);
+  box-shadow: inset 0 -1px var(--glass-edge), 0 4px 16px -10px var(--glass-shadow);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -287,21 +326,15 @@
     --glass-shadow: rgb(0 0 0 / 0.09);
   }
 
-  :root[data-liquid-glass] :where([data-slot="tabs-list"], [data-glass-surface="segmented"]) {
+  :root[data-liquid-glass] :where(
+    [data-slot="tabs-list"],
+    [data-glass-surface="segmented"],
+    [data-glass-surface="admin-pill-bar"]
+  ) {
     background-color: var(--bg-sidebar);
   }
 
   .glass-transparency-notice {
     display: block;
-  }
-
-  :root[data-liquid-glass] :where(
-    [data-slot="tabs-trigger"][data-state="active"],
-    [data-glass-surface="admin-pill-bar"] [role="radio"][aria-checked="true"],
-    button[aria-current="page"],
-    [data-glass-surface="segmented"] button[aria-pressed="true"]
-  ) {
-    outline: 1px solid Highlight;
-    outline-offset: -1px;
   }
 }

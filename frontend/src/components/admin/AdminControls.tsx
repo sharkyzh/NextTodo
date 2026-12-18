@@ -137,7 +137,7 @@ export function Table({
       <table className={"w-full text-left text-sm tabular-nums" + (stack ? " max-md:block" : "")}>
         <thead
           className={
-            "bg-muted/75 text-xs whitespace-nowrap text-text-secondary" +
+            "border-b border-border bg-muted/75 text-xs whitespace-nowrap text-text-secondary" +
             (stack ? " max-md:sr-only" : "")
           }
         >
@@ -295,7 +295,7 @@ export function StatusBadge({
           ? "bg-destructive"
           : "bg-muted-foreground";
   return (
-    <Badge variant="secondary" className="gap-1.5 bg-muted/80 text-xs font-normal text-foreground">
+    <Badge variant="secondary" className="gap-1.5 text-xs font-normal text-foreground">
       <span className={"size-1.5 rounded-full " + dot} aria-hidden="true" />
       {children}
     </Badge>
