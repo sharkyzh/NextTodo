@@ -18,5 +18,6 @@ exit /b 1
 if "%~2"=="" exit /b 1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Deploy\upgrade.ps1" -PackagePath "%~dp0artifacts\publish\%~2"
 set "result=%errorlevel%"
+if "%result%"=="0" powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0Deploy\install-update-worker.ps1" -CheckOnly
 pause
 exit /b %result%
