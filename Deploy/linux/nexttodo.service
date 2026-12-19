@@ -1,0 +1,24 @@
+[Unit]
+Description=NextTodo API
+After=network.target
+
+[Service]
+User=nexttodo
+Group=nexttodo
+WorkingDirectory=/opt/nexttodo/app/backend
+EnvironmentFile=/etc/nexttodo/nexttodo.env
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=HOME=/var/lib/nexttodo
+StateDirectory=nexttodo
+StateDirectoryMode=0700
+ExecStart=/usr/bin/dotnet NextTodo.Api.dll --urls http://127.0.0.1:15180
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,4 +1,4 @@
-name: Publish NextTodo for Windows
+name: Publish NextTodo for Windows and Linux
 
 on:
   push:
@@ -67,13 +67,48 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outputs.version
         with:
-          name: windows-x64
+          name: release-packages
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
           retention-days: 3
 
-  publish:
+  verify-linux:
     needs: build
+    if: needs.build.outputs.version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-packages
+          path: release
+      - name: Check packages and run Linux containers with disposable data
+        working-directory: release
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          sha256sum -c ./*.zip.sha256
+          unzip -q ./nexttodo-*-linux-x64.zip -d app
+          cd app
+          export NEXTTODO_ENV_FILE="$RUNNER_TEMP/nexttodo.env"
+          export NEXTTODO_DATA_DIR="$RUNNER_TEMP/nexttodo-data"
+          mkdir "$NEXTTODO_DATA_DIR"
+          sudo chown 1654:1654 "$NEXTTODO_DATA_DIR"
+          {
+            echo "Jwt__SigningKey=$(openssl rand -hex 32)"
+            echo "ConnectionStrings__Default=Data Source=/var/lib/nexttodo/nexttodo.db"
+            echo "Attachments__RootPath=/var/lib/nexttodo/attachments"
+          } > "$NEXTTODO_ENV_FILE"
+          trap 'docker compose down' EXIT
+          docker compose up -d
+          curl -fsS --retry 10 --retry-delay 2 --retry-connrefused http://127.0.0.1:15181/api/health |
+            jq -e --arg version "$VERSION" '.status == "ok" and .version == $version'
+          curl -fsS http://127.0.0.1:15181/admin | cmp - frontend/index.html
+          test -s "$NEXTTODO_DATA_DIR/nexttodo.db"
+
+  publish:
+    needs: [build, verify-linux]
     if: needs.build.outputs.version
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -82,7 +117,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-x64
+          name: release-packages
           path: release
       - name: Publish a new tag and its assets
         env:
@@ -105,4 +140,4 @@ jobs:
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "NextTodo $tag" --generate-notes "${args[@]}" \
-            ./nexttodo-*.zip ./nexttodo-*.zip.sha256 ./manifest.json
+            ./nexttodo-*.zip ./nexttodo-*.zip.sha256 ./manifest.json ./manifest-linux-x64.json

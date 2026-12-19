@@ -10,10 +10,14 @@ param(
     [switch]$SkipInstall,
     [switch]$SkipRestore,
     [switch]$KeepStaging,
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [switch]$IncludeLinux
 )
 
 $ErrorActionPreference = 'Stop'
+if ($IncludeLinux -and $Component -ne 'All') {
+    throw 'Linux packaging requires the full application (-Component All).'
+}
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $outputRoot = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     Join-Path $PSScriptRoot 'dist'
@@ -28,8 +32,6 @@ Write-Host "Building NextTodo ($Component, $Configuration) in $stagingRoot"
     -Component $Component -Configuration $Configuration -SkipInstall:$SkipInstall -SkipRestore:$SkipRestore
 
 $version = (Get-Content -Raw -LiteralPath (Join-Path $stagingRoot 'version.json') | ConvertFrom-Json).version
-$packageName = "nexttodo-v$version-$timestamp-windows-x64.zip"
-$packagePath = Join-Path $outputRoot $packageName
 
 if ($Component -in @('Backend', 'All')) {
     $backend = Join-Path $stagingRoot 'backend'
@@ -54,9 +56,51 @@ if ($Component -in @('Backend', 'All')) {
     if ($localData) {
         throw 'Refusing to package local data found in the backend output.'
     }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'appsettings.Production.json.example') -Destination $stagingRoot
 }
 
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Write-Package($directory, $target) {
+    $packageName = "nexttodo-v$version-$timestamp-$target.zip"
+    $packagePath = Join-Path $outputRoot $packageName
+@"
+APP_NAME=NextTodo
+VERSION=$version
+BUILD_ID=$timestamp
+CONFIGURATION=$Configuration
+COMPONENT=$Component
+TARGET=$target
+BUILD_TIME=$(Get-Date -Format o)
+"@ | Set-Content -LiteralPath (Join-Path $directory 'manifest.env') -Encoding ASCII
+
+    # Only give the archive its final name after compression succeeds.
+    $pendingArchive = "$packagePath.pending"
+    [IO.Compression.ZipFile]::CreateFromDirectory($directory, $pendingArchive)
+    Rename-Item -LiteralPath $pendingArchive -NewName $packageName
+    Write-Host "Package created: $packagePath" -ForegroundColor Green
+}
+
+if ($IncludeLinux) {
+    if (-not (Test-Path -LiteralPath (Join-Path $backend 'runtimes/linux-x64/native/libe_sqlite3.so') -PathType Leaf)) {
+        throw 'Missing Linux x64 SQLite library.'
+    }
+    # Reuse the portable publish output before adding Windows deployment files.
+    $linuxRoot = (New-Item -ItemType Directory -Path "$stagingRoot-linux").FullName
+    $linuxBackend = New-Item -ItemType Directory -Path (Join-Path $linuxRoot 'backend')
+    Get-ChildItem -LiteralPath $backend -Force | Where-Object Name -ne 'web.config' |
+        Copy-Item -Destination $linuxBackend.FullName -Recurse
+    foreach ($name in 'frontend', 'version.json') {
+        Copy-Item -LiteralPath (Join-Path $stagingRoot $name) -Destination $linuxRoot -Recurse
+    }
+    foreach ($name in 'DEPLOY-LINUX.md', 'nexttodo.service', 'compose.yaml', 'nginx.conf', 'site.inc') {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "linux/$name") -Destination $linuxRoot
+    }
+    Write-Package $linuxRoot 'linux-x64'
+    if (-not $KeepStaging) { Remove-Item -LiteralPath $linuxRoot -Recurse -Force }
+}
+
+if ($Component -in @('Backend', 'All')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'appsettings.Production.json.example') -Destination $stagingRoot
+}
 if ($Component -in @('Frontend', 'All')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'templates/frontend.web.config') `
         -Destination (Join-Path $stagingRoot 'frontend/web.config')
@@ -69,24 +113,5 @@ if ($Component -eq 'All') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts.FullName
     }
 }
-
-@"
-APP_NAME=NextTodo
-VERSION=$version
-BUILD_ID=$timestamp
-CONFIGURATION=$Configuration
-COMPONENT=$Component
-TARGET=windows-x64
-BUILD_TIME=$(Get-Date -Format o)
-"@ | Set-Content -LiteralPath (Join-Path $stagingRoot 'manifest.env') -Encoding ASCII
-
-# Only give the archive its final name after compression succeeds.
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$pendingArchive = "$packagePath.pending"
-[IO.Compression.ZipFile]::CreateFromDirectory($stagingRoot, $pendingArchive)
-Rename-Item -LiteralPath $pendingArchive -NewName $packageName
-Write-Host "Package created: $packagePath" -ForegroundColor Green
-
-if (-not $KeepStaging) {
-    Remove-Item -LiteralPath $stagingRoot -Recurse -Force
-}
+Write-Package $stagingRoot 'windows-x64'
+if (-not $KeepStaging) { Remove-Item -LiteralPath $stagingRoot -Recurse -Force }

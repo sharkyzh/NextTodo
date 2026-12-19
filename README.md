@@ -14,7 +14,32 @@ NextTodo 是面向小团队的轻量协作待办应用。前端（`frontend/`）
 - **语言与外观**　默认使用简体中文，可在「设置」中切换至英文。登录后，语言偏好随账号同步。设置页还提供浅色、深色、跟随系统三种模式和五套配色。任务详情可选居中弹窗或右侧面板，以及标准或加宽布局。
 - **界面与快捷键**　界面参考 Things 3 和 Linear，适配桌面和移动端。按 `N` 打开快速添加，按 `Ctrl/Cmd+K` 搜索任务或执行命令，按 `1`–`5` 切换智能视图，按 `V` 切换列表和看板，按 `Esc` 关闭当前面板。
 
+## 部署
+
+从 [GitHub Releases](https://github.com/sharkyzh/NextTodo/releases) 下载目标平台的 ZIP 和同名 `.sha256` 文件。文件名末尾的 `windows-x64` 或 `linux-x64` 表示部署平台。两个包都包含已构建的前端和后端，部署时无需安装 Node.js、pnpm 或 .NET SDK。
+
+| 部署方式 | 下载文件 | 主机环境 | 部署指南 |
+| --- | --- | --- | --- |
+| Windows x64 | `*-windows-x64.zip` | ASP.NET Core 11 运行时、IIS | [Windows 安装与在线升级](Deploy/README.md) |
+| Linux x64 原生部署 | `*-linux-x64.zip` | glibc、ASP.NET Core 11 运行时、systemd、Nginx | [systemd + Nginx](Deploy/linux/DEPLOY-LINUX.md#方式一--systemd--nginx) |
+| Linux x64 容器部署 | `*-linux-x64.zip` | Docker Engine、Docker Compose v2 或更高版本 | [Docker Compose](Deploy/linux/DEPLOY-LINUX.md#方式二--docker-compose) |
+
+### Linux 首次部署
+
+两种方式共用同一个 Linux 包，任选其一。先按[首次安装说明](Deploy/linux/DEPLOY-LINUX.md#首次安装)校验 SHA256，将包解压到 `/opt/nexttodo/app`，在 `/etc/nexttodo/nexttodo.env` 中配置随机签名密钥、站点 HTTPS 来源和数据路径。离线部署说明见包内的 `DEPLOY-LINUX.md`。
+
+- **systemd + Nginx**　创建服务账号并安装包内的 `nexttodo.service`，用 `systemctl enable --now nexttodo` 启动后端。在 Nginx 的 HTTPS 站点中按指南引入 `site.inc`，由 Nginx 提供静态页面并将 `/api` 转发到 `127.0.0.1:15180`。
+- **Docker Compose**　先按指南为容器账号准备可写的数据目录，再进入 `/opt/nexttodo/app` 执行 `docker compose up -d`。容器已包含 .NET 运行时和 Nginx。将宿主机的 HTTPS 入口转发到 `127.0.0.1:15181`，该端口同时提供前端和 API。
+
+访问 `https://你的域名/api/health`，确认 `status` 为 `ok` 且 `version` 与包内 `version.json` 一致。首次开放外部访问前，请通过 HTTPS 登录并修改[内置管理员](#系统管理中心)的初始密码。
+
+### 更新与数据保留
+
+Windows 继续使用 `manifest.json` 检查在线更新。Linux 的发布清单为 `manifest-linux-x64.json`，两种 Linux 部署方式均需[手动升级](Deploy/linux/DEPLOY-LINUX.md#验收升级与回退)。升级前先停服，备份整个 `/var/lib/nexttodo`（SQLite、附件、隐藏文件和数据保护密钥）与 `/etc/nexttodo`（配置和签名密钥）。新版本沿用原目录和密钥。若需回退，请同时恢复旧程序和同一时点的备份。
+
 ## 环境要求
+
+以下要求适用于从源码开发和构建。
 
 - .NET SDK `11.0.100` 或更高版本。[下载 .NET SDK](https://dotnet.microsoft.com/)
 - Node.js `22` 或更高版本，以及 `pnpm` `9` 或更高版本。
@@ -83,7 +108,9 @@ pnpm --dir frontend test
 
 软件版本只需在根目录 [version.json](version.json) 中设置，例如 `1.0.0`。正式版使用 `master`，`Dev` 会自动生成 `1.0.0-beta.1` 等预发布版本。构建前后端都需要 Node.js 22+ 计算版本，运行已发布的后端无需 Node.js。具体计数规则见[版本与打包](Deploy/README.md#软件版本)。
 
-在仓库根目录运行 `.\Deploy\build.ps1`，在 `Deploy/dist/` 生成 Windows ZIP 发布包。默认包含前后端，可用 `-Component Frontend` 或 `-Component Backend` 单独打包。参数、包内容和 IIS 配置见[打包与部署说明](Deploy/README.md)。
+GitHub Actions 在发布前校验两个平台的 ZIP 摘要，并在 Ubuntu 上用临时数据启动 Linux 包中的 Docker Compose，检查 API 版本和前端路由。下载发布包请参阅[部署](#部署)。
+
+在仓库根目录运行 `.\Deploy\build.ps1 -IncludeLinux`，在 `Deploy/dist/` 同时生成两个完整包。省略 `-IncludeLinux` 时只生成 Windows 包，可用 `-Component Frontend` 或 `-Component Backend` 单独打包。参数、包内容和 IIS 配置见[打包与部署说明](Deploy/README.md)。
 
 如只需前后端产物目录，运行以下命令。
 

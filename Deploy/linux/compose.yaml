@@ -1,0 +1,29 @@
+name: nexttodo
+services:
+  api:
+    image: mcr.microsoft.com/dotnet/aspnet:11.0
+    user: app
+    working_dir: /opt/nexttodo/app/backend
+    command: ["dotnet", "NextTodo.Api.dll", "--urls", "http://0.0.0.0:8080"]
+    env_file: ${NEXTTODO_ENV_FILE:-/etc/nexttodo/nexttodo.env}
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      HOME: /var/lib/nexttodo
+    volumes:
+      - ./backend:/opt/nexttodo/app/backend:ro
+      - type: bind
+        source: ${NEXTTODO_DATA_DIR:-/var/lib/nexttodo}
+        target: /var/lib/nexttodo
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+  web:
+    image: nginx:stable-alpine
+    depends_on: [api]
+    ports:
+      - "127.0.0.1:${NEXTTODO_PORT:-15181}:8080"
+    volumes:
+      - ./frontend:/opt/nexttodo/app/frontend:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./site.inc:/etc/nginx/nexttodo.inc:ro
+    restart: unless-stopped

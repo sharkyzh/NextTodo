@@ -35,6 +35,8 @@ function New-Fixture($channel, $version, $commit, $product = "$version+$commit")
         tag_name = "v$version"; draft = $false; prerelease = ($channel -ceq 'Dev')
         published_at = '2026-12-18T03:22:33Z'; body = 'Test release'
         assets = @(
+            @{ name = ($file -replace 'windows-x64', 'linux-x64'); digest = "sha256:$hash"; state = 'uploaded'; size = $size },
+            @{ name = 'manifest-linux-x64.json'; digest = "sha256:$metaHash"; state = 'uploaded'; size = 300 },
             @{ name = $file; digest = "sha256:$hash"; state = 'uploaded'; size = $size },
             @{ name = 'manifest.json'; digest = "sha256:$metaHash"; state = 'uploaded'; size = 300 }
         )
@@ -132,6 +134,7 @@ try {
     $stable = New-Fixture 'master' '1.0.0' ('b' * 40)
     Send-Request 'check'
     Assert-True ($state.phase -eq 'available' -and $state.latestVersion -eq '1.0.0' -and $downloads -eq 0) 'Check must only fetch metadata.'
+    Assert-True ($state.release.file -clike '*-windows-x64.zip') 'Expected the Windows package in a multi-platform release.'
     Send-Request 'install' -age 150
     Assert-True ($state.phase -eq 'expired') 'Expired request accepted.'
     Send-Request 'install' -sha256 ('a' * 64)

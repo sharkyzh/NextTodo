@@ -1,4 +1,6 @@
-# NextTodo Windows 打包与部署
+# NextTodo 打包与 Windows 部署
+
+Linux x64 的 systemd + Nginx 和 Docker Compose 部署步骤见 Linux 包根目录的 `DEPLOY-LINUX.md`，仓库内位于 `Deploy/linux/DEPLOY-LINUX.md`。下文的计划任务、网页在线升级和 IIS 配置仅适用于 Windows。
 
 ## 软件版本
 
@@ -20,7 +22,7 @@ Gitea 继续作为开发仓库。分支推送同步至 [sharkyzh/NextTodo](https
 
 1. 确保 GitHub 仓库允许 Actions、工作流可获得 `contents: write` 发布权限，Gitea 镜像凭据能同步 `.github/workflows`。建议只镜像分支，避免强制镜像删除 GitHub 创建的发布标签。保护两个发布分支，尤其是工作流文件。
 2. Windows 构建任务以只读权限检出完整历史，执行类型检查、前后端测试和离线升级测试，再运行 `Deploy/package-release.ps1`。任一检查失败都不会进入发布任务。前端测试进程使用纽约时区以覆盖夏令时跳变。
-3. 独立发布任务使用 GitHub 自带的 `GITHUB_TOKEN` 创建标签和 [Release](https://github.com/sharkyzh/NextTodo/releases)，上传完整 ZIP、同名 `.sha256` 和 `manifest.json`。禁止复用已有标签。发布前请确认包内不含服务器配置、真实数据和密钥。公开仓库发布的附件对所有人可见。
+3. Ubuntu 任务校验两个包的 SHA256，用临时数据启动 Linux 包中的 Docker Compose，检查 API 版本和前端路由。通过后独立发布任务使用 GitHub 自带的 `GITHUB_TOKEN` 创建标签和 [Release](https://github.com/sharkyzh/NextTodo/releases)，上传两个完整 ZIP、各自的 `.sha256` 和清单。Windows 更新器继续读取 `manifest.json`，Linux 使用 `manifest-linux-x64.json`。禁止复用已有标签。发布前请确认包内不含服务器配置、真实数据和密钥。公开仓库发布的附件对所有人可见。
 4. 在 [Actions](https://github.com/sharkyzh/NextTodo/actions/workflows/release.yml) 查看结果。首次正式发布时把基础版本提升至未发布的新版本并同步到 `master`。没有正式版时，正式通道会提示暂无发布包，不会自动改用 Beta。
 
 ## 构建 ZIP
@@ -29,12 +31,14 @@ Gitea 继续作为开发仓库。分支推送同步至 [sharkyzh/NextTodo](https
 
 ```powershell
 .\Deploy\build.ps1
+.\Deploy\build.ps1 -IncludeLinux
 .\Deploy\build.ps1 -Component Frontend -SkipInstall
 .\Deploy\build.ps1 -Component Backend -SkipRestore -OutputDirectory ".\artifacts\packages"
 ```
 
 默认在 `Deploy/dist/` 生成 `nexttodo-v<软件版本>-<时间戳>-windows-x64.zip`。解压后，`version.json` 记录本次构建的完整软件版本，`manifest.env` 中的 `VERSION` 是软件版本，`BUILD_ID` 是构建时间戳。脚本只生成文件，不启动服务。
 
+- `-IncludeLinux` 仅适用于 `-Component All`，共用一次前后端构建，额外生成同版本、同时间戳的 `*-linux-x64.zip`。Linux 包包含 systemd、Nginx 和 Compose 配置，省略 IIS 配置和 Windows 升级脚本。GitHub 发布时由 `package-release.ps1` 另行生成校验文件和清单。
 - `-Component` 默认为 `All`。单组件包仅含所选组件及其配套文件、清单和本文档。
 - `-Configuration` 控制后端发布配置，默认为 `Release`，可选 `Debug`。前端始终执行 Vite 生产构建。
 - 仅在依赖已安装且锁文件未变化时使用 `-SkipInstall`，仅在 .NET 依赖已还原时使用 `-SkipRestore`。
