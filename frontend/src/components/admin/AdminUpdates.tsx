@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, ExternalLink, GitBranch, RefreshCw } from "lucide-react";
+import { Check, Download, ExternalLink, GitBranch, RefreshCw, X } from "lucide-react";
 import type { AdminUpdatesStatus, UpdateCommand } from "@contracts/api";
 import { api } from "@/api/endpoints";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,71 @@ function running(status: AdminUpdatesStatus | null) {
   return status?.queued || activePhases.includes(status?.state?.phase ?? "");
 }
 
+type UpdateState = NonNullable<AdminUpdatesStatus["state"]>;
+
+function UpdateProgress({ phase, state }: { phase: string; state: UpdateState }) {
+  const { t } = useI18n();
+  const { progress, release } = state;
+  const step = phase === "queued" ? null : progress?.step;
+  const backup = step === "stopping" ? "stop" : phase === "deployFailed" && !step ? "prepare" : "backup";
+  const steps = progress ? ["check", "download", "verify", backup, "install", "restart"] as const
+    : ["check", "download", "verify", "deploy"] as const;
+  const failed = phase.endsWith("Failed");
+  const success = phase === "success";
+  const index = phase === "queued" ? -1
+    : phase === "checking" || phase === "checkFailed" ? 0
+    : phase === "downloading" || phase === "downloadFailed" ? 1
+    : phase === "verifying" || phase === "verifyFailed" ? 2
+    : success || step === "restart" || step === "health" || step === "confirmVersion" ? steps.length - 1
+    : step === "install" ? 4 : 3;
+  const bytes = progress?.downloadedBytes;
+  const percent = index === 1 && release && release.size > 0 && bytes != null && bytes >= 0 && bytes <= release.size
+    ? Math.floor(bytes * 100 / release.size) : null;
+  const label = index < 0 || success ? t("admin.update.progress")
+    : t("admin.update.step", { current: index + 1, total: steps.length });
+
+  return (
+    <div className="space-y-2 text-xs">
+      <div className="flex flex-wrap items-baseline justify-between gap-1 tabular-nums text-text-secondary">
+        <span>{label}</span>
+        {percent !== null && release && bytes != null && (
+          <span>{(bytes / 1048576).toFixed(2)} / {(release.size / 1048576).toFixed(2)} MB
+            <strong className="ml-2 text-foreground">{percent}%</strong>
+          </span>
+        )}
+      </div>
+      <ol className="flex gap-1.5">
+        {steps.map((name, i) => {
+          const current = i === index && !success;
+          const done = i < index || success;
+          const title = t(`admin.update.stage.${name}`);
+          const meter = i === Math.max(0, index);
+          return (
+            <li key={name} className="min-w-0 flex-1" aria-current={current ? "step" : undefined}>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted"
+                role={meter ? "progressbar" : undefined}
+                aria-label={meter ? (current ? title : label) : undefined}
+                aria-valuenow={meter ? (success ? 100 : percent ?? undefined) : undefined}>
+                <div className={`h-full rounded-full motion-safe:transition-[width] motion-safe:duration-500 ${
+                  done ? "bg-primary" : current && failed ? "bg-destructive"
+                  : current && percent === null ? "bg-primary/50 motion-safe:animate-pulse" : "bg-primary"
+                }`} style={{ width: `${done ? 100 : current ? percent ?? 100 : 0}%` }} />
+              </div>
+              <span className={`mt-1.5 flex items-center justify-center gap-0.5 text-center wrap-anywhere ${
+                current ? failed ? "font-medium text-danger-text" : "font-medium text-primary" : "text-text-secondary"
+              }`}>
+                {done && <Check size={12} className="hidden shrink-0 text-primary sm:block" />}
+                {current && failed && <X size={12} className="shrink-0" />}
+                {title}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
 export function AdminUpdates() {
   const { t, locale } = useI18n();
   const [status, setStatus] = useState<AdminUpdatesStatus | null>(null);
@@ -22,6 +87,7 @@ export function AdminUpdates() {
   const [sending, setSending] = useState(false);
   const [rejected, setRejected] = useState(false);
   const [confirm, setConfirm] = useState<UpdateCommand | null>(null);
+  const [watchingInstall, setWatchingInstall] = useState(false);
 
   useEffect(() => {
     if (sending) return;
@@ -34,7 +100,12 @@ export function AdminUpdates() {
         if (controller.signal.aborted) return;
         setStatus(next);
         setDisconnected(false);
-        delay = running(next) && next.online ? 2000 : 15000;
+        if (next.online && next.state) {
+          if (["downloading", "verifying", "deploying"].includes(next.state.phase)
+            || (next.state.phase === "checking" && next.state.progress)) setWatchingInstall(true);
+          else if (!running(next) && next.state.phase !== "success") setWatchingInstall(false);
+        }
+        delay = running(next) && next.online ? (next.state?.phase === "downloading" ? 750 : 1500) : 15000;
       } catch {
         if (!controller.signal.aborted) setDisconnected(true);
       }
@@ -52,6 +123,7 @@ export function AdminUpdates() {
     setRejected(false);
     try {
       await api.admin.submitUpdate(command);
+      setWatchingInstall(command.action === "install");
       setStatus((previous) => previous && { ...previous, queued: true });
     } catch {
       setRejected(true);
@@ -76,10 +148,26 @@ export function AdminUpdates() {
     : !status.online || !state ? "offline"
     : status.queued && !activePhases.includes(state.phase)
       ? "queued" : state.phase;
+  const progress = state?.progress;
+  const showProgress = (watchingInstall && phase === "queued")
+    || ((watchingInstall || progress) && ["checking", "checkFailed"].includes(phase))
+    || ["downloading", "verifying", "deploying", "downloadFailed", "verifyFailed", "deployFailed", "success"].includes(phase);
+  const deploymentError = phase === "deployFailed" && progress?.step;
+  const message = disconnected ? t(watchingInstall ? "admin.update.waiting" : "admin.update.reconnecting")
+    : deploymentError ? t(`admin.update.failed.${deploymentError}`)
+    : phase === "deploying" && progress?.step ? t(`admin.update.active.${progress.step}`)
+    : t(`admin.update.${phase}`, { channel });
+  const reloading = watchingInstall && phase === "success" && !disconnected;
+
+  useEffect(() => {
+    if (!reloading) return;
+    const timer = window.setTimeout(() => window.location.reload(), 2500);
+    return () => window.clearTimeout(timer);
+  }, [reloading]);
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      <Card className="gap-5 p-5">
+      <Card className="flex flex-col gap-5 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="flex items-center gap-2 text-sm font-medium">
@@ -98,7 +186,7 @@ export function AdminUpdates() {
             </Select>
           </div>
           <Button variant="outline" size="sm" disabled={disabled} onClick={() => submit({ action: "check", channel })}>
-            <RefreshCw className={activePhases.includes(phase) ? "motion-safe:animate-spin" : ""} />
+            <RefreshCw className={phase === "checking" ? "motion-safe:animate-spin" : ""} />
             {t("admin.update.check")}
           </Button>
         </div>
@@ -125,12 +213,20 @@ export function AdminUpdates() {
           </div>
         </dl>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm">
-          <p role="status" className={phase.endsWith("Failed") ? "font-medium text-danger-text" : "font-medium"}>
-            {disconnected ? t("admin.update.reconnecting") : t(`admin.update.${phase}`, { channel })}
-          </p>
-          {available && latest && release && (
+          <div role="status" className="min-w-0 flex-1 basis-48 space-y-1">
+            <p className={phase.endsWith("Failed") ? "font-medium text-danger-text" : "font-medium"}>
+              {reloading ? t("admin.update.reloading") : message}
+            </p>
+            {phase === "deployFailed" && progress?.accessDenied && (
+              <p>{t("admin.update.accessDenied")}</p>
+            )}
+            {phase === "deployFailed" && progress?.recovery && (
+              <p>{t(`admin.update.recovery.${progress.recovery}`)}</p>
+            )}
+          </div>
+          {available && latest && release && !(showProgress && running(status)) && progress?.recovery !== "failed" && (
             <Button disabled={disabled} onClick={() => setConfirm({ action: "install", channel, commit: latest, sha256: release.sha256 })}>
-              <Download />{t("admin.update.install")}
+              <Download />{t(phase.endsWith("Failed") ? "admin.update.retry" : "admin.update.install")}
             </Button>
           )}
           {phase === "success" && (
@@ -138,6 +234,7 @@ export function AdminUpdates() {
               {t("admin.update.refresh")}
             </Button>
           )}
+          {state && showProgress && <div className="w-full"><UpdateProgress phase={phase} state={state} /></div>}
         </div>
         {release && state.latestVersion && (
           <section className="space-y-2 border-t pt-4 text-sm">

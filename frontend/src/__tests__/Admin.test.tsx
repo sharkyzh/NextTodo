@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type {
   AdminSnapshot,
   AdminTeam,
+  AdminUpdatesStatus,
   AdminUser,
   AuthResponse,
   WorkspaceSummaryDto,
@@ -11,6 +12,7 @@ import type {
 import { ApiError } from "@/api/client";
 import { api } from "@/api/endpoints";
 import { App } from "@/App";
+import { AdminUpdates } from "@/components/admin/AdminUpdates";
 import {
   buildLogsCsv,
   buildLogsJson,
@@ -229,6 +231,74 @@ describe("site administration", () => {
     expect(screen.getByRole("alertdialog")).toHaveTextContent("03:00");
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认" }));
     expect(submit).toHaveBeenLastCalledWith({ action: "enable", channel: "master" });
+  });
+
+  const updateState: NonNullable<AdminUpdatesStatus["state"]> = {
+    phase: "downloading", channel: "master", current: "a".repeat(40), latest: "b".repeat(40),
+    latestVersion: "1.1.0", automatic: false, source: "github", checkedAt: 1797650000, history: [],
+    release: { publishedAt: 1797650000, size: 2097152, sha256: "c".repeat(64), notes: "" },
+  };
+  const updateStatus = { currentVersion: "1.0.0", online: true, queued: false };
+  const progress = { downloadedBytes: 1048576, step: null, recovery: null, accessDenied: false };
+
+  it("retains byte progress while reconnecting and reports service access and recovery separately", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(api.admin, "updates")
+        .mockResolvedValueOnce({ ...updateStatus, state: { ...updateState, progress } })
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValue({ ...updateStatus, state: { ...updateState, phase: "deployFailed",
+          progress: { ...progress, step: "stopping", accessDenied: true, recovery: "restored" } } });
+      render(<AdminUpdates />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByRole("progressbar", { name: "下载" })).toHaveAttribute("aria-valuenow", "50");
+      expect(screen.getByText(/1.00 \/ 2.00 MB/)).toHaveTextContent("50%");
+      expect(screen.getByRole("button", { name: "检查更新" })).toBeDisabled();
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(screen.getByText(/正在自动重连/)).toBeVisible();
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "50");
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(screen.getByText(/无法停止 NextTodo.Api/)).toBeVisible();
+      expect(screen.getByRole("progressbar", { name: "停服" })).toBeVisible();
+      expect(screen.getByText(/访问被拒绝/)).toBeVisible();
+      expect(screen.getByText(/已恢复升级前的状态/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "重新升级" })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not offer an immediate retry after recovery fails", async () => {
+    vi.spyOn(api.admin, "updates").mockResolvedValue({
+      ...updateStatus,
+      state: { ...updateState, phase: "deployFailed", progress: { ...progress, step: "health", recovery: "failed" } },
+    });
+    render(<AdminUpdates />);
+    expect(await screen.findByText(/未通过健康检查/)).toBeVisible();
+    expect(screen.getByText(/恢复失败/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /立即升级|重新升级/ })).not.toBeInTheDocument();
+  });
+
+  it("uses stages without inventing percentages for an older worker and reloads only for a live success", async () => {
+    vi.useFakeTimers();
+    try {
+      const success = { ...updateStatus, state: { ...updateState, current: updateState.latest, phase: "success" as const } };
+      vi.spyOn(api.admin, "updates").mockResolvedValueOnce({ ...updateStatus, state: updateState }).mockResolvedValue(success);
+      const view = render(<AdminUpdates />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+      expect(screen.getByText("第 2 / 4 步")).toBeVisible();
+      await act(() => vi.advanceTimersByTimeAsync(1500));
+      expect(screen.getByText(/即将重新加载页面/)).toBeVisible();
+      expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
+      view.unmount();
+      render(<AdminUpdates />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.queryByText(/即将重新加载页面/)).not.toBeInTheDocument();
+      expect(screen.getByText("升级成功")).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("confirms the impact on daily upgrades before switching from stable to Beta", async () => {

@@ -294,6 +294,12 @@ export interface AdminUpdatesStatus {
     channel: UpdateChannel;
     source: string | null;
     release: { publishedAt: number; size: number; sha256: string; notes: string } | null;
+    progress?: {
+      downloadedBytes: number;
+      step: "stopping" | "backup" | "install" | "restart" | "health" | "confirmVersion" | null;
+      recovery: "restored" | "failed" | null;
+      accessDenied: boolean;
+    } | null;
     phase: UpdateResult | "idle" | "checking" | "downloading" | "verifying" | "deploying" | "current" | "noRelease"
       | "available" | "changed" | "unknown" | "expired";
     current: string | null;

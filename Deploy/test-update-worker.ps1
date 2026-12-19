@@ -58,7 +58,14 @@ function Save-ReleaseAsset($name, $path) {
     $script:downloads++
     $script:lastWork = Split-Path -Parent $path
     if ($failDownload) { throw 'Simulated download failure.' }
-    [IO.File]::Copy((Join-Path $folders[$state.latestVersion] $name), $path)
+    $source = Join-Path $folders[$state.latestVersion] $name
+    if ($name -eq 'manifest.json') {
+        [IO.File]::Copy($source, $path)
+    } else {
+        $inputFile = [IO.File]::OpenRead($source)
+        try { Save-PackageStream $inputFile $path } finally { $inputFile.Dispose() }
+        Assert-True ($state.progress.downloadedBytes -eq $state.release.size) 'ZIP byte count is incorrect.'
+    }
     if ($name -eq $corrupt) { [IO.File]::AppendAllText($path, 'bad') }
 }
 function Install-Update($work) {
@@ -83,6 +90,37 @@ try {
     $installedDll = Join-Path $testRoot 'installed.dll'
     [IO.File]::WriteAllText($installedDll, ('0.9.0+' + 'a' * 40))
     $state = Read-WorkerState
+    $state.release = @{ size = 4 }
+    $state | Add-Member -NotePropertyName progress -NotePropertyValue ([pscustomobject]@{ downloadedBytes = 0 })
+    $stream = [pscustomobject]@{ reads = 0 }
+    $stream | Add-Member ScriptMethod Read {
+        param($buffer, $offset, $length)
+        $this.reads++
+        if ($this.reads -eq 1) {
+            Start-Sleep -Milliseconds 550
+            return 2
+        }
+        if ($this.reads -eq 2) {
+            $partial = Read-WorkerState
+            Assert-True ($partial.phase -eq 'downloading' -and $partial.progress.downloadedBytes -eq 2) 'Missing partial progress.'
+            return 2
+        }
+        return 0
+    }
+    Save-PackageStream $stream "$testRoot\partial.zip"
+    Assert-True ($state.progress.downloadedBytes -eq 4) 'Final bytes not counted.'
+    $oversized = [IO.MemoryStream]::new([byte[]](1,2,3,4,5))
+    try {
+        Save-PackageStream $oversized "$testRoot\oversized.zip"
+        throw 'Oversized download accepted.'
+    } catch {
+        if ($_.Exception.Message -ne 'Package exceeds the published size.') { throw }
+    } finally {
+        $oversized.Dispose()
+    }
+    $state.release = $null
+    $state.progress = $null
+    Save-State 'idle'
     $downloads = $installs = $checks = 0
     $folders = @{}
     $tags = @{}
@@ -119,6 +157,9 @@ try {
     $failInstall = $true
     Send-Request 'install'
     Assert-True ($state.phase -eq 'deployFailed' -and $state.current -ne $state.latest) 'Failed deployment marked installed.'
+    Assert-True ($state.progress.downloadedBytes -eq $state.release.size) 'Download progress lost on failure.'
+    Send-Request 'check'
+    Assert-True ($null -eq $state.progress) 'Previous installation progress leaked into a new check.'
     $failInstall = $false
     Send-Request 'install'
     Assert-True ($state.phase -eq 'success' -and $installs -eq 2 -and ![IO.Directory]::Exists($lastWork)) 'Manual install failed.'

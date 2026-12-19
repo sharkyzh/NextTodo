@@ -3,7 +3,8 @@
 param(
     [string]$PackagePath,
     [switch]$Delegated,
-    [switch]$WhatIf
+    [switch]$WhatIf,
+    [scriptblock]$ReportProgress
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,10 +37,18 @@ function Assert-File($root, $relative) {
     }
 }
 
-function Start-HealthyApi {
+function Publish-Progress($step, $recovery, $denied) {
+    if (!$ReportProgress) { return }
+    # Reporting must never prevent the service from restarting or interrupt rollback.
+    try { & $ReportProgress $step $recovery $denied }
+    catch { Write-Warning "Cannot report deployment progress: $($_.Exception.Message)" }
+}
+
+function Start-HealthyApi([switch]$Recovering) {
     if ((Get-Service -Name $service).Status -ne 'Running') {
         Start-Service -Name $service
     }
+    if (!$Recovering) { Publish-Progress 'health' }
     $deadline = (Get-Date).AddSeconds(60)
     do {
         try {
@@ -157,7 +166,11 @@ try {
     New-Item -ItemType Directory -Path $staging | Out-Null
     $updating = $false
     try {
-        if ($backend) { Stop-Api }
+        if ($backend) {
+            Publish-Progress 'stopping'
+            Stop-Api
+        }
+        Publish-Progress 'backup'
         foreach ($folder in $folders) {
             Copy-Item -LiteralPath (Join-Path $install $folder) -Destination $staging -Recurse -Force
         }
@@ -171,6 +184,7 @@ try {
             Sort-Object { [regex]::Match($_.Name, $stamp).Value } -Descending | Select-Object -Skip 3 |
             Remove-Item -ErrorAction Continue
 
+        Publish-Progress 'install'
         $updating = $true
         foreach ($file in $files) {
             $relative = $file.FullName.Substring($source.Length + 1)
@@ -178,10 +192,14 @@ try {
             [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest)) | Out-Null
             [IO.File]::Copy($file.FullName, $dest, $true)
         }
+        Publish-Progress 'restart'
         Start-HealthyApi
         Write-Host 'NextTodo upgrade succeeded.' -ForegroundColor Green
     } catch {
         $failure = $_.Exception.Message
+        $cause = $_.Exception.GetBaseException()
+        $denied = $cause -is [UnauthorizedAccessException] -or
+            ($cause -is [ComponentModel.Win32Exception] -and $cause.NativeErrorCode -eq 5)
         try {
             if ($updating) {
                 Write-Warning 'Upgrade failed. Restoring backup...'
@@ -192,10 +210,12 @@ try {
                     Copy-Item -LiteralPath (Join-Path $staging $folder) -Destination $install -Recurse -Force
                 }
             }
-            if ($manageApi -and $wasRunning) { Start-HealthyApi }
+            if ($manageApi -and $wasRunning) { Start-HealthyApi -Recovering }
         } catch {
+            Publish-Progress $null 'failed' $denied
             throw "Upgrade failed: $failure. Recovery failed: $($_.Exception.Message). Inspect $backup"
         }
+        Publish-Progress $null 'restored' $denied
         throw "Upgrade failed: $failure. Previous state restored."
     } finally {
         Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction Continue

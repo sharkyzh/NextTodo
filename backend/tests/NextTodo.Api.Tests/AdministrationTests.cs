@@ -554,6 +554,23 @@ public sealed class AdministrationTests
         File.Delete(Path.Combine(inbox, "request.json"));
         var installedVersion = status.GetProperty("currentVersion").GetString();
         var sameCommit = new { phase = "current", source = "github", release, channel = "master", current = latest, latest, latestVersion = installedVersion, history = Array.Empty<object>() };
+        var progress = new { downloadedBytes = 6000, step = (string?)null, recovery = (string?)null, accessDenied = false };
+        var active = new { phase = "downloading", source = "github", release, channel = "master", current, latest, progress };
+        await File.WriteAllTextAsync(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(active));
+        var downloading = await TestApiClient.ReadJsonAsync<JsonElement>(await root.GetAsync(route));
+        Assert.Equal(6000, downloading.GetProperty("state").GetProperty("progress").GetProperty("downloadedBytes").GetInt64());
+        Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, install)).StatusCode);
+        var failure = active with
+        {
+            phase = "deployFailed",
+            progress = progress with { downloadedBytes = release.size, step = "stopping", recovery = "restored", accessDenied = true }
+        };
+        await File.WriteAllTextAsync(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(failure));
+        var failed = await TestApiClient.ReadJsonAsync<JsonElement>(await root.GetAsync(route));
+        var detail = failed.GetProperty("state").GetProperty("progress");
+        Assert.Equal("stopping", detail.GetProperty("step").GetString());
+        Assert.True(detail.GetProperty("accessDenied").GetBoolean());
+        Assert.Equal("restored", detail.GetProperty("recovery").GetString());
         await File.WriteAllTextAsync(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(sameCommit));
         Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, install)).StatusCode);
         var otherBuild = sameCommit with { phase = "available", latestVersion = installedVersion == "1.0.0" ? "1.0.1" : "1.0.0" };

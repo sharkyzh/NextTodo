@@ -18,8 +18,10 @@ public sealed class AdminUpdatesController(AdministrationService administration,
 {
     public sealed record Entry(long At, string? Commit, string Result, bool Automatic, string? Channel, string? Version);
     public sealed record ReleaseInfo(long PublishedAt, long Size, string Sha256, string Notes);
+    public sealed record UpdateProgress(long DownloadedBytes, string? Step, string? Recovery, bool AccessDenied);
     public sealed record UpdateState(string Phase, string? Current, string? Latest, long? CheckedAt,
-        bool Automatic, Entry[] History, string? Channel, string? LatestVersion, string? Source, ReleaseInfo? Release);
+        bool Automatic, Entry[] History, string? Channel, string? LatestVersion, string? Source, ReleaseInfo? Release,
+        UpdateProgress? Progress = null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     public sealed record Command(string Action, string Channel, string? Commit, string? Sha256);
 

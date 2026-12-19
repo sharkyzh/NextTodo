@@ -147,10 +147,43 @@ function Test-ForwardRelease {
     return $comparison.status -eq 'ahead' -and $comparison.merge_base_commit.sha -ceq $state.current
 }
 
+function Save-PackageStream($stream, $path) {
+    $output = [IO.File]::Open($path, 'CreateNew', 'Write')
+    try {
+        $buffer = New-Object byte[] 65536
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (($count = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            if ($output.Position + $count -gt $state.release.size) { throw 'Package exceeds the published size.' }
+            $output.Write($buffer, 0, $count)
+            if ($timer.ElapsedMilliseconds -ge 500) {
+                $state.progress.downloadedBytes = $output.Position
+                Save-State 'downloading'
+                $timer.Restart()
+            }
+        }
+        $state.progress.downloadedBytes = $output.Position
+    } finally {
+        $output.Dispose()
+    }
+}
+
 function Save-ReleaseAsset($name, $path) {
     # Only use fixed GitHub release URLs, never links from request files or notes.
     $url = "$releaseRoot/v$($state.latestVersion)/$name"
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $path -TimeoutSec 300 -MaximumRedirection 5
+    if ($name -ceq 'manifest.json') {
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $path -TimeoutSec 300 -MaximumRedirection 5
+        return
+    }
+    $request = [Net.WebRequest]::CreateHttp($url)
+    $request.UserAgent = 'NextTodo-Updater'
+    $request.MaximumAutomaticRedirections = 5
+    $request.Timeout = $request.ReadWriteTimeout = 300000
+    $response = $request.GetResponse()
+    try {
+        Save-PackageStream $response.GetResponseStream() $path
+    } finally {
+        $response.Dispose()
+    }
 }
 
 function Assert-Package($work) {
@@ -186,7 +219,13 @@ function Assert-Package($work) {
 }
 
 function Install-Update($work) {
-    & (Join-Path $PSScriptRoot 'upgrade.ps1') -PackagePath (Join-Path $work 'package') -Delegated
+    & (Join-Path $PSScriptRoot 'upgrade.ps1') -PackagePath (Join-Path $work 'package') -Delegated -ReportProgress {
+        param($step, $recovery, $denied)
+        if ($step) { $state.progress.step = $step }
+        if ($recovery) { $state.progress.recovery = $recovery }
+        if ($denied) { $state.progress.accessDenied = $true }
+        Save-State 'deploying'
+    }
 }
 
 function Invoke-Update($action, $commit, $automatic, $sha256) {
@@ -195,6 +234,10 @@ function Invoke-Update($action, $commit, $automatic, $sha256) {
     $state.latest = $null
     $state.latestVersion = $null
     $state.release = $null
+    $state | Add-Member -NotePropertyName progress -Force -NotePropertyValue $null
+    if ($action -eq 'install') {
+        $state.progress = [pscustomobject]@{ downloadedBytes = 0; step = $null; recovery = $null; accessDenied = $false }
+    }
     Save-State 'checking'
     $failure = 'checkFailed'
     $work = $null
@@ -229,6 +272,8 @@ function Invoke-Update($action, $commit, $automatic, $sha256) {
         $failure = 'deployFailed'
         Save-State 'deploying'
         Install-Update $work
+        $state.progress.step = 'confirmVersion'
+        Save-State 'deploying'
         $state.current = Get-Revision $installedDll
         if ($state.current -cne $state.latest -or (Get-InstalledVersion) -cne $state.latestVersion) {
             throw 'Unexpected installed version.'
