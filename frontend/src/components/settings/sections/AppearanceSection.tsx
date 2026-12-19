@@ -7,6 +7,8 @@ import {
   type ThemePalette,
 } from "@contracts/api";
 import { Check, Cloud, Monitor, Moon, Sun } from "lucide-react";
+import { useSiteAccess } from "@/components/admin/SiteAccess";
+import type { SidebarPreferences } from "@/lib/useDesktopSidebar";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
@@ -18,6 +20,7 @@ import { SettingsCard } from "../SettingsCard";
 
 interface AppearanceSectionProps {
   grouped?: boolean;
+  sidebarPreferences?: SidebarPreferences;
   onChangeLocale: (locale: AppLocale) => void;
   onChangeThemeMode?: (mode: ThemeMode) => void;
   onChangeThemePalette?: (palette: ThemePalette) => void;
@@ -65,12 +68,14 @@ const THEME_MODE_ICONS: Record<ThemeMode, typeof Monitor> = {
 
 export function AppearanceSection({
   grouped = false,
+  sidebarPreferences,
   onChangeLocale,
   onChangeThemeMode,
   onChangeThemePalette,
   onChangeLiquidGlass,
 }: AppearanceSectionProps) {
   const { locale, t } = useI18n();
+  const { admin } = useSiteAccess();
   const Group = grouped ? SettingsCard : "div";
   const { theme, setTheme, palette, setPalette, liquidGlassEnabled, setLiquidGlass } =
     useTheme();
@@ -378,6 +383,73 @@ export function AppearanceSection({
           {t("language.syncHint")}
         </p>
       </Group>
+
+      {sidebarPreferences && (
+        <>
+          {!grouped && <Separator />}
+          <Group className="space-y-4">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">{t("sidebar.collapseMode")}</h3>
+                <Badge variant="outline" className="gap-1 text-[11px]">
+                  <Monitor className="size-3" />{t("settings.scope.browser")}
+                </Badge>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">{t("sidebar.collapseHint")}</p>
+            </div>
+            {(["workspace", "admin"] as const).map(area => {
+              if (area === "admin" && sidebarPreferences.area !== "admin" && !admin) return null;
+              return (
+                <fieldset key={area} className="min-w-0 space-y-2">
+                  <legend className="text-sm font-medium">
+                    {t(area === "workspace" ? "sidebar.workspaces" : "admin.title")}
+                  </legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(["icons", "hidden"] as const).map(mode => {
+                      const selected = sidebarPreferences.modes[area] === mode;
+                      return (
+                        <label
+                          key={mode}
+                          className={cn(
+                            "flex cursor-pointer flex-col items-center gap-2 rounded-xl border p-2 has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
+                            selected ? "border-primary bg-brand-soft/75 text-primary" : "border-border bg-card text-text-secondary hover:bg-accent",
+                          )}
+                        >
+                          <span aria-hidden="true" className="flex h-14 w-full max-w-36 overflow-hidden rounded-md border border-border bg-background">
+                            {mode === "icons" && (
+                              <span className="flex w-5 flex-col items-center justify-evenly border-r border-border bg-sidebar">
+                                <span className="size-1.5 rounded-sm bg-current/40" />
+                                <span className="size-1.5 rounded-sm bg-current" />
+                                <span className="size-1.5 rounded-sm bg-current/40" />
+                              </span>
+                            )}
+                            <span className="flex flex-1 flex-col justify-evenly px-2">
+                              <span className="h-1.5 w-2/5 rounded bg-current/70" />
+                              <span className="h-1 rounded bg-current/20" />
+                              <span className="h-1 w-4/5 rounded bg-current/20" />
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-1.5 text-xs font-medium">
+                            <input
+                              type="radio"
+                              name={`sidebar-${area}`}
+                              value={mode}
+                              checked={selected}
+                              className="accent-primary"
+                              onChange={() => sidebarPreferences.setMode(area, mode)}
+                            />
+                            {t(`sidebar.${mode}`)}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              );
+            })}
+          </Group>
+        </>
+      )}
     </div>
   );
 }

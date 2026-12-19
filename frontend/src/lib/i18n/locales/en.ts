@@ -665,6 +665,10 @@ export const en: TranslationDictionary = {
   // Sidebar
   "sidebar.teamSettings": "Team settings",
   "sidebar.collapse": "Collapse sidebar",
+  "sidebar.collapseMode": "Collapsed sidebar",
+  "sidebar.collapseHint": "Choose what remains visible on desktop. Mobile navigation still opens in a drawer.",
+  "sidebar.icons": "Icons only",
+  "sidebar.hidden": "Hide completely",
   "sidebar.close": "Close sidebar",
   "sidebar.workspaces": "Workspaces",
   "sidebar.memberCountSingular": "{count} member",

@@ -194,6 +194,30 @@ async function openAdmin(
 }
 
 describe("site administration", () => {
+  it("keeps access restrictions in the icon sidebar and applies admin collapse preferences independently", async () => {
+    const user = await openAdmin("operator");
+    await user.click(screen.getByRole("button", { name: "收起侧边栏" }));
+    const rail = screen.getByRole("navigation", { name: "系统管理" });
+    expect(within(rail).queryByRole("button", { name: "系统设置" })).toBeNull();
+    expect(within(rail).queryByRole("button", { name: "系统更新" })).toBeNull();
+    await user.click(within(rail).getByRole("button", { name: "用户" }));
+    expect(await screen.findByRole("heading", { name: "用户" })).toBeVisible();
+
+    const sidebar = screen.getByRole("complementary");
+    await user.click(within(sidebar).getByRole("button", { name: "外观与语言" }));
+    const dialog = await screen.findByRole("dialog", { name: "外观与语言" });
+    const admin = within(dialog).getByRole("group", { name: "系统管理" });
+    const workspace = within(dialog).getByRole("group", { name: "工作区" });
+    await user.click(within(admin).getByRole("radio", { name: "完全隐藏" }));
+    expect(within(workspace).getByRole("radio", { name: "仅显示图标" })).toBeChecked();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(sidebar).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "展开侧边栏" }));
+    expect(screen.getByRole("searchbox", { name: "搜索用户或团队" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "收起侧边栏" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
   it.each(["operator", "auditor"] as const)("hides updates from %s even on a direct link", async (role) => {
     const load = vi.spyOn(api.admin, "updates");
     await openAdmin(role, session.user, undefined, "/admin/updates");
@@ -3162,7 +3186,7 @@ describe("site administration", () => {
       matches: query === "(min-width: 1024px)",
     }));
     const user = await openAdmin("root", session.user, snapshot("root"), "/admin/users");
-    const status = screen.getByRole("combobox", { name: "状态" });
+    const status = await screen.findByRole("combobox", { name: "状态" });
     const role = screen.getByRole("combobox", { name: "角色筛选" });
     expect(status).toHaveTextContent("全部状态");
     expect(role).toHaveTextContent("全部角色");

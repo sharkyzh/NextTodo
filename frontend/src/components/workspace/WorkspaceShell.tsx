@@ -89,6 +89,7 @@ import {
 } from "@/lib/savedTaskViews";
 import { AppMain, AppShell } from "@/components/AppShell";
 import { useIsDesktop } from "@/lib/useMediaQuery";
+import { useDesktopSidebar } from "@/lib/useDesktopSidebar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -1755,7 +1756,8 @@ export function WorkspaceShell({
   const notificationsInitializedRef = useRef(false);
 
   // Overlays & modals
-  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
+  const sidebar = useDesktopSidebar(user.id, "workspace");
+  const desktopSidebarCollapsed = sidebar.collapsed;
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [notificationTriggerEl, setNotificationTriggerEl] =
     useState<HTMLButtonElement | null>(null);
@@ -1782,6 +1784,7 @@ export function WorkspaceShell({
   const headerMobileMenuRef = useRef<HTMLButtonElement | null>(null);
   const settingsMobileMenuRef = useRef<HTMLButtonElement | null>(null);
   const headerExpandSidebarRef = useRef<HTMLButtonElement | null>(null);
+  const railExpandSidebarRef = useRef<HTMLButtonElement | null>(null);
   const settingsExpandSidebarRef = useRef<HTMLButtonElement | null>(null);
   const commandPaletteOpenerRef = useRef<HTMLElement | null>(null);
   const settingsReturnFocusRef = useRef<{
@@ -5131,9 +5134,9 @@ export function WorkspaceShell({
 
   const getLiveExpandSidebarTrigger = useCallback(
     () =>
-      settingsPageOpen
+      railExpandSidebarRef.current ?? (settingsPageOpen
         ? settingsExpandSidebarRef.current
-        : headerExpandSidebarRef.current,
+        : headerExpandSidebarRef.current),
     [settingsPageOpen],
   );
 
@@ -5423,13 +5426,13 @@ export function WorkspaceShell({
         selectedTagFilterId={filters.tagId || null}
         unreadNotifications={unreadCount}
         isCollapsedDesktop={desktopSidebarCollapsed}
+        collapseMode={sidebar.preferences.modes.workspace}
+        expandRef={railExpandSidebarRef}
         isOpenMobile={mobileSidebarOpen}
         settingsPageOpen={settingsPageOpen}
         notificationTriggerRef={setNotificationTriggerEl}
         mobileReturnFocusTo={getLiveMobileMenuTrigger}
-        onToggleCollapseDesktop={() =>
-          setDesktopSidebarCollapsed((prev) => !prev)
-        }
+        onToggleCollapseDesktop={() => sidebar.setCollapsed(!desktopSidebarCollapsed)}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         onSelectWorkspace={(id) => {
           showTaskPage();
@@ -5526,8 +5529,8 @@ export function WorkspaceShell({
             completedTaskCount={loadedTaskQuery === taskQuery && !isCalendarView && effectiveDisplayMode === "board"
               ? visibleTasks.filter((task) => task.status === "done").length
               : undefined}
-            sidebarCollapsedDesktop={desktopSidebarCollapsed}
-            onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
+            sidebarCollapsedDesktop={sidebar.hidden}
+            onExpandDesktopSidebar={() => sidebar.setCollapsed(false)}
             onChangeDisplayMode={handleChangeDisplayMode}
             onChangeFilters={setFilters}
             onNewTaskClick={focusNewTask}
@@ -5778,7 +5781,8 @@ export function WorkspaceShell({
             desktopNotifPermission={desktopPermission}
             completionSoundEnabled={completionSoundEnabled}
             unreadNotifications={unreadCount}
-            sidebarCollapsedDesktop={desktopSidebarCollapsed}
+            sidebarCollapsedDesktop={sidebar.hidden}
+            sidebarPreferences={sidebar.preferences}
             onChangeThemeMode={handleThemeModeChange}
             onChangeThemePalette={handleThemePaletteChange}
             onChangeLiquidGlass={handleLiquidGlassChange}
@@ -5815,7 +5819,7 @@ export function WorkspaceShell({
             }}
             onBack={returnToTasks}
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-            onExpandDesktopSidebar={() => setDesktopSidebarCollapsed(false)}
+            onExpandDesktopSidebar={() => sidebar.setCollapsed(false)}
             mobileMenuTriggerRef={settingsMobileMenuRef}
             expandSidebarTriggerRef={settingsExpandSidebarRef}
           />

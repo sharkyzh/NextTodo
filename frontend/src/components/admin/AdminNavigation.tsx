@@ -26,7 +26,8 @@ import type {
   UserDto,
   WorkspaceSummaryDto,
 } from "@contracts/api";
-import { AppSidebar, SidebarToggle, sidebarItemClass, sidebarStyles } from "@/components/AppShell";
+import { AppSidebar, SidebarIcon, SidebarRail, SidebarToggle, sidebarItemClass, sidebarStyles } from "@/components/AppShell";
+import type { CollapseMode } from "@/lib/useDesktopSidebar";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -81,11 +82,11 @@ interface AdminNavigationProps extends AdminAccount {
   pending: number;
   busy: boolean;
   isDirty?: boolean;
-  collapsed: boolean;
+  desktopMode: "expanded" | CollapseMode;
   mobileOpen: boolean;
   mobileReturnFocusTo: FocusTargetResolver;
   onCloseMobile: () => void;
-  onCollapse: () => void;
+  onToggleCollapse: () => void;
   onNavigate: (
     section: Section,
     id?: string,
@@ -110,11 +111,11 @@ export function AdminNavigation({
   pending,
   busy,
   isDirty = false,
-  collapsed,
+  desktopMode,
   mobileOpen,
   mobileReturnFocusTo,
   onCloseMobile,
-  onCollapse,
+  onToggleCollapse,
   onNavigate,
   onExitAdmin,
   onAppearance,
@@ -134,6 +135,14 @@ export function AdminNavigation({
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const desktopSearchRef = useRef<HTMLInputElement>(null);
 
+  function expandSearch() {
+    onToggleCollapse();
+    requestAnimationFrame(() => {
+      desktopSearchRef.current?.focus();
+      desktopSearchRef.current?.select();
+    });
+  }
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const shortcut = event.ctrlKey || event.metaKey
@@ -143,7 +152,7 @@ export function AdminNavigation({
         event.defaultPrevented ||
         !isDesktop ||
         !data ||
-        collapsed ||
+        desktopMode === "hidden" ||
         event.isComposing ||
         event.keyCode === 229 ||
         !shortcut ||
@@ -169,6 +178,11 @@ export function AdminNavigation({
       ) {
         return;
       }
+      if (desktopMode === "icons") {
+        event.preventDefault();
+        expandSearch();
+        return;
+      }
       const input = desktopSearchRef.current;
       if (!isFocusableLiveElement(input)) return;
       event.preventDefault();
@@ -177,7 +191,7 @@ export function AdminNavigation({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [data, collapsed, isDesktop]);
+  }, [data, desktopMode, isDesktop, onToggleCollapse]);
   const term = query.trim().toLowerCase();
   const matchedUsers = term
     ? data?.users.filter((item) =>
@@ -206,9 +220,27 @@ export function AdminNavigation({
     onNavigate(key, id, options, () => setQuery(""));
   }
 
-  function renderNavButton(key: Section, Icon: typeof LayoutDashboard) {
+  function renderNavButton(key: Section, Icon: typeof LayoutDashboard, icons = false) {
     if (key === "settings" && !canViewSettings) return null;
     if (key === "updates" && current?.role !== "root") return null;
+    if (icons) {
+      const label = t(`admin.${key}`);
+      const review = key === "review" && pending > 0;
+      const diagnostics = key === "diagnostics" && diagnosticsAttention;
+      return (
+        <SidebarIcon
+          key={key}
+          label={label}
+          hint={review ? t("admin.reviewCount", { count: pending }) : label}
+          dot={review || (diagnostics && diagnosticsUnhealthy) ? "danger" : diagnostics ? "warning" : undefined}
+          aria-current={key === section ? "page" : undefined}
+          disabled={busy}
+          onClick={() => handleNavigate(key)}
+        >
+          <Icon />
+        </SidebarIcon>
+      );
+    }
     return (
       <button
         key={key}
@@ -241,16 +273,7 @@ export function AdminNavigation({
     );
   }
 
-  return (
-    <>
-    <AppSidebar
-      title={t("admin.title")}
-      isCollapsedDesktop={collapsed}
-      isOpenMobile={mobileOpen}
-      mobileReturnFocusTo={mobileReturnFocusTo}
-      onCloseMobile={onCloseMobile}
-    >
-      {(isDesktop) => (
+  const renderFullNavigation = (isDesktop: boolean) => (
         <>
           <div className="flex items-center gap-0.5 px-3 pt-3 pb-2">
             <DropdownMenu>
@@ -314,7 +337,7 @@ export function AdminNavigation({
             </DropdownMenu>
             <SidebarToggle
               isDesktop={isDesktop}
-              onToggleCollapseDesktop={onCollapse}
+              onToggleCollapseDesktop={onToggleCollapse}
               onCloseMobile={onCloseMobile}
             />
           </div>
@@ -467,15 +490,48 @@ export function AdminNavigation({
               </>
             )}
           </nav>
+        </>
+  );
 
-          <div className={cn(sidebarStyles.footer, "flex items-center justify-between gap-2")}>
+  return (
+    <>
+    <AppSidebar
+      title={t("admin.title")}
+      desktopMode={desktopMode}
+      isOpenMobile={mobileOpen}
+      mobileReturnFocusTo={mobileReturnFocusTo}
+      onCloseMobile={onCloseMobile}
+    >
+      {(isDesktop, icons) => (
+        <>
+          {icons ? (
+            <SidebarRail title={t("admin.title")} onExpand={onToggleCollapse}>
+              {data && (
+                <>
+                  <SidebarIcon label={t("admin.quickSearch")} onClick={expandSearch}><Search /></SidebarIcon>
+                  <hr className="my-1 w-7 border-border" />
+                  {CORE_SECTIONS.map(({ key, icon }) => renderNavButton(key, icon, true))}
+                  <hr className="my-1 w-7 border-border" />
+                  {SYSTEM_SECTIONS.map(({ key, icon }) => renderNavButton(key, icon, true))}
+                </>
+              )}
+            </SidebarRail>
+          ) : renderFullNavigation(isDesktop)}
+          <div className={cn(sidebarStyles.footer, "flex items-center justify-between gap-2", icons && "flex-col gap-1 px-0")}>
+            {icons && (
+              <>
+                <SidebarIcon label={t("admin.back")} onClick={() => onGuardAction(onExitAdmin)}><ArrowLeft /></SidebarIcon>
+                <SidebarIcon label={t("settings.nav.appearance")} onClick={onAppearance}><Palette /></SidebarIcon>
+              </>
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   data-sidebar-trigger="account-menu"
                   aria-label={t("sidebar.openAccountMenuAria", { name: user.displayName })}
-                  className={sidebarStyles.account}
+                  title={icons ? user.displayName : undefined}
+                  className={icons ? "grid size-9 place-items-center rounded-lg hover:bg-accent" : sidebarStyles.account}
                 >
                   <Avatar
                     name={user.displayName}
@@ -485,7 +541,7 @@ export function AdminNavigation({
                     singleInitial
                     aria-hidden="true"
                   />
-                  <span className="min-w-0">
+                  <span className={icons ? "sr-only" : "min-w-0"}>
                     <span className="block truncate font-medium" title={user.displayName}>{user.displayName}</span>
                     {current && (
                       <span className="block truncate text-xs text-muted-foreground">
@@ -518,8 +574,7 @@ export function AdminNavigation({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <div className="flex shrink-0 items-center gap-0.5">
-              {themeCtx && (
+            {!icons && themeCtx && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -538,8 +593,7 @@ export function AdminNavigation({
                 >
                   <ThemeModeIcon className="size-4" aria-hidden="true" />
                 </Button>
-              )}
-            </div>
+            )}
           </div>
         </>
       )}

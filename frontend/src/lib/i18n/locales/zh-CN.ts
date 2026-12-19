@@ -655,6 +655,10 @@ export const zhCN = {
   // Sidebar
   "sidebar.teamSettings": "团队设置",
   "sidebar.collapse": "收起侧边栏",
+  "sidebar.collapseMode": "侧边栏收起方式",
+  "sidebar.collapseHint": "选择桌面端收起后的显示方式。手机端仍使用抽屉导航。",
+  "sidebar.icons": "仅显示图标",
+  "sidebar.hidden": "完全隐藏",
   "sidebar.close": "关闭侧边栏",
   "sidebar.workspaces": "工作区",
   "sidebar.memberCountSingular": "{count} 位成员",

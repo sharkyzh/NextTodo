@@ -183,6 +183,51 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     clearHash();
   });
 
+  it("remembers the workspace sidebar per user and restores navigation from either collapsed mode", async () => {
+    const user = userEvent.setup();
+    let account = BASE_USER;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+      const url = String(input);
+      if (url === "/api/auth/me") return okJson({ user: account, workspaces: [WORKSPACE_1] });
+      if (url.includes("/summary")) return okJson(SUMMARY);
+      if (url.includes("/members")) return okJson({ items: MEMBERS });
+      if (url.includes("/projects")) return okJson({ items: [{ id: "p1", name: "产品设计", color: "#5050ff" }] });
+      if (url.includes("/tags")) return okJson({ items: [{ id: "t1", name: "重要", color: "#aa0000" }] });
+      return okJson({ items: [], unreadCount: 0 });
+    });
+    const first = render(<App />);
+    await user.click(await screen.findByRole("button", { name: "收起侧边栏" }));
+    const rail = within(screen.getByRole("complementary"));
+    const projects = rail.getByRole("button", { name: "项目" });
+    await user.click(projects);
+    expect(await screen.findByRole("menuitem", { name: "产品设计" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(projects).toHaveFocus());
+    const tags = rail.getByRole("button", { name: "标签" });
+    await user.click(tags);
+    await user.click(await screen.findByRole("menuitem", { name: "重要" }));
+    expect(tags).toHaveAttribute("aria-pressed", "true");
+    await user.click(rail.getByRole("button", { name: "设置" }));
+    await user.click(screen.getByRole("button", { name: "外观与语言" }));
+    expect(screen.getAllByRole("radio", { name: "仅显示图标" })).toHaveLength(1);
+    await user.click(screen.getByRole("radio", { name: "完全隐藏" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    first.unmount();
+    clearHash();
+
+    const second = render(<App />);
+    const expand = await screen.findByRole("button", { name: "展开侧边栏" });
+    expect(screen.queryByRole("complementary")).toBeNull();
+    await user.click(expand);
+    expect(screen.getByRole("button", { name: "收起侧边栏" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "收起侧边栏" }));
+    second.unmount();
+
+    account = { ...BASE_USER, id: "other-user" };
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "收起侧边栏" })).toBeVisible();
+  });
+
   it("supports hash sub-routes, direct URL loading, unknown sub-route fallback, replaceState single-step back, and Sidebar/CommandPalette entry points", async () => {
     const user = userEvent.setup();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {

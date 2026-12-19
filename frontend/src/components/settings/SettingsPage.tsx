@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 import { Button } from "@/components/ui/button";
+import { toggleSidebar } from "@/components/AppShell";
 import { useI18n } from "@/lib/i18n";
 import { SettingsCard } from "./SettingsCard";
 import { SettingsPane, settingsGridClass, settingsHeadingClass, settingsNavClass, settingsNavItemClass } from "./SettingsLayout";
@@ -51,6 +52,7 @@ import { cn } from "@/lib/utils";
 import type { SettingsSectionId } from "./settingsNav";
 import { ProfileSection } from "./sections/ProfileSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
+import type { SidebarPreferences } from "@/lib/useDesktopSidebar";
 import { WorkspacePrefsSection } from "./sections/WorkspacePrefsSection";
 import {
   NotificationsSection,
@@ -65,6 +67,7 @@ interface SettingsPageProps {
   taskDetailsPlacement?: TaskDetailsPlacement;
   taskDetailsWidth?: TaskDetailsWidth;
   sidebarCollapsedDesktop: boolean;
+  sidebarPreferences?: SidebarPreferences;
   onChangeTaskDetailsPlacement?: (placement: TaskDetailsPlacement) => void;
   onChangeTaskDetailsWidth?: (width: TaskDetailsWidth) => void;
   onChangeLocale: (locale: AppLocale) => void;
@@ -125,6 +128,7 @@ export function SettingsPage({
   taskDetailsPlacement,
   taskDetailsWidth,
   sidebarCollapsedDesktop,
+  sidebarPreferences,
   onChangeTaskDetailsPlacement,
   onChangeTaskDetailsWidth,
   onChangeLocale,
@@ -299,7 +303,8 @@ export function SettingsPage({
                 variant="ghost"
                 size="icon-sm"
                 data-viewport-only="desktop"
-                onClick={onExpandDesktopSidebar}
+                data-sidebar-trigger="expand"
+                onClick={() => toggleSidebar(onExpandDesktopSidebar, "collapse")}
                 aria-label={t("header.expandSidebar")}
                 className="max-lg:hidden"
               >
@@ -358,6 +363,7 @@ export function SettingsPage({
           {resolvedSection === "appearance" && (
             <AppearanceSection
               grouped
+              sidebarPreferences={sidebarPreferences}
               onChangeLocale={onChangeLocale}
               onChangeThemeMode={onChangeThemeMode}
               onChangeThemePalette={onChangeThemePalette}

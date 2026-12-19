@@ -35,6 +35,7 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/
 import { AdminFilters } from "./AdminListToolbar";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useI18n, type TranslateFn } from "@/lib/i18n";
+import { useDesktopSidebar } from "@/lib/useDesktopSidebar";
 import { cn } from "@/lib/utils";
 import {
   AdminContext,
@@ -90,7 +91,7 @@ export default function AdminPage({
   onUpdatePreferences: (patch: UpdateUserPreferencesRequest) => void;
 }) {
   const { user } = account;
-  const [collapsed, setCollapsed] = useState(false);
+  const { collapsed, hidden: sidebarHidden, setCollapsed, preferences } = useDesktopSidebar(user.id, "admin");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const { t } = useI18n();
@@ -645,7 +646,7 @@ export default function AdminPage({
       >
         <Menu className="size-4" />
       </Button>
-      {collapsed && (
+      {sidebarHidden && (
         <Button
           variant="ghost"
           size="icon-sm"
@@ -710,6 +711,7 @@ export default function AdminPage({
         >
           <DialogTitle className="sr-only">{t("settings.nav.appearance")}</DialogTitle>
           <AppearanceSection
+            sidebarPreferences={preferences}
             onChangeLocale={(locale) => onUpdatePreferences({ locale })}
             onChangeThemeMode={(themeMode) => onUpdatePreferences({ themeMode })}
             onChangeThemePalette={(themePalette) => onUpdatePreferences({ themePalette })}
@@ -745,10 +747,10 @@ export default function AdminPage({
         pending={allowed ? pending : 0}
         busy={busy}
         isDirty={dirty}
-        collapsed={collapsed}
+        desktopMode={collapsed ? preferences.modes.admin : "expanded"}
         mobileOpen={mobileOpen}
         mobileReturnFocusTo={() => mobileMenuRef.current}
-        onCollapse={() => setCollapsed(true)}
+        onToggleCollapse={() => setCollapsed(!collapsed)}
         onCloseMobile={() => setMobileOpen(false)}
         onNavigate={navigate}
         onExitAdmin={exitAdmin}
@@ -821,7 +823,7 @@ export default function AdminPage({
               </>
             }
             showMobileDescription={current?.role === "auditor"}
-            sidebarCollapsedDesktop={collapsed}
+            sidebarCollapsedDesktop={sidebarHidden}
             mobileMenuTriggerRef={mobileMenuRef}
             onExpandDesktopSidebar={() => setCollapsed(false)}
             onOpenMobileSidebar={() => setMobileOpen(true)}

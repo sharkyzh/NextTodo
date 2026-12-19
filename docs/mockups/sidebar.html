@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NextTodo · 侧边栏预览</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      --ink: #192039; --text: #46516b; --muted: #68758e; --line: #e2e6f0;
+      --paper: #fff; --nav: #f8f9fd; --track: #eff1f8; --hover: #ebedf7;
+      --brand: #4f46e5; --solid: #5148e8; --tint: #e9e9ff; --soft: #f4f4ff;
+      --red: #d44555; --green: #117d63; --gold: #b16a09; --sky: #eef1ff;
+      --range: #7c88e3; --sun: #ffca98; --tip: #252a42;
+      --shadow: 0 12px 42px #1920491a, 0 2px 8px #1920490a;
+      font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink); background: var(--paper);
+    }
+    :root.dark {
+      color-scheme: dark;
+      --ink: #f0f3ff; --text: #c4cbe2; --muted: #a2adc7; --line: #303950;
+      --paper: #141928; --nav: #191f30; --track: #242b41; --hover: #293149;
+      --brand: #b2adff; --solid: #6155e8; --tint: #34335e; --soft: #242541;
+      --red: #ff8994; --green: #62dab8; --gold: #f2bb68; --sky: #212748;
+      --range: #6573bc; --sun: #fff0be; --tip: #3e4764; --shadow: 0 12px 42px #0005;
+    }
+    * { box-sizing: border-box }
+    body, h1, h2, h3, p { margin: 0 }
+    body { height: 100vh; height: 100dvh; display: flex; flex-direction: column }
+    [hidden] { display: none !important }
+    svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+    button, input { font: inherit; color: inherit }
+    button, .row, .brand, .segment, .task, .section, .profile, .choice { display: flex; align-items: center; gap: 9px }
+    button {
+      cursor: pointer; white-space: nowrap; justify-content: center; font-weight: 500;
+      min-height: 36px; padding: 0 12px; color: var(--text); border: 0; background: none; border-radius: 9px;
+    }
+    button:hover { background: var(--hover); color: var(--ink) }
+    button:focus-visible, input:focus-visible, .choice:has(:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px }
+    .square { padding: 0; width: 36px; flex: none }
+    .primary, .logo { background: var(--solid); color: white }
+    .primary:hover { background: #4036cc; color: white }
+    .outline { border: 1px solid var(--line); background: var(--paper) }
+    .push { margin-left: auto }
+    .sub, small { color: var(--muted); font-size: 13px }
+    .toolbar { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 13px 24px; border-bottom: 1px solid var(--line) }
+    .brand { font-size: 19px; letter-spacing: -.55px; font-weight: 700 }
+    .brand span { margin-left: 6px; padding-left: 15px; border-left: 1px solid var(--line); font-size: 14px; font-weight: 500; color: var(--muted); letter-spacing: 0 }
+    .logo, .avatar { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 10px }
+    .logo svg { width: 23px; height: 23px; stroke-width: 3 }
+    .segment { gap: 3px; background: var(--track); padding: 4px; border-radius: 12px }
+    .segment button { font-size: 13px; min-height: 32px; border-radius: 8px; padding: 0 17px }
+    .segment svg, .toolbar button svg { width: 16px; height: 16px }
+    .segment [aria-pressed=true] { background: var(--paper); box-shadow: 0 1px 4px #1c24421f; color: var(--brand); font-weight: 600 }
+    .toolbar > .row { justify-self: end }
+    #configure { font-size: 13px; padding: 0 15px }
+    .app { flex: 1; display: flex; min-height: 0 }
+    aside { flex: none; width: 256px; overflow: hidden; background: var(--nav); transition: width .2s ease }
+    .rail aside { width: 56px }
+    .hidden aside { width: 0 }
+    .side { width: 100%; height: 100%; display: flex; flex-direction: column; border-right: 1px solid var(--line); padding: 0 12px; white-space: nowrap }
+    .side header, .profile { display: flex; align-items: center; gap: 10px; padding: 16px 6px }
+    .side header { min-height: 68px }
+    .avatar { border-radius: 50%; background: var(--tint); color: var(--brand); font-weight: 600; font-size: 13px }
+    .space { border-radius: 9px; background: var(--solid); color: #fff }
+    .side nav { flex: 1; min-height: 0; overflow: auto; scrollbar-width: none; padding: 3px 0 10px }
+    .navitem { width: 100%; justify-content: start; gap: 12px; min-height: 39px; margin-bottom: 3px; padding: 0 11px; position: relative }
+    .navitem svg { color: var(--muted) }
+    .navitem[aria-current], .navitem[aria-expanded=true] { color: var(--brand); background: var(--tint); font-weight: 600 }
+    .navitem[aria-current] svg, .navitem:hover svg { color: inherit }
+    .navitem small { font-size: 12px; font-weight: 500; color: inherit; font-variant-numeric: tabular-nums }
+    .navitem .alert { color: var(--red) }
+    .navtitle { font-size: 12px; font-weight: 600; color: var(--muted); margin: 18px 11px 7px }
+    hr { border: 0; border-top: 1px solid var(--line); margin: 12px 10px }
+    .side footer { border-top: 1px solid var(--line); padding-top: 10px }
+    .profile { padding-block: 9px 15px; font-size: 13px }
+    .rail .side { padding: 0 7px }
+    .rail .navitem, .rail header, .rail .profile { padding-inline: 0; justify-content: center }
+    .rail header button { margin: 0 }
+    .rail .navitem :is(span, small), .rail .profile b, .rail header :is(.avatar,b) { display: none }
+    .rail .navitem svg { width: 19px; height: 19px }
+    .rail .navitem:has(.alert)::after { content: ""; width: 7px; height: 7px; background: var(--red); border-radius: 50%; position: absolute; right: 7px; top: 7px; box-shadow: 0 0 0 2px var(--nav) }
+    .rail hr { margin: 11px 6px }
+    .dot { width: 9px; height: 9px; background: var(--color); border-radius: 50%; display: inline-block; flex: none }
+    .side .dot { margin: 0 5px }
+    main { flex: 1; min-width: 0; overflow: auto }
+    .heading { display: flex; align-items: center; gap: 14px; min-height: 132px; padding: 24px clamp(24px, 5vw, 80px); background: var(--sky); position: sticky; top: 0; z-index: 1; overflow: hidden }
+    main { scroll-padding-top: 132px }
+    .heading .scene { position: absolute; z-index: -1; right: 0; bottom: 0; width: auto; height: 100%; color: var(--range); stroke: none }
+    .heading p { color: var(--text); margin-top: 5px; font-size: 13px }
+    h1 { font-size: 27px; letter-spacing: -.6px; line-height: 1.3 }
+    .heading .square { margin: 0; background: var(--paper); border: 1px solid var(--line) }
+    .content { max-width: 1120px; margin: auto; padding: 24px clamp(24px, 5vw, 72px) 48px }
+    .section { min-height: 44px; margin: 6px 0 8px }
+    h2 { font-size: 17px; font-weight: 650 }
+    .count { display: inline-grid; place-items: center; min-width: 23px; padding: 1px 7px; border-radius: 8px; background: var(--track); color: var(--text); font-size: 12px; font-weight: 600 }
+    .add { color: var(--brand); font-size: 13px; background: var(--soft) }
+    .task { min-height: 68px; gap: 14px; border-bottom: 1px solid var(--line); padding: 11px 5px }
+    .task .name { font-size: 15px; font-weight: 500; overflow-wrap: anywhere }
+    .task .row { gap: 6px; font-size: 12px; color: var(--muted); margin-top: 4px }
+    .task .row svg { width: 14px; height: 14px }
+    .check { flex: none; padding: 0; width: 20px; min-height: 20px; border-radius: 50%; border: 1.7px solid var(--muted); color: white }
+    .check:hover { background: var(--tint); border-color: var(--brand) }
+    .check svg { width: 14px; height: 14px; stroke-width: 2.6 }
+    .done .check { background: var(--brand); border-color: var(--brand); color: var(--paper) }
+    .done .name { text-decoration: line-through; color: var(--muted) }
+    .pill { color: var(--color); padding: 3px 9px; border-radius: 6px; background: color-mix(in srgb, var(--color) 10%, transparent); font-size: 12px; white-space: nowrap }
+    .project { font-size: 13px; color: var(--text); min-width: 104px; white-space: nowrap }
+    .flag { width: 15px; height: 15px; fill: currentColor; stroke-width: 1.5; vertical-align: middle; margin-left: 6px; color: var(--red) }
+    .finished { margin-top: 26px }
+    .finished button { padding: 0 4px; font-weight: 600 }
+    .finished svg { width: 16px; height: 16px }
+    .table { border: 1px solid var(--line); border-radius: 13px; overflow: hidden; margin-top: 16px }
+    .record { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; align-items: center; gap: 12px; padding: 16px 22px; font-size: 13px }
+    .record + .record { border-top: 1px solid var(--line) }
+    .record:first-child { background: var(--nav); font-size: 12px; color: var(--muted); padding-block: 12px }
+    .record .pill { justify-self: start }
+    .record small { display: block; font-size: 12px }
+    .record strong { font-size: 14px }
+    .record .avatar { height: 36px; width: 36px }
+    dialog { color: var(--ink); border: 1px solid var(--line); background: var(--paper); padding: 24px; width: min(520px, 94vw); max-height: 92dvh; border-radius: 18px; box-shadow: var(--shadow) }
+    dialog::backdrop { background: #11173055; backdrop-filter: blur(3px) }
+    dialog h2 { font-size: 19px }
+    dialog > p { margin: 4px 0 16px }
+    fieldset { padding: 0; margin: 21px 0 0; border: none; min-width: 0 }
+    legend { font-weight: 600; padding: 0; margin-bottom: 9px }
+    .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+    .choice { position: relative; flex-direction: column; cursor: pointer; padding: 12px 12px 10px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; font-weight: 500; color: var(--text) }
+    .choice:hover { background: var(--nav) }
+    .choice:has(:checked) { color: var(--brand); background: var(--soft); border-color: var(--brand); box-shadow: inset 0 0 0 .5px var(--brand) }
+    .choice input { margin: 0; width: 15px; height: 15px; accent-color: var(--solid) }
+    .choice svg { width: 100%; height: 62px; stroke: none }
+    dialog footer { display: flex; gap: 8px; margin-top: 24px; justify-content: end; align-items: center; border-top: 1px solid var(--line); padding-top: 17px }
+    .field { display: block; width: 100%; padding: 10px 12px; margin: 16px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--nav) }
+    .fly { position: fixed; margin: 0; width: 228px; border-radius: 13px; padding: 9px }
+    .fly::backdrop { background: transparent; backdrop-filter: none }
+    .fly h2 { font-size: 13px; color: var(--muted); padding: 6px 10px 9px }
+    #tip { position: fixed; pointer-events: none; background: var(--tip); color: white; padding: 6px 10px; border-radius: 7px; box-shadow: var(--shadow); font-size: 12px; z-index: 3 }
+    #drawer { position: fixed; margin: 0; inset: 0 auto 0 0; width: min(292px, 88vw); height: 100dvh; max-height: none; padding: 0; background: var(--nav); border: 0; border-radius: 0 }
+    @media (max-width: 1050px) {
+      .heading .scene { right: -95px; mask-image: linear-gradient(90deg, transparent 12%, black 63%) }
+      .record { grid-template-columns: 2fr 1fr 1fr }
+      .record > :last-child { display: none }
+      .project { min-width: auto }
+    }
+    @media (max-width: 820px) { .brand span { display: none } }
+    @media (max-width: 767px) {
+      aside { display: none }
+      .toolbar { grid-template-columns: 1fr auto; padding: 10px 16px; gap: 10px }
+      .segment { grid-area: 2 / 1 / 3 / 3 }
+      .segment button { flex: 1 }
+      .heading { padding: 20px 16px; min-height: 108px; gap: 10px }
+      .heading .scene { right: -60px; height: 74%; mask-image: linear-gradient(90deg, transparent 50%, black 83%) }
+      h1 { font-size: 22px }
+      .heading p { font-size: 12px; max-width: 196px }
+      .content { padding: 12px 16px 32px }
+      .task { gap: 10px; padding-inline: 0 }
+      .task .pill { display: none }
+      .project { font-size: 12px; gap: 5px }
+      .task .name { font-size: 14px }
+      .record { grid-template-columns: 1fr auto; padding: 13px 12px }
+      .record > :nth-child(2) { display: none }
+      dialog { padding: 17px }
+      .choice { padding: 9px 5px }
+      .choice svg { height: 50px }
+    }
+    @media (max-height: 750px) {
+      .rail .navitem { min-height: 34px; margin-bottom: 1px }
+      .rail hr { margin-block: 7px }
+      .rail .side header { min-height: 52px; padding-block: 8px }
+      .rail .profile { padding-block: 6px }
+    }
+    @media (max-height: 620px) {
+      .heading { min-height: 64px; padding-block: 12px }
+      .heading p { display: none }
+      main { scroll-padding-top: 64px }
+    }
+    @media (prefers-reduced-motion: reduce) { aside { transition: none } }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="brand"><div class="logo"><i data-icon="check"></i></div>NextTodo<span>侧边栏预览</span></div>
+    <div class="segment" role="group" aria-label="预览场景">
+      <button data-area="work"><i data-icon="panel"></i>工作区</button>
+      <button data-area="admin"><i data-icon="shield"></i>管理后台</button>
+    </div>
+    <div class="row">
+      <button id="theme" class="square"></button>
+      <button id="configure" class="primary"><i data-icon="sliders"></i>侧边栏设置</button>
+    </div>
+  </header>
+  <div class="app">
+    <aside></aside>
+    <main></main>
+  </div>
+  <dialog id="drawer" aria-label="导航"></dialog>
+  <dialog id="popup" aria-labelledby="dialog-title"></dialog>
+  <div role="tooltip" id="tip" hidden></div>
+  <script>
+    const paths = {
+      check: "m4 12 5 5L20 6",
+      panel: "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2M9 3v18",
+      shield: "M12 2q5 3 9 3v6q0 7-9 11-9-4-9-11V5q4 0 9-3m-4 10 3 3 5-6",
+      sliders: "M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0m6 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+      moon: "M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z",
+      sun: "M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5",
+      menu: "M3 6h18M3 12h18M3 18h18",
+      close: "M6 6l12 12M18 6 6 18",
+      search: "M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0m12 5 6 6",
+      bell: "M18 9a6 6 0 0 0-12 0q0 6-3 8h18q-3-2-3-8M10 21h4",
+      home: "M3 10 12 3l9 7v10H3zM10 20v-6h4v6",
+      grid: "M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z",
+      inbox: "M2 13 6 4h12l4 9v6H2ZM2 13h6l2 3h4l2-3h6",
+      today: "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 15l2.5 2.5L16 13",
+      clock: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7v5l4 2",
+      layers: "m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
+      calendar: "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 14h.1m4 0h.1m4 0h.1M8 17h.1m4 0h.1",
+      folder: "M3 5h6l3 3h9v12H3z",
+      tag: "M3 3h9l9.5 9.5L13 21 3 11zM8 8h.1",
+      history: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2",
+      review: "M9 5H5v16h14V5h-4M9 3h6v4H9zM8 14l3 3 5-6",
+      users: "M3 21v-2q0-5 6-5t6 5v2M5 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0m12-4a4 4 0 0 1 0 8m1 4q4 1 4 6",
+      teams: "M3 21V3h12v18M2 21h20M15 9h6v12M7 7h.5m3 0h.5M7 11h.5m3 0h.5M8 21v-5h2v5",
+      activity: "M2 12h5l3-9 4 18 3-9h5",
+      update: "M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5",
+      palette: "M12 3a9 9 0 0 0 0 18c5 0-1-6 4-6 8 0 6-12-4-12ZM7 12h.2m2-4h.2m4 0h.2m3 3h.2",
+      plus: "M5 12h14M12 5v14",
+      flag: "M5 22V3q4-2 8 0t7 0v11q-3 2-7 0t-8 0",
+      down: "m6 9 6 6 6-6", right: "m9 6 6 6-6 6", back: "M20 12H4m7-7-7 7 7 7"
+    };
+    const icon = (name, cls = "") => `<svg aria-hidden="true" viewBox="0 0 24 24" class="${cls}"><path d="${paths[name]}"/></svg>`;
+    const $ = selector => document.querySelector(selector);
+    document.querySelectorAll("[data-icon]").forEach(node => node.outerHTML = icon(node.dataset.icon));
+
+    const scene = `<svg class="scene" aria-hidden="true" viewBox="0 0 730 144">
+      <defs>
+        <linearGradient id="haze"><stop stop-color="var(--sky)"/><stop offset=".62" stop-color="var(--sky)" stop-opacity="0"/></linearGradient>
+        <linearGradient id="lake" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".26"/><stop offset="1" stop-color="currentColor" stop-opacity=".05"/></linearGradient>
+        <path id="pine" d="M0 0l-4 13 2-1-5 10 3-1-6 12h8v5h4v-5h8L4 21l3 1-5-10 2 1z"/>
+      </defs>
+      <circle cx="469" cy="59" r="27" fill="var(--sun)"/>
+      <g fill="currentColor">
+        <path opacity=".17" d="M0 89L101 61 138 70 246 42 299 64 356 49 406 69 434 64 478 77 552 45 572 49 657 17 730 29V103H0Z"/>
+        <path opacity=".3" d="M0 101L155 53 203 61 261 48 344 75 368 72 464 98 525 72 555 77 613 53 640 59 730 29V110H0Z"/>
+        <path opacity=".51" d="M0 68L148 80 215 66 265 81 289 79 350 96 409 105H0ZM473 105L542 91 602 73 636 78 730 53V105Z"/>
+        <path fill="url(#lake)" d="M0 105h730v39H0z"/>
+        <path opacity=".75" d="M0 79Q170 74 216 99L309 111 369 124 412 144H0ZM518 116Q585 105 628 90L730 74V113Z"/>
+        <path d="M540 144L619 123 661 114 730 102V144Z"/>
+        <use href="#pine" x="667" y="81"/><use href="#pine" x="690" y="77"/>
+        <use href="#pine" transform="translate(713 47) scale(1.8)"/><use href="#pine" transform="translate(647 95) scale(.68)"/>
+        <use href="#pine" transform="translate(292 91) scale(.65)"/><use href="#pine" transform="translate(274 75) scale(1.05)"/>
+        <path d="M382 29q7-2 10 3 3-7 11-7-8 3-10 10-4-5-11-6m26 11q4-1 7 2 2-5 8-5-5 2-7 8-3-4-8-5"/>
+      </g>
+      <path stroke="var(--sky)" opacity=".85" d="M375 110h53m-72 6h39m22 9h56m24-14h18m-69 23h97m-61-15h41"/>
+      <path fill="url(#haze)" d="M0 0h730v144H0z"/>
+    </svg>`;
+
+    const projects = ["产品迭代", "设计协作", "个人事务"];
+    const colors = ["var(--brand)", "var(--green)", "var(--gold)"];
+    const tags = ["开发", "设计", "生活", "会议"];
+    const tasks = [
+      ["确认新版本的交互细节", "09:30", 0, 3, false, true],
+      ["整理移动端适配清单", "11:00", 1, 1],
+      ["完善任务筛选逻辑", "14:00", 0, 0],
+      ["和设计组评审日历视图", "16:30", 1, 3],
+      ["取回冲洗好的照片", "18:00", 2, 2],
+      ["同步本周迭代计划", "09:00", 0, 3, true],
+      ["预约周末羽毛球场", "09:15", 2, 2, true],
+      ["整理用户反馈", "明天", 0, 1], ["更新组件库文档", "周五", 1, 0],
+      ["阅读产品周报", "未安排"], ["续订云存储空间", "未安排"]
+    ].map(([name, time, project, tag, done = false, urgent]) => ({
+      name, time, project, tag, done, urgent, today: time.includes(":")
+    }));
+    const people = ["林知夏", "陈川", "沈星野", "许安", "顾一禾", "陆远"];
+    const teamNames = ["产品组", "设计组", "研发组"];
+    const adminGroups = [
+      ["核心管理", ["概览", "grid"], ["注册审核", "review", 3], ["用户", "users"], ["团队", "teams"]],
+      ["系统维护", ["系统设置", "sliders"], ["维护与诊断", "activity"], ["系统更新", "update"], ["操作日志", "history"]]
+    ];
+    const adminData = {
+      概览: [["活跃用户", "6 人"], ["活跃团队", "3 个"], ["注册审核", "3 份待处理"], ["系统状态", "运行正常"]],
+      注册审核: ["夏宁", "王晨", "方清"].map(name => [name, "待审核"]),
+      团队: teamNames.map(name => [name, "2 位成员"]),
+      系统设置: [["注册模式", "开放注册"], ["注册审核", "已开启"], ["邀请链接", "7 天有效"]],
+      维护与诊断: [["数据库连接", "正常"], ["附件存储", "正常"], ["维护模式", "已关闭"]],
+      系统更新: [["当前版本", "已是最新版本"], ["上次检查", "今天 09:30"]],
+      操作日志: [["林知夏更新了系统设置", "10:20"], ["陈川创建了研发组", "09:56"], ["林知夏批准了注册申请", "09:35"]]
+    };
+    const areas = { work: "工作区", admin: "管理后台" };
+    const mobile = matchMedia("(max-width: 767px)");
+    const popup = $("#popup"), drawer = $("#drawer"), main = $("main"), tip = $("#tip");
+    const storageKey = "nexttodo.sidebar.mockup.v1";
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(storageKey)) || {} } catch {}
+    const state = {};
+    for (const key of Object.keys(areas)) {
+      state[key] = {
+        mode: saved[key]?.mode === "hidden" ? "hidden" : "rail",
+        collapsed: saved[key]?.collapsed !== false,
+        page: key === "work" ? "今天" : "用户"
+      };
+    }
+    let area = "work", dark = saved.dark === true, showDone = true;
+    function save() {
+      try {
+        const settings = { dark };
+        for (const key of Object.keys(areas)) {
+          const { mode, collapsed } = state[key];
+          settings[key] = { mode, collapsed };
+        }
+        localStorage.setItem(storageKey, JSON.stringify(settings));
+      } catch { /* 文件预览禁用存储时，仅在本次打开期间生效。 */ }
+    }
+    function setTheme() {
+      document.documentElement.classList.toggle("dark", dark);
+      const button = $("#theme");
+      button.innerHTML = icon(dark ? "sun" : "moon");
+      button.title = dark ? "切换浅色主题" : "切换深色主题";
+      button.setAttribute("aria-label", button.title);
+    }
+    function mode() {
+      return mobile.matches ? "mobile" : state[area].collapsed ? state[area].mode : "full";
+    }
+    function navButton(name, symbol, count = "", selected = false) {
+      const current = selected || name === state[area].page;
+      const alert = name === "通知" || name === "注册审核";
+      const graphic = typeof symbol === "number" ? dot(symbol) : icon(symbol);
+      return `<button class="navitem" data-nav="${name}" aria-label="${name}" data-tip="${name}${count !== "" ? " · " + count : ""}"
+        ${current ? 'aria-current="page"' : ""}>${graphic}<span>${name}</span>
+        <small class="push ${alert ? "alert" : ""}">${count}</small></button>`;
+    }
+    function dot(index) { return `<i class="dot" style="--color:${colors[index]}"></i>`; }
+    function toggleButton(label, symbol = "panel") {
+      return `<button class="square push" data-toggle aria-label="${label}" data-tip="${label}">${icon(symbol)}</button>`;
+    }
+    function matches(task, page) {
+      if (projects.includes(page)) return projects[task.project] === page;
+      if (tags.includes(page)) return tags[task.tag] === page;
+      if (page === "收件箱") return task.project === undefined;
+      if (page === "即将到来") return !task.today && task.time !== "未安排";
+      if (page === "今天") return task.today;
+      if (page === "历史与归档") return task.done;
+      return true;
+    }
+    function taskTotal(page) { return tasks.filter(t => matches(t, page) && !t.done).length; }
+    function sidebar() {
+      const admin = area === "admin", rail = mode() === "rail";
+      const group = title => rail ? "<hr>" : `<div class="navtitle">${title}</div>`;
+      let nav = navButton(admin ? "快速搜索" : "搜索任务", "search");
+      if (admin) {
+        for (const [title, ...items] of adminGroups) {
+          nav += group(title) + items.map(item => navButton(...item)).join("");
+        }
+      } else {
+        nav += navButton("通知", "bell", 2) + "<hr>" + navButton("工作台", "grid");
+        for (const [name, symbol] of [["收件箱", "inbox"], ["今天", "today"], ["即将到来", "clock"], ["全部任务", "layers"]]) {
+          nav += navButton(name, symbol, taskTotal(name));
+        }
+        nav += navButton("日历", "calendar") + navButton("历史与归档", "history");
+        nav += rail ? "<hr>" + navButton("项目", "folder", "", projects.includes(state.work.page)) +
+          navButton("标签", "tag", "", tags.includes(state.work.page)) :
+          group("项目") + projects.map((name, i) => navButton(name, i, taskTotal(name))).join("") +
+          group("标签") + tags.map(name => navButton(name, "tag")).join("");
+      }
+      const toggle = mobile.matches ? toggleButton("关闭侧边栏", "close") :
+        toggleButton(rail ? "展开侧边栏" : "收起侧边栏");
+      return `<div class="side">
+        <header><div class="avatar space">${icon(admin ? "shield" : "home")}</div><b>${admin ? "管理后台" : "我的工作区"}</b>${toggle}</header>
+        <nav aria-label="${areas[area]}">${nav}</nav>
+        <footer>${admin ? navButton("返回工作区", "back") : ""}${navButton("外观与语言", "palette")}
+          <div class="profile"><div class="avatar" title="林知夏">夏</div><b>林知夏</b></div>
+        </footer></div>`;
+    }
+    function taskRow(t) {
+      const tag = tags[t.tag], project = projects[t.project];
+      return `<div class="task ${t.done ? "done" : ""}">
+        <button class="check" data-task="${tasks.indexOf(t)}" aria-label="${t.done ? "恢复任务" : "完成任务"} ${t.name}">${t.done ? icon("check") : ""}</button>
+        <div><div class="name">${t.name}${t.urgent && !t.done ? icon("flag", "flag") : ""}</div>
+          <div class="row">${icon("clock")}${t.time}</div></div>
+        <div class="push"></div>
+        ${tag ? `<span class="pill" style="--color:${[colors[0],colors[1],colors[2],"var(--text)"][t.tag]}">${tag}</span>` : ""}
+        ${project ? `<div class="row project" style="margin:0">${dot(t.project)}${project}</div>` : ""}
+      </div>`;
+    }
+    function taskList(page) {
+      const list = tasks.filter(t => matches(t, page));
+      const todo = list.filter(t => !t.done), done = list.filter(t => t.done);
+      return `${page === "历史与归档" ? "" : `<div class="section"><h2>待办</h2><span class="count">${todo.length}</span>
+          ${page === "今天" ? `<button class="add push" id="add">${icon("plus")}添加任务</button>` : ""}</div>
+        ${todo.map(taskRow).join("") || '<p class="sub">没有待办任务</p>'}`}
+        ${done.length ? `<div class="finished">
+          <button id="finished" aria-expanded="${showDone}">${icon(showDone ? "down" : "right")}已完成 <span class="count">${done.length}</span></button>
+          ${showDone ? done.map(taskRow).join("") : ""}</div>` : ""}`;
+    }
+    function adminList(page) {
+      if (page !== "用户") {
+        return `<div class="section"><h2>${page}详情</h2></div>` + adminData[page].map(([label, value]) =>
+          `<div class="task">${label}<span class="sub push">${value}</span></div>`).join("");
+      }
+      return `<div class="section"><h2>全部用户</h2><span class="count">6</span>
+          <button class="outline push" data-nav="快速搜索">${icon("search")}搜索用户</button></div>
+        <div class="table">
+          <div class="record"><span>用户</span><span>角色</span><span>状态</span><span>最近登录</span></div>
+          ${people.map((name, i) => `<div class="record">
+            <div class="row"><div class="avatar" style="color:${colors[i%3]};background:color-mix(in srgb, currentColor 11%, var(--paper))">${name.slice(-1)}</div>
+            <div><strong>${name}</strong><small>user0${i+1}@example.com</small></div></div>
+            <span>${i ? "普通用户" : "管理员"}</span>
+            <span class="pill" style="--color:var(--green)">正常</span>
+            <span class="sub">${i < 3 ? "今天" : "昨天"} ${["10:25","10:08","08:50","20:16","15:42","12:09"][i]}</span>
+          </div>`).join("")}
+        </div>`;
+    }
+    function render() {
+      tip.hidden = true;
+      const current = mode(), page = state[area].page;
+      document.querySelectorAll("[data-area]").forEach(btn => btn.setAttribute("aria-pressed", area === btn.dataset.area));
+      $(".app").className = "app " + current;
+      const side = $("aside");
+      const scroll = $("aside nav")?.scrollTop || 0;
+      side.innerHTML = current === "hidden" || mobile.matches ? "" : sidebar();
+      side.inert = !side.firstChild;
+      if (side.firstChild) $("aside nav").scrollTop = scroll;
+      const toggle = mobile.matches ? toggleButton("打开侧边栏", "menu") : current === "hidden" ? toggleButton("展开侧边栏") : "";
+      const description = area === "admin" ? "管理后台　/　" + (adminGroups[0].some(item => item[0] === page) ? "核心管理" : "系统维护")
+        : page === "今天" ? "12 月 16 日，星期三" : "我的工作区";
+      main.innerHTML = `<div class="heading">${toggle}<div><h1 tabindex="-1">${page}</h1><p>${description}</p></div>${scene}</div>
+        <div class="content">${area === "work" ? taskList(page) : adminList(page)}</div>`;
+    }
+    function display(title, html, fly = false) {
+      tip.hidden = true;
+      popup.className = fly ? "fly" : "";
+      popup.style.removeProperty("top");
+      popup.style.removeProperty("left");
+      popup.innerHTML = `<div class="row"><h2 id="dialog-title">${title}</h2>
+        ${fly ? "" : `<button class="square push" data-close aria-label="关闭">${icon("close")}</button>`}</div>${html}`;
+      popup.showModal();
+    }
+    function miniature(rail) {
+      return `<svg viewBox="0 0 146 66" aria-hidden="true">
+        <rect x="1" y="1" width="144" height="64" rx="6" fill="var(--paper)" stroke="var(--line)"/>
+        ${rail ? `<path fill="currentColor" opacity=".1" d="M2 6q0-4 5-4h16v62H7q-5 0-5-5z"/>
+          ${[11,24,37,50].map((y,i) => `<rect x="9" y="${y}" width="7" height="7" rx="2" fill="currentColor" opacity="${i === 1 ? 1 : .38}"/>`).join("")}` : ""}
+        <g fill="currentColor" transform="translate(${rail ? 32 : 11} 0)">
+          <rect y="11" width="38" height="6" rx="2" opacity=".72"/>
+          ${[27,39,51].map(y => `<circle cx="3" cy="${y}" r="2.5" opacity=".48"/>
+            <rect x="12" y="${y-2}" width="${(rail ? 87 : 108) - (y===39 ? 20 : 0)}" height="4" rx="2" opacity=".2"/>`).join("")}
+        </g></svg>`;
+    }
+    function preferences() {
+      const mobileNote = mobile.matches ? "仅用于桌面端，手机仍使用抽屉导航。" : "分别选择工作区和管理后台收起后的显示方式。";
+      display("侧边栏设置", `<p class="sub">${mobileNote}</p>
+        <form id="settings">
+          ${Object.entries(areas).map(([key, name]) => `<fieldset><legend>${name}</legend><div class="choices">
+            ${["rail", "hidden"].map(value => `<label class="choice">${miniature(value === "rail")}
+              <span class="row"><input type="radio" name="${key}" value="${value}" ${state[key].mode === value ? "checked" : ""}>
+              ${value === "rail" ? "仅显示图标" : "完全隐藏"}</span></label>`).join("")}
+            </div></fieldset>`).join("")}
+          <footer><button type="button" data-close>取消</button><button class="primary">${mobile.matches ? "保存偏好" : "保存并收起当前侧边栏"}</button></footer>
+        </form>`);
+      $("#settings").onsubmit = e => {
+        e.preventDefault();
+        for (const key of Object.keys(areas)) state[key].mode = e.target.elements[key].value;
+        if (!mobile.matches) state[area].collapsed = true;
+        popup.close();
+        save();
+        render();
+        $("#configure").focus();
+      };
+    }
+    function search() {
+      const work = area === "work";
+      display(work ? "搜索任务" : "快速搜索", '<input autofocus class="field" aria-label="搜索" placeholder="输入关键词"><div id="results"></div>');
+      const choices = work ? tasks.map(t => [t.name, projects[t.project] || "收件箱"]) :
+        [...people.map(n => [n, "用户"]), ...teamNames.map(n => [n, "团队"])];
+      const field = $(".field");
+      field.oninput = () => {
+        $("#results").innerHTML = choices.filter(([name]) => name.includes(field.value.trim()))
+          .map(([name, dest]) => `<button class="navitem" data-nav="${dest}">${name}<small class="push">${dest}</small></button>`).join("") || "没有匹配结果";
+      };
+      field.oninput();
+    }
+    function navigate(name, button) {
+      if (name === "项目" || name === "标签") {
+        const items = name === "项目" ? projects : tags;
+        display(name, items.map((item, i) => navButton(item, name === "项目" ? i : "tag", taskTotal(item))).join(""), true);
+        const rect = button.getBoundingClientRect();
+        popup.style.left = rect.right + 16 + "px";
+        popup.style.top = Math.max(8, Math.min(rect.top - 12, innerHeight - popup.offsetHeight - 10)) + "px";
+        button.setAttribute("aria-expanded", "true");
+        popup.addEventListener("close", () => button.setAttribute("aria-expanded", "false"), { once: true });
+        return;
+      }
+      if (popup.open) popup.close();
+      if (drawer.open) drawer.close();
+      if (name === "外观与语言") return preferences();
+      if (name === "快速搜索" || name === "搜索任务") return search();
+      if (name === "通知") return display(name, '<div class="task">陈川邀请你加入研发组</div><div class="task">许安评论了「完善任务筛选逻辑」</div>');
+      if (name === "返回工作区") area = "work";
+      else state[area].page = name;
+      main.scrollTop = 0;
+      render();
+      $("h1").focus({ preventScroll: true });
+    }
+    function addTask() {
+      display("添加任务", `<form id="new-task"><input class="field" autofocus required maxlength="65" placeholder="准备做什么？" aria-label="任务名称">
+        <footer><button type="button" data-close>取消</button><button class="primary">添加到今天</button></footer></form>`);
+      $("#new-task").onsubmit = e => {
+        e.preventDefault();
+        const name = $(".field").value.trim();
+        if (!name) return $(".field").focus();
+        const text = document.createElement("span");
+        text.textContent = name;
+        tasks.unshift({ name: text.innerHTML.replaceAll('"', "&quot;"), today: true, time: "今天", project: 2 });
+        popup.close();
+        render();
+        $("#add").focus();
+      };
+    }
+    document.addEventListener("click", e => {
+      const button = e.target.closest("button");
+      if (!button) {
+        if (e.target.matches("dialog")) {
+          const r = e.target.getBoundingClientRect();
+          if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) e.target.close();
+        }
+        return;
+      }
+      const data = button.dataset;
+      if ("area" in data) {
+        area = data.area;
+        main.scrollTop = 0;
+        $("aside nav")?.scrollTo(0, 0);
+        render();
+      } else if ("toggle" in data) {
+        if (mobile.matches) {
+          if (drawer.open) return drawer.close();
+          drawer.innerHTML = sidebar();
+          drawer.showModal();
+        } else {
+          state[area].collapsed = !state[area].collapsed;
+          save();
+          render();
+          $(".app [data-toggle]").focus({ preventScroll: true });
+        }
+      } else if ("nav" in data) navigate(data.nav, button);
+      else if ("close" in data) popup.close();
+      else if (button.id === "configure") preferences();
+      else if (button.id === "theme") { dark = !dark; setTheme(); save(); }
+      else if (button.id === "add") addTask();
+      else if (button.id === "finished") {
+        showDone = !showDone;
+        render();
+        $("#finished").focus();
+      } else if ("task" in data) {
+        const task = tasks[data.task];
+        task.done = !task.done;
+        render();
+        ($(`[data-task="${data.task}"]`) || $("#finished") || $("h1")).focus({ preventScroll: true });
+      }
+    });
+    function showTip(e) {
+      const btn = e.target.closest(".rail [data-tip], .full [data-toggle], .hidden [data-toggle]");
+      if (!btn || popup.open || (e.type === "focusin" && !btn.matches(":focus-visible"))) return;
+      const r = btn.getBoundingClientRect();
+      tip.textContent = btn.dataset.tip;
+      tip.hidden = false;
+      tip.style.left = r.right + 12 + "px";
+      tip.style.top = r.top + (r.height - tip.offsetHeight) / 2 + "px";
+    }
+    for (const event of ["mouseover", "focusin"]) document.addEventListener(event, showTip);
+    for (const event of ["mouseout", "focusout", "scroll"]) document.addEventListener(event, () => tip.hidden = true, true);
+    document.addEventListener("keydown", e => { if (e.key === "Escape") tip.hidden = true; });
+    mobile.onchange = () => {
+      drawer.close();
+      popup.close();
+      render();
+    };
+    setTheme();
+    render();
+  </script>
+</body>
+</html>

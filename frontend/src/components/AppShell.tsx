@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react";
 import { VisuallyHidden } from "radix-ui";
 import { Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ import {
   type FocusTargetResolver,
 } from "@/lib/focusRestore";
 import { useIsDesktop } from "@/lib/useMediaQuery";
+import type { CollapseMode } from "@/lib/useDesktopSidebar";
 import { cn } from "@/lib/utils";
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -46,16 +47,16 @@ export const sidebarStyles = {
 };
 
 export function AppSidebar({
-  title, isCollapsedDesktop, isOpenMobile, onCloseMobile, mobileReturnFocusTo,
+  title, desktopMode, isOpenMobile, onCloseMobile, mobileReturnFocusTo,
   onBeforeRestoreFocus, children,
 }: {
   title: string;
-  isCollapsedDesktop: boolean;
+  desktopMode: "expanded" | CollapseMode;
   isOpenMobile: boolean;
   onCloseMobile: () => void;
   mobileReturnFocusTo?: FocusTargetResolver;
   onBeforeRestoreFocus?: () => boolean;
-  children: (isDesktop: boolean) => ReactNode;
+  children: (isDesktop: boolean, icons: boolean) => ReactNode;
 }) {
   const isDesktopViewport = useIsDesktop();
   const mobileOpenerRef = useRef<HTMLElement | null>(null);
@@ -105,28 +106,29 @@ export function AppSidebar({
     }
   }, [isDesktopViewport, isOpenMobile, onCloseMobile]);
 
-  const renderSidebarContent = (isDesktop: boolean) => (
+  const renderSidebarContent = (isDesktop: boolean, icons = false) => (
     <aside
       ref={isDesktop ? desktopSidebarRef : undefined}
       data-sidebar-surface={isDesktop ? "desktop" : "mobile"}
-      className="flex h-full w-64 flex-col border-r border-border bg-sidebar select-none"
+      className={cn("flex h-full flex-col border-r border-border bg-sidebar select-none", icons ? "w-14" : "w-64")}
     >
-      {children(isDesktop)}
+      {children(isDesktop, icons)}
     </aside>
   );
 
   return (
     <>
       {/* Desktop collapsible sidebar */}
-      {!isCollapsedDesktop && (
-        <div
-          data-viewport-only="desktop"
-          data-sidebar-shell="desktop"
-          className="hidden h-full shrink-0 lg:block"
-        >
-          {renderSidebarContent(true)}
-        </div>
-      )}
+      <div
+        data-viewport-only="desktop"
+        data-sidebar-shell="desktop"
+        className={cn(
+          "hidden h-full shrink-0 overflow-clip lg:block motion-safe:transition-[width] motion-safe:duration-200",
+          desktopMode === "expanded" ? "w-64" : desktopMode === "icons" ? "w-14" : "w-0",
+        )}
+      >
+        {desktopMode !== "hidden" && renderSidebarContent(true, desktopMode === "icons")}
+      </div>
 
       {/* Mobile off-canvas drawer */}
       <Sheet
@@ -167,8 +169,62 @@ export function AppSidebar({
 export function toggleSidebar(change: () => void, next: "expand" | "collapse") {
   change();
   requestAnimationFrame(() => {
-    restoreFocusIfLost([() => document.querySelector<HTMLButtonElement>(`[data-sidebar-trigger="${next}"]`)]);
+    // The task header stays mounted while the settings page is active.
+    restoreFocusIfLost(Array.from(document.querySelectorAll<HTMLButtonElement>(`[data-sidebar-trigger="${next}"]`)));
   });
+}
+
+export function SidebarIcon({
+  label, hint = label, dot, className, children, ...props
+}: ComponentProps<"button"> & { label: string; hint?: ReactNode; dot?: "danger" | "warning" }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className={cn(
+            "relative grid size-9 shrink-0 place-items-center rounded-lg text-text-secondary transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 [&>svg]:size-[18px]",
+            "aria-[current=page]:bg-active-surface aria-[current=page]:text-primary aria-pressed:bg-active-surface aria-pressed:text-primary",
+            className,
+          )}
+          {...props}
+        >
+          {children}
+          {dot && <span aria-hidden="true" className={cn("absolute top-1 right-1 size-1.5 rounded-full", dot === "danger" ? "bg-destructive" : "bg-warning")} />}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="right">{hint}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function SidebarRail({ title, onExpand, expandRef, children }: {
+  title: string;
+  onExpand: () => void;
+  expandRef?: Ref<HTMLButtonElement>;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <>
+      <SidebarIcon
+        ref={expandRef}
+        label={t("header.expandSidebar")}
+        data-sidebar-trigger="expand"
+        className="mx-auto my-2"
+        onFocus={event => {
+          if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+        }}
+        onClick={() => toggleSidebar(onExpand, "collapse")}
+      >
+        <PanelLeftOpen />
+      </SidebarIcon>
+      <nav data-sidebar-nav="" aria-label={title} className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-1 [scrollbar-width:none]">
+        {children}
+      </nav>
+    </>
+  );
 }
 
 export function SidebarToggle({ isDesktop, onToggleCollapseDesktop, onCloseMobile }: {

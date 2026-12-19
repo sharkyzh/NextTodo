@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type Ref } from "react";
-import { AppSidebar, SidebarToggle, sidebarItemClass as PINNED_VIEW_CLASS, sidebarStyles } from "@/components/AppShell";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { AppSidebar, SidebarIcon, SidebarRail, SidebarToggle, sidebarItemClass as PINNED_VIEW_CLASS, sidebarStyles } from "@/components/AppShell";
+import type { CollapseMode } from "@/lib/useDesktopSidebar";
 import type {
   ProjectDto,
   SmartView,
@@ -21,6 +22,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Folder,
   Hash,
   Inbox,
   Layers,
@@ -85,6 +87,8 @@ interface SidebarProps {
   selectedTagFilterId: string | null;
   unreadNotifications: number;
   isCollapsedDesktop: boolean;
+  collapseMode?: CollapseMode;
+  expandRef?: Ref<HTMLButtonElement>;
   isOpenMobile: boolean;
   settingsPageOpen?: boolean;
   notificationTriggerRef?: Ref<HTMLButtonElement>;
@@ -129,6 +133,28 @@ const HISTORY_SMART_VIEWS: {
   { id: "archived", shortcut: "6", icon: Archive },
 ];
 
+function RailMenu({ label, icon, current, pressed, children }: {
+  label: string;
+  icon: ReactNode;
+  current?: boolean;
+  pressed?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <SidebarIcon label={label} aria-current={current ? "page" : undefined} aria-pressed={pressed}>
+          {icon}
+        </SidebarIcon>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="right" sideOffset={14} align="start" className="w-56 [&_svg]:size-4">
+        <DropdownMenuLabel>{label}</DropdownMenuLabel>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export function Sidebar({
   user,
   workspaces,
@@ -143,6 +169,8 @@ export function Sidebar({
   selectedTagFilterId,
   unreadNotifications,
   isCollapsedDesktop,
+  collapseMode = "icons",
+  expandRef,
   isOpenMobile,
   settingsPageOpen = false,
   notificationTriggerRef,
@@ -208,7 +236,120 @@ export function Sidebar({
     }
   };
 
-  const renderSidebarContent = (isDesktop: boolean) => (
+  const renderRail = () => {
+    const primary = !settingsPageOpen && !activePersonalViewId;
+    const active = (selected: boolean) => primary && selected ? "page" : undefined;
+    const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
+    return (
+      <SidebarRail title={t("sidebar.smartViewsAria")} onExpand={onToggleCollapseDesktop} expandRef={expandRef}>
+        <SidebarIcon
+          data-sidebar-trigger="command-palette"
+          label={t("sidebar.searchTasks")}
+          hint={`${t("sidebar.searchTasks")} · ${shortcut}`}
+          onClick={onOpenCommandPalette}
+        >
+          <Search />
+        </SidebarIcon>
+        <SidebarIcon
+          ref={notificationTriggerRef}
+          label={t("sidebar.openNotificationsAria")}
+          hint={unreadNotifications ? `${t("sidebar.notifications")} · ${unreadNotifications}` : t("sidebar.notifications")}
+          dot={unreadNotifications ? "danger" : undefined}
+          onClick={onOpenNotifications}
+        >
+          <Bell />
+        </SidebarIcon>
+        <hr className="my-1 w-7 border-border" />
+        <SidebarIcon
+          label={t("dashboard.title")}
+          aria-current={active(navigation.kind === "dashboard")}
+          onClick={() => onSelectNavigation({ kind: "dashboard" })}
+        >
+          <ChartNoAxesColumn />
+        </SidebarIcon>
+        {PRIMARY_SMART_VIEWS.map(({ id, icon: Icon, shortcut }) => {
+          const label = getSmartViewMeta(id, locale).sidebarLabel;
+          const count = getCountForView(id);
+          const overdue = id === "today" ? summary?.overdueCount : 0;
+          return (
+            <SidebarIcon
+              key={id}
+              label={label}
+              hint={
+                <>
+                  {label}{count !== null && ` · ${count}`}
+                  {!!overdue && ` · ${t("sidebar.overdueCount", { count: overdue })}`}
+                  {!settingsPageOpen && <kbd className={cn(sidebarStyles.shortcut, "ml-1")}>{shortcut}</kbd>}
+                </>
+              }
+              aria-current={active(navigation.kind === "view" && navigation.view === id)}
+              onClick={() => onSelectNavigation({ kind: "view", view: id })}
+            >
+              <Icon />
+            </SidebarIcon>
+          );
+        })}
+        <SidebarIcon
+          label={t("calendar.title")}
+          aria-current={active(navigation.kind === "calendar")}
+          onClick={() => onSelectNavigation({ kind: "calendar" })}
+        >
+          <CalendarDays />
+        </SidebarIcon>
+        <RailMenu
+          label={t("sidebar.historyGroup")}
+          icon={<Archive />}
+          current={primary && navigation.kind === "view" && HISTORY_SMART_VIEWS.some(item => item.id === navigation.view)}
+        >
+          {HISTORY_SMART_VIEWS.map(({ id, icon: Icon }) => (
+            <DropdownMenuItem key={id} onSelect={() => onSelectNavigation({ kind: "view", view: id })}>
+              <Icon />{getSmartViewMeta(id, locale).sidebarLabel}
+              {navigation.kind === "view" && navigation.view === id && primary && <Check className="ml-auto" />}
+            </DropdownMenuItem>
+          ))}
+        </RailMenu>
+        {onSelectPersonalView && (
+          <RailMenu label={t("savedViews.section")} icon={<Bookmark />} current={!settingsPageOpen && !!activePersonalViewId}>
+            <DropdownMenuItem onSelect={() => onSelectPersonalView(MY_TASKS_VIEW_ID)}>
+              <UserRoundCheck />{t("savedViews.mine")}
+              {activePersonalViewId === MY_TASKS_VIEW_ID && <Check className="ml-auto" />}
+            </DropdownMenuItem>
+            {savedViews.map(view => (
+              <DropdownMenuItem key={view.id} onSelect={() => onSelectPersonalView(view.id)}>
+                {view.shared ? <Users aria-label={t("sidebar.sharedViewAria")} /> : <Bookmark />}
+                <span className="truncate">{view.name}</span>
+                {activePersonalViewId === view.id && <Check className="ml-auto" />}
+              </DropdownMenuItem>
+            ))}
+          </RailMenu>
+        )}
+        <hr className="my-1 w-7 border-border" />
+        <RailMenu label={t("sidebar.projects")} icon={<Folder />} current={primary && navigation.kind === "project"}>
+          {!projects.length && <DropdownMenuItem disabled>{t("sidebar.noProjects")}</DropdownMenuItem>}
+          {[...activeProjects, ...archivedProjects].map(project => (
+            <DropdownMenuItem key={project.id} onSelect={() => onSelectNavigation({ kind: "project", projectId: project.id })}>
+              <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: project.color }} />
+              <span className="truncate">{project.name}</span>
+              {project.isArchived && <Archive aria-label={t("sidebar.archive")} />}
+              {primary && navigation.kind === "project" && navigation.projectId === project.id && <Check className="ml-auto" />}
+            </DropdownMenuItem>
+          ))}
+        </RailMenu>
+        <RailMenu label={t("sidebar.tags")} icon={<Hash />} pressed={!settingsPageOpen && !!selectedTagFilterId}>
+          {!tags.length && <DropdownMenuItem disabled>{t("sidebar.noTags")}</DropdownMenuItem>}
+          {tags.map(tag => (
+            <DropdownMenuItem key={tag.id} onSelect={() => onToggleTagFilter(tag.id)}>
+              <Hash style={{ color: tag.color }} />
+              <span className="truncate">{tag.name}</span>
+              {selectedTagFilterId === tag.id && <Check className="ml-auto" />}
+            </DropdownMenuItem>
+          ))}
+        </RailMenu>
+      </SidebarRail>
+    );
+  };
+
+  const renderFullNavigation = (isDesktop: boolean) => (
     <>
       {/* Workspace switcher header */}
       <div className="px-3 pt-3 pb-2">
@@ -867,10 +1008,23 @@ export function Sidebar({
           )}
         </div>
       </div>
+    </>
+  );
 
-      {/* Bottom utility bar */}
-      <div className={sidebarStyles.footer}>
-        <div className="flex items-center justify-between gap-2">
+  const renderSidebarContent = (isDesktop: boolean, icons: boolean) => (
+    <>
+      {icons ? renderRail() : renderFullNavigation(isDesktop)}
+      <div className={icons ? "border-t border-border py-2" : sidebarStyles.footer}>
+        <div className={cn("flex items-center justify-between gap-2", icons && "flex-col")}>
+          {icons && (
+            <SidebarIcon
+              label={t("settings.title")}
+              aria-current={settingsPageOpen ? "page" : undefined}
+              onClick={event => onOpenSettings(event.currentTarget)}
+            >
+              <Settings />
+            </SidebarIcon>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -880,7 +1034,8 @@ export function Sidebar({
                 aria-label={t("sidebar.openAccountMenuAria", {
                   name: user.displayName,
                 })}
-                className={sidebarStyles.account}
+                title={icons ? user.displayName : undefined}
+                className={icons ? "grid size-9 place-items-center rounded-lg hover:bg-accent" : sidebarStyles.account}
               >
                 <Avatar
                   name={user.displayName}
@@ -891,7 +1046,7 @@ export function Sidebar({
                   aria-hidden="true"
                 />
                 <span
-                  className="min-w-0 truncate font-medium"
+                  className={icons ? "sr-only" : "min-w-0 truncate font-medium"}
                   title={user.displayName}
                 >
                   {user.displayName}
@@ -947,7 +1102,7 @@ export function Sidebar({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <div className="flex shrink-0 items-center gap-0.5">
+          {!icons && <div className="flex shrink-0 items-center gap-0.5">
             {themeCtx && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -994,7 +1149,7 @@ export function Sidebar({
               </TooltipTrigger>
               <TooltipContent>{t("sidebar.notifications")}</TooltipContent>
             </Tooltip>
-          </div>
+          </div>}
         </div>
       </div>
     </>
@@ -1003,7 +1158,7 @@ export function Sidebar({
   return (
     <AppSidebar
       title={t("sidebar.workspaces")}
-      isCollapsedDesktop={isCollapsedDesktop}
+      desktopMode={isCollapsedDesktop ? collapseMode : "expanded"}
       isOpenMobile={isOpenMobile}
       onCloseMobile={onCloseMobile}
       mobileReturnFocusTo={mobileReturnFocusTo}
