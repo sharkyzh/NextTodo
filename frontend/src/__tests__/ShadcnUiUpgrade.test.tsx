@@ -682,7 +682,7 @@ describe("shadcn/ui full interactive upgrade", () => {
     );
   });
 
-  it("B1 + B2: preserves local calendar date for ISO timestamps, untouched seconds/DST timestamps, rejects empty time & DST spring-forward gaps, and allows explicit 00:00", async () => {
+  it("B1 + B2: preserves local calendar dates and untouched timestamps, rejects empty time, and allows explicit 00:00", async () => {
     const user = userEvent.setup();
     const onCommit = vi.fn();
 
@@ -699,7 +699,7 @@ describe("shadcn/ui full interactive upgrade", () => {
       678,
     ).toISOString();
 
-    const { unmount } = render(
+    render(
       <I18nProvider>
         <div>
           <DatePicker
@@ -746,51 +746,38 @@ describe("shadcn/ui full interactive upgrade", () => {
     expect(onCommit).toHaveBeenCalledExactlyOnceWith(
       new Date(2026, 5, 15, 0, 0, 0, 0).toISOString(),
     );
-    unmount();
+  });
 
-    // Spring-forward DST nonexistent local time (e.g., 2026-03-08 02:30 -> rolls to 03:30)
-    const RealDate = globalThis.Date;
-    const dstDateIso = new RealDate(2026, 2, 8, 10, 0, 0, 0).toISOString();
-    const DstSimDate = new Proxy(RealDate, {
-      construct(target, args, newTarget) {
-        if (
-          args.length >= 5 &&
-          args[0] === 2026 &&
-          args[1] === 2 &&
-          args[2] === 8 &&
-          args[3] === 2 &&
-          args[4] === 30
-        ) {
-          return Reflect.construct(target, [2026, 2, 8, 3, 30, 0, 0], newTarget);
-        }
-        return Reflect.construct(target, args, newTarget);
-      },
-    });
+  it("B2: rejects the New York spring-forward gap and accepts the next valid hour", async () => {
+    const user = userEvent.setup();
+    const onCommit = vi.fn();
+    render(
+      <I18nProvider>
+        <DateTimePicker
+          id="b2-dst"
+          ariaLabel="DST Picker"
+          timeZone="America/New_York"
+          value="2026-03-08T01:30:00-05:00"
+          onCommit={onCommit}
+        />
+      </I18nProvider>,
+    );
 
-    const onDstCommit = vi.fn();
-    vi.stubGlobal("Date", DstSimDate);
-    try {
-      render(
-        <I18nProvider>
-          <DateTimePicker
-            id="b2-dst"
-            ariaLabel="DST Picker"
-            value={dstDateIso}
-            onCommit={onDstCommit}
-          />
-        </I18nProvider>,
-      );
+    await user.click(screen.getByRole("button", { name: "DST Picker" }));
+    const timeInput = screen.getByLabelText("时间");
+    expect(timeInput).toHaveValue("01:30");
+    fireEvent.change(timeInput, { target: { value: "02:30" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/夏令时/);
+    const apply = screen.getByRole("button", { name: "确定" });
+    expect(apply).toBeDisabled();
+    fireEvent.keyDown(timeInput, { key: "Enter" });
+    expect(onCommit).not.toHaveBeenCalled();
 
-      await user.click(screen.getByRole("button", { name: "DST Picker" }));
-      const dstTimeInput = screen.getByLabelText("时间");
-      fireEvent.change(dstTimeInput, { target: { value: "02:30" } });
-      expect(screen.getByRole("alert")).toHaveTextContent(/夏令时/);
-      expect(screen.getByRole("button", { name: "确定" })).toBeDisabled();
-      fireEvent.keyDown(dstTimeInput, { key: "Enter" });
-      expect(onDstCommit).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    fireEvent.change(timeInput, { target: { value: "03:30" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(apply).toBeEnabled();
+    await user.click(apply);
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith("2026-03-08T07:30:00.000Z");
   });
 
   it("B3: prevents CommandPalette from executing stale search results while a newer query is debouncing or in flight", async () => {

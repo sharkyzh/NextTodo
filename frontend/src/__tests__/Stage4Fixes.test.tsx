@@ -348,12 +348,129 @@ describe("Stage 4 frontend fixes", () => {
     ]);
   });
 
-  it("isolates TaskInspector drafts on task switch, buffers interval/date edits, opens Markdown links safely, and stops Escape propagation on subtask rename", async () => {
-    const user = userEvent.setup();
-    vi.setSystemTime(new Date("2026-12-09T02:41:00Z"));
+  function renderInspector(task: TaskDto) {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => okJson({ items: [] }));
     const onPatchTask = vi.fn().mockResolvedValue(undefined);
     const onSnoozeTask = vi.fn().mockResolvedValue(undefined);
+    const inspector = (current: TaskDto) => (
+      <TaskInspector
+        key={current.id}
+        task={current}
+        user={ADMIN_USER}
+        workspaceRole="admin"
+        projects={[ACTIVE_PROJECT]}
+        tags={TAGS}
+        members={MEMBERS}
+        onClose={vi.fn()}
+        onPatchTask={onPatchTask}
+        onSnoozeTask={onSnoozeTask}
+        onDeleteTask={vi.fn().mockResolvedValue(undefined)}
+        onCreateSubtask={vi.fn().mockResolvedValue(undefined)}
+        onUpdateSubtask={vi.fn().mockResolvedValue(undefined)}
+        onReorderSubtasks={vi.fn().mockResolvedValue(undefined)}
+        onDeleteSubtask={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+    const { rerender } = render(inspector(task));
+    return { onPatchTask, onSnoozeTask, switchTask: (next: TaskDto) => rerender(inspector(next)) };
+  }
+
+  it("buffers TaskInspector interval and date edits and saves the local recurrence end date", async () => {
+    const user = userEvent.setup();
+    const { onPatchTask } = renderInspector(makeTask({
+      id: "t-a",
+      dueAt: new Date(2026, 5, 10, 9, 0).toISOString(),
+      recurrenceRule: "weekly",
+      recurrenceInterval: 2,
+      recurrenceEndAt: new Date(2026, 5, 25, 23, 59).toISOString(),
+    }));
+    await screen.findByText("暂无附件");
+
+    // Buffered recurrence interval: allows empty while typing, commits clamped 1..3650 on blur
+    const intervalInput = screen.getByLabelText("重复间隔");
+    await user.clear(intervalInput);
+    expect(intervalInput).toHaveValue(null);
+    expect(onPatchTask).not.toHaveBeenCalled();
+
+    await user.type(intervalInput, "9999");
+    expect(onPatchTask).not.toHaveBeenCalled();
+    await user.tab();
+    expect(onPatchTask).toHaveBeenCalledWith("t-a", {
+      recurrenceInterval: 3650,
+    });
+
+    // Buffered dueAt via localized DateTimePicker: selecting day & editing time does not patch until Apply
+    onPatchTask.mockClear();
+    const dueTrigger = screen.getByLabelText("截止时间");
+    expect(dueTrigger).toHaveTextContent("2026年6月10日 09:00");
+    await user.click(dueTrigger);
+    const duePopover = screen.getByRole("dialog", { name: "截止时间" });
+    const calendarGrid = within(duePopover).getByRole("grid");
+    const june15Btn = within(calendarGrid).getByRole("button", {
+      name: /2026年6月15日/,
+    });
+    await user.click(june15Btn);
+    const timeInput = within(duePopover).getByLabelText("时间");
+    fireEvent.change(timeInput, { target: { value: "14:30" } });
+    expect(onPatchTask).not.toHaveBeenCalled();
+    await user.click(within(duePopover).getByRole("button", { name: "确定" }));
+    expect(onPatchTask).toHaveBeenCalledTimes(1);
+    expect(onPatchTask).toHaveBeenCalledWith("t-a", {
+      dueAt: new Date(2026, 5, 15, 14, 30, 0, 0).toISOString(),
+    });
+
+    // Recurrence end DatePicker displays local June 25 (even in negative UTC offsets) and commits exact end-of-day ISO
+    onPatchTask.mockClear();
+    const endsOnTrigger = screen.getByLabelText("结束日期");
+    expect(endsOnTrigger).toHaveTextContent("2026年6月25日");
+    await user.click(endsOnTrigger);
+    const endsOnPopover = screen.getByRole("dialog", { name: "结束日期" });
+    await user.click(
+      within(endsOnPopover).getByRole("button", { name: /2026年6月20日/ }),
+    );
+    expect(onPatchTask).toHaveBeenCalledTimes(1);
+    expect(onPatchTask).toHaveBeenCalledWith("t-a", {
+      recurrenceEndAt: new Date(2026, 5, 20, 23, 59, 0, 0).toISOString(),
+    });
+  });
+
+  it("snoozes and edits TaskInspector reminders in Beijing time", async () => {
+    const user = userEvent.setup();
+    vi.setSystemTime(new Date("2026-12-09T02:41:00Z"));
+    const { onPatchTask, onSnoozeTask } = renderInspector(makeTask({
+      id: "t-a",
+      remindAt: "2026-12-09T03:41:00.809Z",
+    }));
+    await screen.findByText("暂无附件");
+
+    const remindTrigger = screen.getByLabelText("提醒");
+    expect(remindTrigger).toHaveTextContent("2026年12月9日 11:41");
+    const reminderActions = within(screen.getByRole("region", { name: "计划" }));
+    await user.click(reminderActions.getByRole("button", { name: "+1 小时" }));
+    expect(onSnoozeTask).toHaveBeenLastCalledWith("t-a", 60);
+    await user.click(reminderActions.getByRole("button", { name: "明天" }));
+    expect(onSnoozeTask).toHaveBeenLastCalledWith("t-a", 22 * 60 + 19);
+    await user.click(remindTrigger);
+    const remindPopover = screen.getByRole("dialog", { name: "提醒" });
+    expect(within(remindPopover).getByLabelText("时间")).toHaveValue("11:41");
+    await user.click(
+      within(remindPopover).getByRole("button", { name: /2026年12月10日/ }),
+    );
+    fireEvent.change(within(remindPopover).getByLabelText("时间"), {
+      target: { value: "08:15" },
+    });
+    expect(onPatchTask).not.toHaveBeenCalled();
+    await user.click(
+      within(remindPopover).getByRole("button", { name: "确定" }),
+    );
+    expect(onPatchTask).toHaveBeenCalledTimes(1);
+    expect(onPatchTask).toHaveBeenCalledWith("t-a", {
+      remindAt: "2026-12-10T00:15:00.000Z",
+    });
+  });
+
+  it("isolates TaskInspector drafts on task switch, opens Markdown links safely, and stops Escape propagation on subtask rename", async () => {
+    const user = userEvent.setup();
     const windowEscapeSpy = vi.fn();
     const onWindowKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") windowEscapeSpy();
@@ -361,27 +478,10 @@ describe("Stage 4 frontend fixes", () => {
     window.addEventListener("keydown", onWindowKeyDown);
 
     try {
-      const initialDueAt = new Date(2026, 5, 10, 9, 0, 0, 0).toISOString();
-      const initialRemindAt = "2026-12-09T03:41:00.809Z";
-      const initialRecurrenceEndAt = new Date(
-        2026,
-        5,
-        25,
-        23,
-        59,
-        0,
-        0,
-      ).toISOString();
-
       const taskWithMarkdown = makeTask({
         id: "t-a",
         title: "Task A",
         description: "Check [NextTodo Docs](https://example.com/docs)",
-        dueAt: initialDueAt,
-        remindAt: initialRemindAt,
-        recurrenceRule: "weekly",
-        recurrenceInterval: 2,
-        recurrenceEndAt: initialRecurrenceEndAt,
         subtasks: [
           {
             id: "st-1",
@@ -399,26 +499,7 @@ describe("Stage 4 frontend fixes", () => {
         description: "",
       });
 
-      const { rerender } = render(
-        <TaskInspector
-          key={taskWithMarkdown.id}
-          task={taskWithMarkdown}
-          user={ADMIN_USER}
-          workspaceRole="admin"
-          projects={[ACTIVE_PROJECT]}
-          tags={TAGS}
-          members={MEMBERS}
-          onClose={vi.fn()}
-          onPatchTask={onPatchTask}
-          onSnoozeTask={onSnoozeTask}
-          onDeleteTask={vi.fn().mockResolvedValue(undefined)}
-          onCreateSubtask={vi.fn().mockResolvedValue(undefined)}
-          onUpdateSubtask={vi.fn().mockResolvedValue(undefined)}
-          onReorderSubtasks={vi.fn().mockResolvedValue(undefined)}
-          onDeleteSubtask={vi.fn().mockResolvedValue(undefined)}
-        />,
-      );
-
+      const { switchTask, onPatchTask } = renderInspector(taskWithMarkdown);
       await screen.findByText("暂无附件");
       // Markdown links open independently of editing.
       const mdLink = screen.getByRole("link", { name: "NextTodo Docs" });
@@ -427,80 +508,6 @@ describe("Stage 4 frontend fixes", () => {
       fireEvent.click(mdLink);
       expect(screen.queryByLabelText("任务备注")).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "展开全文" })).not.toBeInTheDocument();
-
-      // Buffered recurrence interval: allows empty while typing, commits clamped 1..3650 on blur
-      const intervalInput = screen.getByLabelText("重复间隔");
-      await user.clear(intervalInput);
-      expect(intervalInput).toHaveValue(null);
-      expect(onPatchTask).not.toHaveBeenCalled();
-
-      await user.type(intervalInput, "9999");
-      expect(onPatchTask).not.toHaveBeenCalled();
-      await user.tab();
-      expect(onPatchTask).toHaveBeenCalledWith("t-a", {
-        recurrenceInterval: 3650,
-      });
-
-      // Buffered dueAt via localized DateTimePicker: selecting day & editing time does not patch until Apply
-      onPatchTask.mockClear();
-      const dueTrigger = screen.getByLabelText("截止时间");
-      expect(dueTrigger).toHaveTextContent("2026年6月10日 09:00");
-      await user.click(dueTrigger);
-      const duePopover = screen.getByRole("dialog", { name: "截止时间" });
-      const calendarGrid = within(duePopover).getByRole("grid");
-      const june15Btn = within(calendarGrid).getByRole("button", {
-        name: /2026年6月15日/,
-      });
-      await user.click(june15Btn);
-      const timeInput = within(duePopover).getByLabelText("时间");
-      fireEvent.change(timeInput, { target: { value: "14:30" } });
-      expect(onPatchTask).not.toHaveBeenCalled();
-      await user.click(within(duePopover).getByRole("button", { name: "确定" }));
-      expect(onPatchTask).toHaveBeenCalledTimes(1);
-      expect(onPatchTask).toHaveBeenCalledWith("t-a", {
-        dueAt: new Date(2026, 5, 15, 14, 30, 0, 0).toISOString(),
-      });
-
-      // Scheduled reminders use Beijing time even when the browser is in another time zone.
-      onPatchTask.mockClear();
-      const remindTrigger = screen.getByLabelText("提醒");
-      expect(remindTrigger).toHaveTextContent("2026年12月9日 11:41");
-      const reminderActions = within(screen.getByRole("region", { name: "计划" }));
-      await user.click(reminderActions.getByRole("button", { name: "+1 小时" }));
-      expect(onSnoozeTask).toHaveBeenLastCalledWith("t-a", 60);
-      await user.click(reminderActions.getByRole("button", { name: "明天" }));
-      expect(onSnoozeTask).toHaveBeenLastCalledWith("t-a", 22 * 60 + 19);
-      await user.click(remindTrigger);
-      const remindPopover = screen.getByRole("dialog", { name: "提醒" });
-      expect(within(remindPopover).getByLabelText("时间")).toHaveValue("11:41");
-      await user.click(
-        within(remindPopover).getByRole("button", { name: /2026年12月10日/ }),
-      );
-      fireEvent.change(within(remindPopover).getByLabelText("时间"), {
-        target: { value: "08:15" },
-      });
-      expect(onPatchTask).not.toHaveBeenCalled();
-      await user.click(
-        within(remindPopover).getByRole("button", { name: "确定" }),
-      );
-      expect(onPatchTask).toHaveBeenCalledTimes(1);
-      expect(onPatchTask).toHaveBeenCalledWith("t-a", {
-        remindAt: "2026-12-10T00:15:00.000Z",
-      });
-
-      // Recurrence end DatePicker displays local June 25 (even in negative UTC offsets) and commits exact end-of-day ISO
-      onPatchTask.mockClear();
-      const endsOnTrigger = screen.getByLabelText("结束日期");
-      expect(endsOnTrigger).toHaveTextContent("2026年6月25日");
-      await user.click(endsOnTrigger);
-      const endsOnPopover = screen.getByRole("dialog", { name: "结束日期" });
-      await user.click(
-        within(endsOnPopover).getByRole("button", { name: /2026年6月20日/ }),
-      );
-      expect(onPatchTask).toHaveBeenCalledTimes(1);
-      expect(onPatchTask).toHaveBeenCalledWith("t-a", {
-        recurrenceEndAt: new Date(2026, 5, 20, 23, 59, 0, 0).toISOString(),
-      });
 
       // Nested Escape on subtask rename does NOT bubble to window
       await user.click(screen.getByRole("button", { name: "Original subtask" }));
@@ -515,25 +522,7 @@ describe("Stage 4 frontend fixes", () => {
       await user.type(newSubtaskInput, "Unsaved subtask draft");
       expect(newSubtaskInput).toHaveValue("Unsaved subtask draft");
 
-      rerender(
-        <TaskInspector
-          key={taskEmptyDesc.id}
-          task={taskEmptyDesc}
-          user={ADMIN_USER}
-          workspaceRole="admin"
-          projects={[ACTIVE_PROJECT]}
-          tags={TAGS}
-          members={MEMBERS}
-          onClose={vi.fn()}
-          onPatchTask={onPatchTask}
-          onSnoozeTask={vi.fn().mockResolvedValue(undefined)}
-          onDeleteTask={vi.fn().mockResolvedValue(undefined)}
-          onCreateSubtask={vi.fn().mockResolvedValue(undefined)}
-          onUpdateSubtask={vi.fn().mockResolvedValue(undefined)}
-          onReorderSubtasks={vi.fn().mockResolvedValue(undefined)}
-          onDeleteSubtask={vi.fn().mockResolvedValue(undefined)}
-        />,
-      );
+      switchTask(taskEmptyDesc);
 
       await screen.findByText("暂无附件");
       expect(screen.getByPlaceholderText("添加子任务...")).toHaveValue("");
