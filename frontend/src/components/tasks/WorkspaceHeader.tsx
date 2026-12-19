@@ -1,4 +1,6 @@
-import { useId, useState, type Ref } from "react";
+import { useRef, type Ref } from "react";
+import { useIsDesktop } from "@/lib/useMediaQuery";
+import { filterChipClass, FilterToolbar, MobileFilters } from "@/components/FilterToolbar";
 import type {
   ProjectDto,
   TagDto,
@@ -13,12 +15,10 @@ import {
   List,
   Plus,
   RotateCcw,
-  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { AppHeader } from "@/components/AppShell";
 import { Avatar } from "@/components/ui/Avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -74,6 +74,7 @@ interface WorkspaceHeaderProps {
     onChangePresentation: (presentation: SavedTaskViewPresentation) => void;
   };
   onSaveView?: () => void;
+  dashboardRefreshRef?: Ref<HTMLDivElement>;
   editingSavedView?: boolean;
   filters: TaskFilters;
   members: WorkspaceMemberDto[];
@@ -110,10 +111,11 @@ export function WorkspaceHeader({
   onOpenMobileSidebar,
   mobileMenuTriggerRef,
   expandSidebarTriggerRef,
+  dashboardRefreshRef,
 }: WorkspaceHeaderProps) {
   const { locale, t } = useI18n();
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const filtersId = useId();
+  const desktop = useIsDesktop();
+  const filterTrigger = useRef<HTMLButtonElement>(null);
   const priorityOptions = getPriorityOptions(locale);
   const isDashboard = !personalView && navigation.kind === "dashboard";
   const isCalendar = navigation.kind === "calendar" || personalView?.presentation === "calendar";
@@ -187,13 +189,193 @@ export function WorkspaceHeader({
   const inProgressMeta = getStatusMeta("in_progress", locale);
   const doneMeta = getStatusMeta("done", locale);
 
+  const emptyFilters: TaskFilters = {
+    ...EMPTY_TASK_FILTERS,
+    assigneeId: isMine ? "me" : "",
+    status: isBoard ? filters.status : "",
+  };
+  const renderFilters = (valueSet: TaskFilters, update: (next: TaskFilters) => void, mobile = false) => (
+    <>
+      {mobile && <span>{t("inspector.assignee")}</span>}
+      <Select
+        value={valueSet.assigneeId || ALL_SENTINEL}
+        disabled={isMine}
+        onValueChange={(next) =>
+          update({
+            ...valueSet,
+            assigneeId: next === ALL_SENTINEL ? "" : next,
+          })
+        }
+      >
+        <SelectTrigger
+          size="default"
+          aria-label={t("header.filterAssigneeAria")}
+          data-filter-active={(!isMine && valueSet.assigneeId) || undefined}
+          className="h-9 max-w-[180px] text-text-secondary shadow-none"
+        >
+          <SelectValue>{valueSet.assigneeId ? undefined : t(mobile ? "header.anyFilter" : "inspector.assignee")}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL_SENTINEL}>
+            {t("header.assigneeAll")}
+          </SelectItem>
+          <SelectItem value="me">{t("header.assignedToMe")}</SelectItem>
+          <SelectItem value="unassigned">{t("header.unassigned")}</SelectItem>
+          {members.map((m) => (
+            <SelectItem
+              key={m.userId}
+              value={m.userId}
+              textValue={m.displayName}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Avatar
+                  name={m.displayName}
+                  color={m.avatarColor}
+                  size="xs"
+                  aria-hidden="true"
+                  className="h-4 w-4 text-[9px]"
+                />
+                <span className="truncate">{m.displayName}</span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      {mobile && <span>{t("inspector.priority")}</span>}
+      <Select
+        value={valueSet.priority || ALL_SENTINEL}
+        onValueChange={(next) =>
+          update({
+            ...valueSet,
+            priority: priorityOptions.find((p) => p.value === next)?.value ?? "",
+          })
+        }
+      >
+        <SelectTrigger
+          size="default"
+          aria-label={t("header.filterPriorityAria")}
+          data-filter-active={valueSet.priority || undefined}
+          className="h-9 text-text-secondary shadow-none"
+        >
+          <SelectValue>{valueSet.priority ? undefined : t(mobile ? "header.anyFilter" : "inspector.priority")}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL_SENTINEL}>
+            {t("header.priorityAll")}
+          </SelectItem>
+          {priorityOptions.map((p) => (
+            <SelectItem key={p.value} value={p.value}>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: p.dotColor }}
+                />
+                <span>{p.label}</span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      {mobile && showStatusFilter && <span>{t("inspector.status")}</span>}
+      {showStatusFilter && (
+        <Select
+          value={valueSet.status || ALL_SENTINEL}
+          onValueChange={(next) =>
+            update({
+              ...valueSet,
+              status: next === "todo" || next === "in_progress" || next === "done" ? next : "",
+            })
+          }
+        >
+          <SelectTrigger
+            size="default"
+            aria-label={t("header.filterStatusAria")}
+            data-filter-active={valueSet.status || undefined}
+            className="h-9 text-text-secondary shadow-none"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_SENTINEL}>
+              {t(includeCompleted ? "calendar.statusAll" : "header.statusOpen")}
+            </SelectItem>
+            <SelectItem value="todo">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: todoMeta.dotColor }}
+                />
+                <span>{todoMeta.label}</span>
+              </span>
+            </SelectItem>
+            <SelectItem value="in_progress">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: inProgressMeta.dotColor }}
+                />
+                <span>{inProgressMeta.label}</span>
+              </span>
+            </SelectItem>
+            {!isMine && <SelectItem value="done">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: doneMeta.dotColor }}
+                />
+                <span>{doneMeta.label}</span>
+              </span>
+            </SelectItem>}
+          </SelectContent>
+        </Select>
+      )}
+
+      {mobile && <span>{t("inspector.tags")}</span>}
+      <Select
+        value={valueSet.tagId || ALL_SENTINEL}
+        onValueChange={(next) =>
+          update({
+            ...valueSet,
+            tagId: next === ALL_SENTINEL ? "" : next,
+          })
+        }
+      >
+        <SelectTrigger
+          size="default"
+          aria-label={t("header.filterTagAria")}
+          data-filter-active={valueSet.tagId || undefined}
+          className="h-9 max-w-[170px] text-text-secondary shadow-none"
+        >
+          <SelectValue>{valueSet.tagId ? undefined : t(mobile ? "header.anyFilter" : "inspector.tags")}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL_SENTINEL}>{t("header.tagAll")}</SelectItem>
+          {tags.map((tag) => (
+            <SelectItem key={tag.id} value={tag.id}>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: tag.color }}
+                />
+                <span className="truncate">#{tag.name}</span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </>
+  );
+
   return (
     <AppHeader
       title={title}
       description={description}
       count={isDashboard ? null : countLabel}
       projectColor={navigation.kind === "project" ? activeProject?.color : undefined}
-      showMobileDescription={navigation.kind === "project" || isDashboard}
+      showMobileDescription={navigation.kind === "project"}
+      withFilters={!isDashboard}
       isCalendar={isCalendar}
       sidebarCollapsedDesktop={sidebarCollapsedDesktop}
       onExpandDesktopSidebar={onExpandDesktopSidebar}
@@ -257,26 +439,27 @@ export function WorkspaceHeader({
               </div>
             )}
 
-            <Button
-              type="button"
-              variant={hasActiveFilters ? "secondary" : "outline"}
-              data-filter-active={hasActiveFilters || undefined}
-              aria-expanded={filtersOpen}
-              aria-controls={filtersId}
-              onClick={() => setFiltersOpen(!filtersOpen)}
-              className="ml-auto h-11 gap-1.5 px-2.5 shadow-none md:hidden"
-            >
-              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-              {t("header.filters")}
-              {hasActiveFilters && (
-                <Badge variant="muted" className="px-1.5 tabular-nums">
-                  {activeFilterCount}
-                </Badge>
-              )}
-            </Button>
+            {!desktop && (
+              <div className="ml-auto">
+                <MobileFilters
+                  key={JSON.stringify([navigation, displayMode, personalView?.presentation])}
+                  filters={filters}
+                  empty={emptyFilters}
+                  count={activeFilterCount}
+                  onApply={onChangeFilters}
+                  triggerRef={filterTrigger}
+                >
+                  {(draft, update) => (
+                    <div className="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-3 text-xs text-text-secondary [&_[data-slot=select-trigger]]:h-11 [&_[data-slot=select-trigger]]:w-full">
+                      {renderFilters(draft, update, true)}
+                    </div>
+                  )}
+                </MobileFilters>
+              </div>
+            )}
 
             {onSaveView && (
-              <Button type="button" variant="ghost" aria-label={saveViewLabel} title={saveViewLabel} onClick={onSaveView} className="text-text-secondary max-md:size-11 max-md:p-0">
+              <Button type="button" variant="ghost" aria-label={saveViewLabel} title={saveViewLabel} onClick={onSaveView} className="h-9 text-text-secondary max-md:size-11 max-md:p-0">
                 <Bookmark className="size-3.5" aria-hidden="true" />
                 <span className="hidden md:inline">{saveViewLabel}</span>
               </Button>
@@ -284,16 +467,20 @@ export function WorkspaceHeader({
           </div>
           )}
 
+          {isDashboard && <div ref={dashboardRefreshRef} className="col-start-2 row-start-1 flex" />}
           {!isArchivedView && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   onClick={onNewTaskClick}
                   aria-label={t("header.newTask")}
-                  className="col-start-2 row-start-1 text-[13px] max-md:size-11 max-md:p-0 md:col-start-3"
+                  className={cn(
+                    "col-start-2 row-start-1 h-9 text-[13px] font-semibold",
+                    isDashboard ? "col-start-3 px-4 max-md:h-11 max-md:px-3 max-[420px]:size-11 max-[420px]:p-0" : "max-md:size-11 max-md:p-0 md:col-start-3",
+                  )}
                 >
                   <Plus className="size-4 stroke-[2.5]" aria-hidden="true" />
-                  <span className="hidden md:inline">{t("header.newTask")}</span>
+                  <span className={isDashboard ? "max-[420px]:hidden" : "hidden md:inline"}>{t("header.newTask")}</span>
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{t("header.newTaskTitle")}</TooltipContent>
@@ -303,211 +490,33 @@ export function WorkspaceHeader({
       }
     >
 
-      {/* Facet filters bar */}
       {!isDashboard && (
-      <div
-        id={filtersId}
-        className={cn(
-          "mt-2.5 grid-cols-2 flex-wrap items-center gap-2 max-md:[&_[data-slot=select-trigger]]:h-11 max-md:[&_[data-slot=select-trigger]]:w-full max-md:[&_[data-slot=select-trigger]]:min-w-0 max-md:[&_[data-slot=select-trigger]]:max-w-none md:flex",
-          filtersOpen ? "grid" : "hidden",
-        )}
-      >
-        <Select
-          value={filters.assigneeId || ALL_SENTINEL}
-          disabled={isMine}
-          onValueChange={(next) =>
-            onChangeFilters({
-              ...filters,
-              assigneeId: next === ALL_SENTINEL ? "" : next,
-            })
-          }
-        >
-          <SelectTrigger
-            size="sm"
-            aria-label={t("header.filterAssigneeAria")}
-            data-filter-active={(!isMine && filters.assigneeId) || undefined}
-            className="max-w-[180px] text-text-secondary"
-          >
-            <SelectValue>{filters.assigneeId ? undefined : t("inspector.assignee")}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_SENTINEL}>
-              {t("header.assigneeAll")}
-            </SelectItem>
-            <SelectItem value="me">{t("header.assignedToMe")}</SelectItem>
-            <SelectItem value="unassigned">{t("header.unassigned")}</SelectItem>
-            {members.map((m) => (
-              <SelectItem
-                key={m.userId}
-                value={m.userId}
-                textValue={m.displayName}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Avatar
-                    name={m.displayName}
-                    color={m.avatarColor}
-                    size="xs"
-                    aria-hidden="true"
-                    className="h-4 w-4 text-[9px]"
-                  />
-                  <span className="truncate">{m.displayName}</span>
-                </span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select
-          value={filters.priority || ALL_SENTINEL}
-          onValueChange={(next) =>
-            onChangeFilters({
-              ...filters,
-              priority: (next === ALL_SENTINEL ? "" : next) as
-                | TaskPriority
-                | "",
-            })
-          }
-        >
-          <SelectTrigger
-            size="sm"
-            aria-label={t("header.filterPriorityAria")}
-            data-filter-active={filters.priority || undefined}
-            className="text-text-secondary"
-          >
-            <SelectValue>{filters.priority ? undefined : t("inspector.priority")}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_SENTINEL}>
-              {t("header.priorityAll")}
-            </SelectItem>
-            {priorityOptions.map((p) => (
-              <SelectItem key={p.value} value={p.value}>
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: p.dotColor }}
-                  />
-                  <span>{p.label}</span>
-                </span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        {showStatusFilter && (
-          <Select
-            value={filters.status || ALL_SENTINEL}
-            onValueChange={(next) =>
-              onChangeFilters({
-                ...filters,
-                status: (next === ALL_SENTINEL ? "" : next) as TaskStatus | "",
-              })
-            }
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label={t("header.filterStatusAria")}
-              data-filter-active={filters.status || undefined}
-              className="text-text-secondary"
+        <FilterToolbar className="mx-auto mt-5 hidden w-[calc(100%-3rem)] max-w-6xl flex-wrap items-center gap-2 space-y-0 lg:flex">
+          {renderFilters(filters, onChangeFilters)}
+          {hasActiveFilters && (
+            <Button
+              variant="ghost"
+              onClick={() => onChangeFilters(emptyFilters)}
+              className="h-9 text-primary hover:bg-brand-badge-bg hover:text-primary"
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL_SENTINEL}>
-                {t(includeCompleted ? "calendar.statusAll" : "header.statusOpen")}
-              </SelectItem>
-              <SelectItem value="todo">
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: todoMeta.dotColor }}
-                  />
-                  <span>{todoMeta.label}</span>
-                </span>
-              </SelectItem>
-              <SelectItem value="in_progress">
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: inProgressMeta.dotColor }}
-                  />
-                  <span>{inProgressMeta.label}</span>
-                </span>
-              </SelectItem>
-              {!isMine && <SelectItem value="done">
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: doneMeta.dotColor }}
-                  />
-                  <span>{doneMeta.label}</span>
-                </span>
-              </SelectItem>}
-            </SelectContent>
-          </Select>
-        )}
-
-        <Select
-          value={filters.tagId || ALL_SENTINEL}
-          onValueChange={(next) =>
-            onChangeFilters({
-              ...filters,
-              tagId: next === ALL_SENTINEL ? "" : next,
-            })
-          }
-        >
-          <SelectTrigger
-            size="sm"
-            aria-label={t("header.filterTagAria")}
-            data-filter-active={filters.tagId || undefined}
-            className="max-w-[170px] text-text-secondary"
-          >
-            <SelectValue>{filters.tagId ? undefined : t("inspector.tags")}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_SENTINEL}>{t("header.tagAll")}</SelectItem>
-            {tags.map((tag) => (
-              <SelectItem key={tag.id} value={tag.id}>
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: tag.color }}
-                  />
-                  <span className="truncate">#{tag.name}</span>
-                </span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        {hasActiveFilters && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() =>
-              onChangeFilters({
-                ...EMPTY_TASK_FILTERS,
-                assigneeId: isMine ? "me" : "",
-                status: isBoard ? filters.status : "",
-              })
-            }
-            className="text-primary hover:bg-brand-badge-bg hover:text-primary max-md:col-span-2 max-md:h-11"
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span>{t("header.clearFilters", { count: activeFilterCount })}</span>
-          </Button>
-        )}
-      </div>
+              <RotateCcw className="size-3.5" />
+              <span>{t("header.clearFilters", { count: activeFilterCount })}</span>
+            </Button>
+          )}
+        </FilterToolbar>
       )}
-      {!isDashboard && !filtersOpen && hasActiveFilters && (
-        <div className="mt-1 flex flex-wrap gap-1.5 md:hidden">
+      {!isDashboard && hasActiveFilters && (
+        <div className="mt-2 flex flex-wrap gap-1.5 px-4 sm:px-6 lg:hidden">
           {activeFilters.map(({ key, label }) => (
             <button
               key={key}
               type="button"
               aria-label={t("header.removeFilter", { label })}
-              className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-full bg-active-surface px-3 text-xs text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={() => onChangeFilters({ ...filters, [key]: "" })}
+              className={filterChipClass}
+              onClick={() => {
+                filterTrigger.current?.focus();
+                onChangeFilters({ ...filters, [key]: "" });
+              }}
             >
               <span className="truncate">{label}</span>
               <X className="size-3.5 shrink-0" aria-hidden="true" />

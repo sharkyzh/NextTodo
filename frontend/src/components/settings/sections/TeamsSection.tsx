@@ -9,7 +9,7 @@ import {
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
+import { SettingsCard } from "../SettingsCard";
 import { useI18n } from "@/lib/i18n";
 import { getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { cn } from "@/lib/utils";
@@ -30,10 +30,10 @@ export function TeamsSection({
   const { locale, t } = useI18n();
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {/* Section Header */}
       <div>
-        <h2 className="text-base font-semibold tracking-tight text-foreground">
+        <h2 className="text-lg font-semibold tracking-tight text-foreground">
           {t("settings.workspaces.title")}
         </h2>
         <p className="mt-1 text-xs text-muted-foreground">
@@ -42,14 +42,14 @@ export function TeamsSection({
       </div>
 
       {/* Joined Workspaces List */}
-      <div className="space-y-2.5">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+      <SettingsCard className="space-y-3">
+        <h3 className="text-base font-semibold text-foreground">
           {t("settings.workspaces.joinedListTitle", {
             count: workspaces.length,
           })}
         </h3>
 
-        <div className="space-y-2.5">
+        <div className="divide-y divide-border">
           {workspaces.map((ws) => {
             const isActive = ws.id === activeWorkspace?.id;
             const monogram = (
@@ -64,12 +64,7 @@ export function TeamsSection({
               <div
                 key={ws.id}
                 data-testid={`settings-workspace-${ws.id}`}
-                className={cn(
-                  "flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between",
-                  isActive
-                    ? "border-primary/40 bg-brand-soft/45"
-                    : "border-border bg-card",
-                )}
+                className="flex flex-col gap-3 py-4 last:pb-0 lg:flex-row lg:items-center lg:justify-between"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span
@@ -150,57 +145,52 @@ export function TeamsSection({
             );
           })}
         </div>
-      </div>
+      </SettingsCard>
 
       {onOpenTeamModal && (
-        <>
-          <Separator />
-
-          {/* Quick Actions Footer Cards */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => onOpenTeamModal("create")}
-              className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left transition-colors outline-none hover:border-input hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => onOpenTeamModal("create")}
+            className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left shadow-[var(--shadow-sm)] sm:p-6 transition-colors outline-none hover:border-input hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-sidebar text-primary transition-colors group-hover:border-primary/30 group-hover:bg-brand-soft"
             >
-              <span
-                aria-hidden="true"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-sidebar text-primary transition-colors group-hover:border-primary/30 group-hover:bg-brand-soft"
-              >
-                <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-medium text-foreground">
+                {t("settings.workspaces.createTitle")}
               </span>
-              <span className="min-w-0">
-                <span className="block text-sm font-medium text-foreground">
-                  {t("settings.workspaces.createTitle")}
-                </span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {t("settings.workspaces.createDesc")}
-                </span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {t("settings.workspaces.createDesc")}
               </span>
-            </button>
+            </span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => onOpenTeamModal("join")}
-              className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left transition-colors outline-none hover:border-input hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+          <button
+            type="button"
+            onClick={() => onOpenTeamModal("join")}
+            className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left shadow-[var(--shadow-sm)] sm:p-6 transition-colors outline-none hover:border-input hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-sidebar text-primary transition-colors group-hover:border-primary/30 group-hover:bg-brand-soft"
             >
-              <span
-                aria-hidden="true"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-sidebar text-primary transition-colors group-hover:border-primary/30 group-hover:bg-brand-soft"
-              >
-                <UserPlus className="h-4 w-4" />
+              <UserPlus className="h-4 w-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-medium text-foreground">
+                {t("settings.workspaces.joinTitle")}
               </span>
-              <span className="min-w-0">
-                <span className="block text-sm font-medium text-foreground">
-                  {t("settings.workspaces.joinTitle")}
-                </span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {t("settings.workspaces.joinDesc")}
-                </span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {t("settings.workspaces.joinDesc")}
               </span>
-            </button>
-          </div>
-        </>
+            </span>
+          </button>
+        </div>
       )}
     </div>
   );

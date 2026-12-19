@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AdminTeam } from "@contracts/api";
-import { Building2, ChevronRight, Crown, RotateCcw } from "lucide-react";
+import { Building2, Crown } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,23 +18,27 @@ import {
   ConfirmDialog,
   Details,
   DetailSheet,
-  FilterToolbar,
   LimitField,
   PaginationBar,
   Panel,
-  SearchField,
   StatusBadge,
   Table,
   readLimit,
   size,
   useAdmin,
 } from "./AdminControls";
+import { AdminListToolbar } from "./AdminListToolbar";
 
 const TEAMS_PAGE_SIZE = 20;
 const INVITE_HISTORY_COLLAPSED = 10;
 
 type TeamInviteStatus = "team_disabled" | "active" | "revoked" | "expired" | "exhausted";
 type TeamSort = "newest" | "storage_desc" | "tasks_desc" | "members_desc";
+type TeamFilters = {
+  statusFilter: "all" | "active" | "disabled";
+  inviteFilter: "all" | TeamInviteStatus;
+};
+const emptyTeamFilters: TeamFilters = { statusFilter: "all", inviteFilter: "all" };
 
 const INVITE_STATUS_KEYS: Record<TeamInviteStatus, TranslationKey> = {
   active: "admin.active",
@@ -71,8 +75,8 @@ export function TeamsView({
     byId,
   } = useAdmin();
   const [query, setQuery] = useState(() => initialQuerySeed?.query ?? "");
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "disabled">("all");
-  const [inviteFilter, setInviteFilter] = useState<"all" | TeamInviteStatus>("all");
+  const [filters, setFilters] = useState(emptyTeamFilters);
+  const { statusFilter, inviteFilter } = filters;
   const [sort, setSort] = useState<TeamSort>("newest");
   const [page, setPage] = useState(1);
   const lastConsumedTokenRef = useRef<number | null>(initialQuerySeed?.token ?? null);
@@ -126,93 +130,62 @@ export function TeamsView({
 
   function resetFilters() {
     setQuery("");
-    setStatusFilter("all");
-    setInviteFilter("all");
+    setFilters(emptyTeamFilters);
     setSort("newest");
     setPage(1);
   }
 
   return (
     <div className="space-y-3">
-      <FilterToolbar>
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchField
-            value={query}
-            onChange={(value) => {
-              setQuery(value);
-              setPage(1);
-            }}
-            placeholder={t("admin.searchTeams")}
-            ariaLabel={t("admin.searchTeams")}
-            className="min-w-[200px]"
-          />
-          <Select
-            value={statusFilter}
-            onValueChange={(value) => {
-              setStatusFilter(value as typeof statusFilter);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label={t("admin.status")} className="h-9 w-32 bg-card max-md:h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("admin.all")}</SelectItem>
-              <SelectItem value="active">{t("admin.active")}</SelectItem>
-              <SelectItem value="disabled">{t("admin.disabled")}</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select
-            value={inviteFilter}
-            onValueChange={(value) => {
-              setInviteFilter(value as typeof inviteFilter);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger
-              aria-label={t("admin.inviteStatusFilter")}
-              className="h-9 w-36 bg-card max-md:h-11"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("admin.all")}</SelectItem>
-              {(["active", "team_disabled", "revoked", "expired", "exhausted"] as const).map((st) => (
-                <SelectItem key={st} value={st}>
-                  {t(INVITE_STATUS_KEYS[st])}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={sort}
-            onValueChange={(value) => {
-              setSort(value as TeamSort);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label={t("admin.sortBy")} className="h-9 w-44 bg-card max-md:h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="newest">{t("admin.sortNewest")}</SelectItem>
-              <SelectItem value="storage_desc">{t("admin.sortStorageDesc")}</SelectItem>
-              <SelectItem value="tasks_desc">{t("admin.sortTasksDesc")}</SelectItem>
-              <SelectItem value="members_desc">{t("admin.sortMembersDesc")}</SelectItem>
-            </SelectContent>
-          </Select>
-          {hasFilters && (
-            <Button variant="ghost" size="sm" onClick={resetFilters}>
-              <RotateCcw className="size-3.5" aria-hidden="true" />
-              {t("admin.resetFilters")}
-            </Button>
-          )}
-        </div>
-
-        <div className="flex justify-end text-xs text-text-secondary tabular-nums">
-          {t("admin.filteredCount", { filtered: filtered.length, total: teams.length })}
-        </div>
-      </FilterToolbar>
+      <AdminListToolbar<TeamFilters, TeamSort>
+        query={query}
+        searchLabel={t("admin.searchTeams")}
+        shortSearchLabel={t("admin.searchTeamsShort")}
+        onQueryChange={(value) => {
+          setQuery(value);
+          setPage(1);
+        }}
+        filters={filters}
+        empty={emptyTeamFilters}
+        fields={[
+          {
+            key: "statusFilter",
+            label: t("admin.teamStatus"),
+            ariaLabel: t("admin.status"),
+            all: t("admin.allStatuses"),
+            options: [
+              { value: "active", label: t("admin.active") },
+              { value: "disabled", label: t("admin.disabled") },
+            ],
+            formatValue: (status) => t("admin.teamStatusValue", { status }),
+          },
+          {
+            key: "inviteFilter",
+            label: t("admin.inviteStatusFilter"),
+            all: t("admin.allInvites"),
+            options: (["active", "team_disabled", "revoked", "expired", "exhausted"] as const).map((value) => ({
+              value, label: t(INVITE_STATUS_KEYS[value]),
+            })),
+            formatValue: (status) => t("admin.inviteStatusValue", { status }),
+          },
+        ]}
+        onChange={(next) => {
+          setFilters(next);
+          setPage(1);
+        }}
+        sort={sort}
+        sortOptions={[
+          { value: "newest", label: t("admin.sortNewest") },
+          { value: "storage_desc", label: t("admin.sortStorageDesc") },
+          { value: "tasks_desc", label: t("admin.sortTasksDesc") },
+          { value: "members_desc", label: t("admin.sortMembersDesc") },
+        ]}
+        onSortChange={(value) => {
+          setSort(value);
+          setPage(1);
+        }}
+        onReset={hasFilters && filtered.length > 0 ? resetFilters : undefined}
+      />
 
       <Table
         headers={[
@@ -228,27 +201,23 @@ export function TeamsView({
             <div className="space-y-2">
               <p>{t("admin.emptyFiltered")}</p>
               <Button variant="outline" size="sm" onClick={resetFilters}>
-                {t("admin.resetFilters")}
+                {t("common.resetFilters")}
               </Button>
             </div>
           ) : undefined
         }
         rows={pageRows.map((team) => ({
           key: team.id,
+          onClick: () => onSelect(team.id),
           cells: [
             <button
               type="button"
-              className="group flex w-full items-center gap-2.5 rounded-lg text-left font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring md:min-w-32"
-              onClick={() => onSelect(team.id)}
+              className="flex w-full items-center gap-2.5 rounded-lg text-left font-medium outline-hidden hover:text-primary focus-visible:text-primary md:min-w-32"
             >
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-soft text-primary">
                 <Building2 className="size-4" aria-hidden="true" />
               </span>
               <span className="truncate">{team.name}</span>
-              <ChevronRight
-                aria-hidden="true"
-                className="ml-auto size-4 shrink-0 text-muted-foreground opacity-50 transition-opacity group-hover:opacity-100"
-              />
             </button>,
             name(team.ownerId),
             team.memberIds.length + " / " + limit(team.memberLimit ?? settings.memberLimit),
@@ -261,6 +230,13 @@ export function TeamsView({
         }))}
       />
 
+      {(filtered.length !== teams.length || totalPages === 1) && (
+        <p role="status" className="px-1 text-right text-xs text-text-secondary tabular-nums">
+          {filtered.length === teams.length
+            ? t("admin.teamCount", { total: teams.length })
+            : t("admin.filteredCount", { filtered: filtered.length, total: teams.length })}
+        </p>
+      )}
       <PaginationBar
         page={safePage}
         pageSize={TEAMS_PAGE_SIZE}

@@ -20,7 +20,7 @@ import {
   Square,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
+import { SettingsCard } from "../SettingsCard";
 import { useI18n } from "@/lib/i18n";
 import { getSmartViewMeta } from "@/lib/taskMeta";
 import { cn } from "@/lib/utils";
@@ -161,11 +161,11 @@ export function WorkspacePrefsSection({
   const { locale, t } = useI18n();
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {/* Section Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold tracking-tight text-foreground">
+          <h2 className="text-lg font-semibold tracking-tight text-foreground">
             {t("settings.prefs.title")}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -182,7 +182,7 @@ export function WorkspacePrefsSection({
       </div>
 
       {/* Live Preview + Task Details Placement & Width */}
-      <div className="space-y-5">
+      <SettingsCard className="space-y-5">
         <div className="space-y-2">
           <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
             <span>{t("settings.prefs.previewLabel")}</span>
@@ -360,77 +360,74 @@ export function WorkspacePrefsSection({
         >
           {t("settings.placementScope")}
         </p>
-      </div>
-
-      <Separator />
-
+      </SettingsCard>
       {/* Task List Density */}
-      <fieldset className="space-y-3">
-        <legend className="text-sm font-semibold text-foreground">
-          {t("settings.listDensity")}
-        </legend>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {LIST_DENSITIES.map((option) => {
-            const selected = listDensity === option;
-            const label = t(`settings.density.${option}`);
-            const descId = `settings-density-desc-${option}`;
+      <SettingsCard>
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold text-foreground">
+            {t("settings.listDensity")}
+          </legend>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {LIST_DENSITIES.map((option) => {
+              const selected = listDensity === option;
+              const label = t(`settings.density.${option}`);
+              const descId = `settings-density-desc-${option}`;
 
-            return (
-              <label
-                key={option}
-                className={cn(
-                  "flex cursor-pointer flex-col gap-2.5 rounded-xl border p-3 transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
-                  selected
-                    ? "border-primary bg-brand-soft/75"
-                    : "border-border bg-card hover:border-input hover:bg-accent/50",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="task-list-density"
-                  value={option}
-                  checked={selected}
-                  aria-label={label}
-                  aria-describedby={descId}
-                  onChange={() => onChangeListDensity(option)}
-                  className="sr-only"
-                />
-                <DensityMiniPreview density={option} />
-                <div className="flex items-start justify-between gap-2 px-0.5">
-                  <div>
-                    <span className="block text-sm font-medium text-foreground">
-                      {label}
-                    </span>
+              return (
+                <label
+                  key={option}
+                  className={cn(
+                    "flex cursor-pointer flex-col gap-2.5 rounded-xl border p-3 transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
+                    selected
+                      ? "border-primary bg-brand-soft/75"
+                      : "border-border bg-card hover:border-input hover:bg-accent/50",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="task-list-density"
+                    value={option}
+                    checked={selected}
+                    aria-label={label}
+                    aria-describedby={descId}
+                    onChange={() => onChangeListDensity(option)}
+                    className="sr-only"
+                  />
+                  <DensityMiniPreview density={option} />
+                  <div className="flex items-start justify-between gap-2 px-0.5">
+                    <div>
+                      <span className="block text-sm font-medium text-foreground">
+                        {label}
+                      </span>
+                      <span
+                        id={descId}
+                        aria-hidden="true"
+                        className="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
+                      >
+                        {t(`settings.densityDesc.${option}`)}
+                      </span>
+                    </div>
                     <span
-                      id={descId}
                       aria-hidden="true"
-                      className="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
+                      className={cn(
+                        "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                        selected
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-input bg-background",
+                      )}
                     >
-                      {t(`settings.densityDesc.${option}`)}
+                      {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
                     </span>
                   </div>
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
-                      selected
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-input bg-background",
-                    )}
-                  >
-                    {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
-                  </span>
-                </div>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
-
-      <Separator />
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+      </SettingsCard>
 
       {/* Default Landing View */}
-      <div className="space-y-3">
+      <SettingsCard className="space-y-3">
         <fieldset
           aria-describedby="settings-default-view-hint"
           className="space-y-3"
@@ -501,7 +498,7 @@ export function WorkspacePrefsSection({
         >
           {t("settings.defaultViewHint")}
         </p>
-      </div>
+      </SettingsCard>
     </div>
   );
 }

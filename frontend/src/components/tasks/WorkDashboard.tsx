@@ -15,6 +15,8 @@ import { api } from "@/api/endpoints";
 import { getErrorMessage } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { MetricCard } from "@/components/MetricCard";
+import { createPortal } from "react-dom";
 import { formatDateTimeShort, isTaskOverdue, toDateInputValue } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
 import { getSmartViewMeta } from "@/lib/taskMeta";
@@ -40,6 +42,7 @@ type DashboardProps = {
   members: WorkspaceMemberDto[];
   projects: ProjectDto[];
   refreshSeq?: number;
+  refreshTarget?: HTMLElement | null;
   active?: boolean;
   onInitialLoad?: () => void;
   taskSync?: DashboardTaskSync;
@@ -76,6 +79,7 @@ function Overview({
   getNextReadOrder,
   reconcileFetchedItems,
   onSettledSync,
+  refreshTarget,
   onSelect,
 }: DashboardProps) {
   const { locale, t } = useI18n();
@@ -305,6 +309,22 @@ function Overview({
     </Card>;
   }
 
+  const refreshButton = (
+    <Button
+      variant="outline"
+      className="h-9 text-[13px] max-md:size-11 max-md:p-0"
+      aria-label={t("dashboard.refreshAria")}
+      aria-busy={refreshing}
+      title={t("dashboard.refreshAria")}
+      onClick={() => {
+        if (!refreshing) reload();
+      }}
+    >
+      <RefreshCw aria-hidden className={cn("size-4", refreshing && "motion-safe:animate-spin")} />
+      <span className="hidden md:inline">{t("common.refresh")}</span>
+    </Button>
+  );
+
   return <div className="space-y-4 text-sm" aria-busy={refreshing}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-3">
@@ -330,16 +350,7 @@ function Overview({
           {personal ? t("dashboard.personalScopeDesc") : t("dashboard.teamScopeDesc")}
         </p>
       </div>
-      <Button
-        variant="outline"
-        size="icon-sm"
-        aria-label={t("dashboard.refreshAria")}
-        onClick={() => {
-          if (!refreshing) reload();
-        }}
-      >
-        <RefreshCw aria-hidden className={cn("size-4", refreshing && "motion-safe:animate-spin")} />
-      </Button>
+      {refreshTarget ? createPortal(refreshButton, refreshTarget) : refreshButton}
     </div>
 
     {refreshError && (
@@ -362,26 +373,11 @@ function Overview({
       </div>
     )}
 
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {metrics.map(({ label, count, icon: Icon, iconClass, valueClass }) => (
-        <Card key={label} className="rounded-xl p-4 shadow-[var(--shadow-sm)]">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <dt className="text-xs font-medium text-text-secondary">{label}</dt>
-              <dd className={cn("mt-1.5 text-2xl font-semibold tracking-tight tabular-nums", valueClass)}>
-                {count}
-              </dd>
-            </div>
-            <span
-              aria-hidden="true"
-              className={cn("grid size-8 shrink-0 place-items-center rounded-lg", iconClass)}
-            >
-              <Icon className="size-4" />
-            </span>
-          </div>
-        </Card>
+    <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      {metrics.map(({ label, count, icon, iconClass, valueClass }) => (
+        <MetricCard key={label} label={label} value={count} icon={icon} iconClass={iconClass} valueClass={valueClass} />
       ))}
-    </dl>
+    </div>
 
     <Card className="min-w-0 space-y-3 rounded-xl p-4 shadow-[var(--shadow-sm)] sm:p-5">
       <div className="flex flex-wrap items-center gap-2">

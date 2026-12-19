@@ -149,7 +149,7 @@ function Discussion({ task, members }: DiscussionProps) {
           ))}
         </div>
         {mode && <select aria-label={zh ? "评论通知" : "Comment notifications"}
-          className="ml-auto h-8 max-w-full rounded-md border bg-background px-1 text-xs"
+          className="native-select ml-auto max-w-full"
           value={mode} disabled={sending || loading} onChange={event => changeMode(event.target.value as NotificationMode)}>
           <option value="auto">{zh ? "默认通知" : "Default"}</option>
           <option value="watch">{zh ? "关注全部评论" : "Watch comments"}</option>
@@ -182,7 +182,7 @@ function Discussion({ task, members }: DiscussionProps) {
               </Button>)}
           </div>}
           <div className="flex items-center justify-between gap-2">
-            <select className="h-8 min-w-0 max-w-48 rounded-md border bg-background px-2 text-xs" value=""
+            <select className="native-select max-w-48" value=""
               aria-label={zh ? "提及成员" : "Mention member"} onChange={event => mention(event.target.value)}>
               <option value="">{zh ? "@ 提及成员" : "@ Mention"}</option>
               {candidates.map(m => <option key={m.userId} value={m.userId}>{m.displayName} ({m.email})</option>)}

@@ -34,6 +34,17 @@ export function AppMain({ hidden, children }: { hidden?: boolean; children: Reac
 
 export const sidebarItemClass = "group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-text-secondary outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-[current=page]:bg-active-surface aria-[current=page]:font-medium aria-[current=page]:text-foreground";
 
+export const sidebarStyles = {
+  switcher: "flex min-w-0 flex-1 items-center justify-between gap-1 rounded-lg py-1.5 pr-1 pl-2 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50",
+  search: "h-8 bg-card text-xs font-normal hover:bg-accent",
+  shortcut: "rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground",
+  navigation: "min-h-0 flex-1 overflow-y-auto px-3 py-1",
+  group: "mt-2.5 space-y-0.5 border-t border-border/70 pt-2.5",
+  heading: "mb-1 px-2 text-[11px] font-medium tracking-wide text-muted-foreground",
+  footer: "border-t border-border px-3 py-2.5",
+  account: "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-sm text-foreground outline-none transition-colors hover:bg-accent focus-visible:bg-accent data-[state=open]:bg-accent max-lg:h-11",
+};
+
 export function AppSidebar({
   title, isCollapsedDesktop, isOpenMobile, onCloseMobile, mobileReturnFocusTo,
   onBeforeRestoreFocus, children,
@@ -153,7 +164,7 @@ export function AppSidebar({
   );
 }
 
-function toggleSidebar(change: () => void, next: "expand" | "collapse") {
+export function toggleSidebar(change: () => void, next: "expand" | "collapse") {
   change();
   requestAnimationFrame(() => {
     restoreFocusIfLost([() => document.querySelector<HTMLButtonElement>(`[data-sidebar-trigger="${next}"]`)]);
@@ -196,7 +207,7 @@ export function SidebarToggle({ isDesktop, onToggleCollapseDesktop, onCloseMobil
 }
 
 export function AppHeader({
-  title, description, count, projectColor, isCalendar, showMobileDescription,
+  title, description, count, projectColor, isCalendar, showMobileDescription, withFilters,
   sidebarCollapsedDesktop, onExpandDesktopSidebar, onOpenMobileSidebar,
   mobileMenuTriggerRef, expandSidebarTriggerRef, actions, children,
 }: {
@@ -206,6 +217,7 @@ export function AppHeader({
   projectColor?: string;
   isCalendar?: boolean;
   showMobileDescription?: boolean;
+  withFilters?: boolean;
   sidebarCollapsedDesktop: boolean;
   onExpandDesktopSidebar: () => void;
   onOpenMobileSidebar: () => void;
@@ -216,13 +228,17 @@ export function AppHeader({
 }) {
   const { t } = useI18n();
   return (
-    <header
-      data-glass-surface="header"
-      data-calendar-header={isCalendar || undefined}
-      className="max-h-[60dvh] shrink-0 overflow-y-auto border-b border-border bg-background/95 px-4 py-1.5 backdrop-blur-sm sm:px-6 md:min-h-[72px] md:py-3"
-    >
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-start md:gap-x-2">
-        <div className="flex min-w-0 items-center gap-2.5 md:items-start">
+    <header className="max-h-[60dvh] shrink-0 overflow-y-auto">
+      <div
+        data-glass-surface="header"
+        data-calendar-header={isCalendar || undefined}
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-b border-border px-4 backdrop-blur-sm max-[380px]:gap-x-1.5 max-[380px]:px-2 sm:px-6",
+          "min-h-16 bg-sidebar bg-linear-to-r from-primary/3 via-transparent to-info/3 py-[9px] md:min-h-[76px] md:py-[13px] dark:from-primary/10 dark:to-info/10 glass:bg-none",
+          withFilters && "md:grid-cols-[minmax(0,1fr)_auto_auto] md:gap-x-2",
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2.5 max-[380px]:gap-1.5 md:gap-3">
           <Button
             ref={mobileMenuTriggerRef}
             variant="outline"
@@ -246,7 +262,7 @@ export function AppHeader({
                   data-sidebar-trigger="expand"
                   onClick={() => toggleSidebar(onExpandDesktopSidebar, "collapse")}
                   aria-label={t("header.expandSidebar")}
-                  className="mt-0.5 hidden lg:inline-flex"
+                  className="hidden size-10 lg:inline-flex"
                 >
                   <PanelLeftOpen className="h-4 w-4" />
                 </Button>
@@ -256,22 +272,26 @@ export function AppHeader({
           )}
 
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <h1 title={title} className="truncate text-xl font-semibold tracking-tight text-foreground md:text-[22px] md:leading-7">
+            <div className={cn("flex items-center gap-x-2 gap-y-0.5", withFilters && "flex-wrap")}>
+              <h1 title={title} className="truncate text-[19px] font-bold tracking-tight text-foreground max-[380px]:text-[17px] md:text-[22px] md:leading-7">
                 {projectColor && (
                   <span className="mr-2 inline-block size-3 rounded-full align-middle" style={{ backgroundColor: projectColor }} />
                 )}
                 {title}
               </h1>
               {count != null && (
-                <Badge variant="brand" className="min-w-6 max-w-full justify-center text-xs whitespace-normal tabular-nums">
+                <Badge variant="brand" className={cn(
+                  "min-w-6 max-w-full justify-center text-xs whitespace-normal tabular-nums",
+                  !withFilters && "max-[380px]:sr-only",
+                )}>
                   {count}
                 </Badge>
               )}
             </div>
             <p
               className={cn(
-                "mt-0.5 truncate text-xs text-muted-foreground",
+                "truncate",
+                "mt-0.5 text-[13px] leading-[18px] text-text-secondary md:mt-[3px]",
                 !showMobileDescription && "max-md:sr-only",
               )}
             >

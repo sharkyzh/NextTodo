@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   Building2,
-  CheckCircle2,
   ClipboardCheck,
   Database,
   Download,
@@ -14,10 +12,11 @@ import {
   ListChecks,
   Loader2,
   Mail,
+  Menu,
   Palette,
+  PanelLeftOpen,
   RefreshCw,
   RotateCcw,
-  Send,
   ShieldAlert,
   Users,
   X,
@@ -25,20 +24,15 @@ import {
 import type { AdminActions, AdminSnapshot, UpdateUserPreferencesRequest } from "@contracts/api";
 import { ApiError, getErrorMessage, isAbortError } from "@/api/client";
 import { api } from "@/api/endpoints";
-import { AppHeader, AppMain, AppShell } from "@/components/AppShell";
+import { AppHeader, AppMain, AppShell, toggleSidebar } from "@/components/AppShell";
+import { settingsGridClass, settingsHeadingClass } from "@/components/settings/SettingsLayout";
 import { AppearanceSection } from "@/components/settings/sections/AppearanceSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { MetricCard } from "@/components/MetricCard";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { AdminFilters } from "./AdminListToolbar";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useI18n, type TranslateFn } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -46,7 +40,7 @@ import {
   AdminContext,
   ConfirmDialog,
   Details,
-  FilterToolbar,
+  MailTestForm,
   PaginationBar,
   SearchField,
   StatusBadge,
@@ -55,6 +49,7 @@ import {
   useAdmin,
   type AdminNavigateOptions,
 } from "./AdminControls";
+import { FilterToolbar } from "@/components/FilterToolbar";
 import { AdminNavigation, type AdminAccount, type Section } from "./AdminNavigation";
 import {
   buildLogsCsv,
@@ -97,6 +92,7 @@ export default function AdminPage({
   const { user } = account;
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const { t } = useI18n();
   const { pushToast } = useToast();
 
@@ -115,6 +111,7 @@ export default function AdminPage({
   const [loadBusy, setLoadBusy] = useState(true);
   const [mutationBusy, setMutationBusy] = useState(false);
   const mutationBusyRef = useRef(false);
+  const [testingMail, setTestingMail] = useState(false);
   const busy = loadBusy || mutationBusy;
   const [revision, setRevision] = useState(0);
   const [settingsResetVersion, setSettingsResetVersion] = useState(0);
@@ -192,6 +189,7 @@ export default function AdminPage({
       setPendingAction(null);
       setLoadBusy(false);
       mutationBusyRef.current = false;
+      setTestingMail(false);
       setMutationBusy(false);
       if (kind === "denied") {
         setDenied(true);
@@ -255,7 +253,7 @@ export default function AdminPage({
         setDenied(false);
         setError("");
         setReloadError("");
-        return true;
+        return fresh;
       } catch (err) {
         if (
           controller.signal.aborted ||
@@ -359,9 +357,10 @@ export default function AdminPage({
     async (to: string) => {
       const startedUserId = activeUserIdRef.current;
       const startedAccessEpoch = accessEpochRef.current;
-      if (!mountedRef.current || accessRevokedRef.current) {
+      if (testingMail || !mountedRef.current || accessRevokedRef.current) {
         return false;
       }
+      setTestingMail(true);
       try {
         await api.admin.testMail({ to });
         if (
@@ -418,9 +417,17 @@ export default function AdminPage({
           setBusyState: false,
         });
         return false;
+      } finally {
+        if (
+          mountedRef.current &&
+          activeUserIdRef.current === startedUserId &&
+          accessEpochRef.current === startedAccessEpoch
+        ) {
+          setTestingMail(false);
+        }
       }
     },
-    [invalidateAdminAccess, loadSnapshot, pushToast, t],
+    [invalidateAdminAccess, loadSnapshot, pushToast, t, testingMail],
   );
 
   async function save<K extends keyof AdminActions>(
@@ -478,7 +485,9 @@ export default function AdminPage({
         accessEpochRef.current === startedAccessEpoch &&
         activeUserIdRef.current === startedUserId
       ) {
-        pushToast({ title: t("admin.saved"), tone: "success" });
+        const allReviewed =
+          action === "review" && !reloaded.users.some((item) => item.status === "pending");
+        pushToast({ title: t(allReviewed ? "admin.reviewClear" : "admin.saved"), tone: "success" });
       }
       return true;
     } catch (err) {
@@ -539,8 +548,10 @@ export default function AdminPage({
         } else if (next === "users" || next === "teams") {
           setListSearchSeed((prev) => (prev?.section === next ? null : prev));
         }
-        if (options?.anchor) {
+        if (next === "settings" && options?.anchor) {
           setSettingsAnchor((prev) => ({ id: options.anchor ?? "", seq: prev.seq + 1 }));
+        } else if (next === "settings" && section !== "settings") {
+          setSettingsAnchor({ id: "", seq: 0 });
         }
         const sheetState =
           next === section &&
@@ -614,6 +625,115 @@ export default function AdminPage({
       ? data[section].length
       : undefined;
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const mobileMenuRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [section]);
+
+  const showSettings = section === "settings" && allowed && !!data && !!current;
+  const settingsTitle = (
+    <div className="flex min-w-0 flex-1 items-center gap-2 lg:px-2.5">
+      <Button
+        ref={mobileMenuRef}
+        variant="ghost"
+        size="icon"
+        data-viewport-only="mobile"
+        onClick={() => setMobileOpen(true)}
+        aria-label={t("header.openNavAria")}
+        className="size-11 lg:hidden"
+      >
+        <Menu className="size-4" />
+      </Button>
+      {collapsed && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          data-viewport-only="desktop"
+          data-sidebar-trigger="expand"
+          onClick={() => toggleSidebar(() => setCollapsed(false), "collapse")}
+          aria-label={t("header.expandSidebar")}
+          className="max-lg:hidden"
+        >
+          <PanelLeftOpen className="size-4" />
+        </Button>
+      )}
+      <h1 className="text-xl leading-tight font-semibold tracking-tight text-foreground">
+        {t("admin.settings")}
+      </h1>
+    </div>
+  );
+  const backLink = (
+    <Button
+      asChild
+      variant="ghost"
+      size="sm"
+      className={showSettings ? "h-11 px-2 lg:mt-1 lg:h-7" : "h-9 text-[13px] max-md:size-11 max-md:p-0"}
+    >
+      <a
+        href="/"
+        aria-label={t("admin.back")}
+        title={t("admin.back")}
+        onClick={(event) => {
+          if (!isUnmodifiedPrimaryClick(event)) return;
+          event.preventDefault();
+          guardAction(exitAdmin);
+        }}
+      >
+        <ArrowLeft className="size-3.5" />
+        <span className={showSettings ? undefined : "hidden md:inline"}>{t("admin.back")}</span>
+      </a>
+    </Button>
+  );
+  const actions = (
+    <div className={cn(
+      "ml-auto flex shrink-0 items-center md:gap-2",
+      showSettings ? "gap-1 md:row-span-2" : "gap-0.5 max-md:-mr-2",
+    )}>
+      <Dialog open={appearanceOpen} onOpenChange={setAppearanceOpen}>
+        <DialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn("max-md:size-11", !showSettings && "md:size-9")}
+            aria-label={t("settings.nav.appearance")}
+            title={t("settings.nav.appearance")}
+          >
+            <Palette className="size-4" />
+          </Button>
+        </DialogTrigger>
+        <DialogContent
+          showCloseButton
+          closeLabel={t("common.close")}
+          aria-describedby={undefined}
+          className="block max-h-[90dvh] max-w-3xl overflow-y-auto pr-10"
+        >
+          <DialogTitle className="sr-only">{t("settings.nav.appearance")}</DialogTitle>
+          <AppearanceSection
+            onChangeLocale={(locale) => onUpdatePreferences({ locale })}
+            onChangeThemeMode={(themeMode) => onUpdatePreferences({ themeMode })}
+            onChangeThemePalette={(themePalette) => onUpdatePreferences({ themePalette })}
+            onChangeLiquidGlass={(liquidGlassEnabled) =>
+              onUpdatePreferences({ liquidGlassEnabled })
+            }
+          />
+        </DialogContent>
+      </Dialog>
+      <Button
+        variant="outline"
+        disabled={busy}
+        title={t("common.refresh")}
+        aria-label={t("common.refresh")}
+        className={cn("max-md:size-11 max-md:p-0", !showSettings && "h-9 text-[13px]")}
+        onClick={() => guardAction(triggerManualReload)}
+      >
+        <RefreshCw className={busy ? "size-4 motion-safe:animate-spin" : "size-4"} />
+        <span className="hidden md:inline">{t("common.refresh")}</span>
+      </Button>
+      {!showSettings && backLink}
+    </div>
+  );
+
   return (
     <AppShell>
       <AdminNavigation
@@ -627,88 +747,19 @@ export default function AdminPage({
         isDirty={dirty}
         collapsed={collapsed}
         mobileOpen={mobileOpen}
+        mobileReturnFocusTo={() => mobileMenuRef.current}
         onCollapse={() => setCollapsed(true)}
         onCloseMobile={() => setMobileOpen(false)}
         onNavigate={navigate}
         onExitAdmin={exitAdmin}
+        onAppearance={() => {
+          setMobileOpen(false);
+          setAppearanceOpen(true);
+        }}
         onGuardAction={guardAction}
         onUpdatePreferences={onUpdatePreferences}
       />
       <AppMain>
-        <AppHeader
-          title={t(`admin.${section}`)}
-          count={count}
-          showMobileDescription={section === "overview"}
-          description={
-            <>
-              {current?.role === "auditor" && `${t("admin.readOnly")} · `}
-              {t(`admin.${section}Description`)}
-            </>
-          }
-          sidebarCollapsedDesktop={collapsed}
-          onExpandDesktopSidebar={() => setCollapsed(false)}
-          onOpenMobileSidebar={() => setMobileOpen(true)}
-          actions={
-            <div className="flex items-center gap-1 md:col-span-2 md:gap-2">
-              <Dialog>
-                <DialogTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="max-md:size-11"
-                    aria-label={t("settings.nav.appearance")}
-                    title={t("settings.nav.appearance")}
-                  >
-                    <Palette className="size-4" />
-                  </Button>
-                </DialogTrigger>
-                <DialogContent
-                  showCloseButton
-                  closeLabel={t("common.close")}
-                  aria-describedby={undefined}
-                  className="block max-h-[90dvh] max-w-3xl overflow-y-auto pr-10"
-                >
-                  <DialogTitle className="sr-only">{t("settings.nav.appearance")}</DialogTitle>
-                  <AppearanceSection
-                    onChangeLocale={(locale) => onUpdatePreferences({ locale })}
-                    onChangeThemeMode={(themeMode) => onUpdatePreferences({ themeMode })}
-                    onChangeThemePalette={(themePalette) => onUpdatePreferences({ themePalette })}
-                    onChangeLiquidGlass={(liquidGlassEnabled) =>
-                      onUpdatePreferences({ liquidGlassEnabled })
-                    }
-                  />
-                </DialogContent>
-              </Dialog>
-              <Button
-                variant="outline"
-                disabled={busy}
-                title={t("admin.refresh")}
-                aria-label={t("admin.refresh")}
-                className="max-md:size-11 max-md:p-0"
-                onClick={() => guardAction(triggerManualReload)}
-              >
-                <RefreshCw className={busy ? "size-4 motion-safe:animate-spin" : "size-4"} />
-                <span className="hidden md:inline">{t("admin.refresh")}</span>
-              </Button>
-              <Button asChild variant="glass" className="max-md:size-11 max-md:p-0">
-                <a
-                  href="/"
-                  aria-label={t("admin.back")}
-                  title={t("admin.back")}
-                  onClick={(event) => {
-                    if (!isUnmodifiedPrimaryClick(event)) return;
-                    event.preventDefault();
-                    guardAction(exitAdmin);
-                  }}
-                >
-                  <ArrowLeft className="size-4" />
-                  <span className="hidden md:inline">{t("admin.back")}</span>
-                </a>
-              </Button>
-            </div>
-          }
-        />
-
         {allowed && data?.settings.maintenance && (
           <div
             role="status"
@@ -731,41 +782,69 @@ export default function AdminPage({
           </div>
         )}
 
+        {reloadError && data && (
+          <div
+            role="alert"
+            data-glass-surface="admin-warning-banner"
+            className="mx-4 mt-3 flex shrink-0 flex-wrap sm:mx-6 items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground"
+          >
+            <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden="true" />
+            <span className="min-w-0 flex-1">{reloadError}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => guardAction(triggerManualReload)}
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              {t("common.refresh")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("common.dismissNotification")}
+              onClick={() => setReloadError("")}
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
+        )}
+
+        {!showSettings && (
+          <AppHeader
+            title={t(`admin.${section}`)}
+            count={count}
+            description={
+              <>
+                {current?.role === "auditor" && `${t("admin.readOnly")} · `}
+                {t(`admin.${section}Description`)}
+              </>
+            }
+            showMobileDescription={current?.role === "auditor"}
+            sidebarCollapsedDesktop={collapsed}
+            mobileMenuTriggerRef={mobileMenuRef}
+            onExpandDesktopSidebar={() => setCollapsed(false)}
+            onOpenMobileSidebar={() => setMobileOpen(true)}
+            actions={actions}
+          />
+        )}
+
         <div
-          key={section}
+          ref={scrollRef}
           data-admin-scroll={section}
-          className={cn(
-            "flex-1 overflow-y-auto px-4 pb-4 [scrollbar-gutter:stable] sm:px-6 md:pb-6",
-            section === "settings" ? "relative" : "pt-4 md:pt-6",
-          )}
+          className={showSettings
+            ? "flex min-h-0 flex-1 flex-col"
+            : "flex-1 overflow-y-auto px-4 pt-3 pb-4 [scrollbar-gutter:stable] sm:px-6 md:pt-5 md:pb-6"}
         >
-          <div className="mx-auto max-w-6xl">
-            {reloadError && data && (
-              <div
-                role="alert"
-                data-glass-surface="admin-warning-banner"
-                className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground"
-              >
-                <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden="true" />
-                <span className="min-w-0 flex-1">{reloadError}</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => guardAction(triggerManualReload)}
-                >
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
-                  {t("admin.refresh")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t("common.dismissNotification")}
-                  onClick={() => setReloadError("")}
-                >
-                  <X className="size-3.5" />
-                </Button>
-              </div>
+          <div className={showSettings ? settingsGridClass : cn(
+            "mx-auto w-full",
+            section === "diagnostics" ? "max-w-4xl" : section === "updates" ? "max-w-3xl" : "max-w-6xl",
+          )}>
+            {showSettings && (
+              <header className={settingsHeadingClass}>
+                {settingsTitle}
+                {backLink}
+              </header>
             )}
 
             {denied ? (
@@ -811,7 +890,7 @@ export default function AdminPage({
               <AdminDeniedCard onExitAdmin={exitAdmin} />
             ) : (
               <AdminContext.Provider
-                key={current.role}
+                key={`${section}-${current.role}`}
                 value={{
                   data,
                   current,
@@ -820,6 +899,7 @@ export default function AdminPage({
                   busy,
                   save,
                   reload,
+                  testingMail,
                   testMail,
                   navigate: (next, id, options) => navigate(next, id, options),
                 }}
@@ -850,6 +930,7 @@ export default function AdminPage({
                 )}
                 {section === "settings" && (
                   <AdminSettings
+                    actions={actions}
                     resetVersion={revision + settingsResetVersion}
                     onDirty={handleSetDirty}
                     scrollToAnchor={settingsAnchor}
@@ -1012,167 +1093,71 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
 
   return (
     <div className="space-y-5">
-      <button
-        type="button"
-        onClick={review}
-        data-glass-surface={pending > 0 ? "admin-warning-banner" : "admin-banner"}
-        className={cn(
-          "flex w-full items-center gap-3 rounded-xl border px-4 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2",
-          pending > 0
-            ? "border-warning/45 bg-warning/10 py-3 text-foreground hover:border-warning/75"
-            : "border-border bg-card/70 py-2 text-text-secondary hover:border-input hover:text-foreground",
-        )}
-      >
-        {pending > 0 ? (
+      {pending > 0 && (
+        <button
+          type="button"
+          onClick={review}
+          data-glass-surface="admin-warning-banner"
+          className="flex w-full items-center gap-3 rounded-xl border border-warning/45 bg-warning/10 px-4 py-3 text-left text-sm text-foreground outline-none transition-colors hover:border-warning/75 focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
+        >
           <ClipboardCheck className="size-5 shrink-0 text-warning" aria-hidden="true" />
-        ) : (
-          <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden="true" />
-        )}
-        <span className={cn(pending > 0 ? "font-medium" : "text-xs font-medium")}>
-          {pending ? t("admin.reviewCount", { count: pending }) : t("admin.reviewClear")}
-        </span>
-        <span className={cn("ml-auto text-xs font-medium", pending > 0 ? "text-warning-text" : "text-primary")}>
-          {t("admin.view")}
-        </span>
-        <ArrowRight
-          className={cn("size-4 shrink-0", pending > 0 ? "text-warning-text" : "text-primary")}
-          aria-hidden="true"
-        />
-      </button>
+          <span className="font-medium">{t("admin.reviewCount", { count: pending })}</span>
+          <span className="ml-auto text-xs font-medium text-warning-text">{t("admin.view")}</span>
+          <ArrowRight className="size-4 shrink-0 text-warning-text" aria-hidden="true" />
+        </button>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <button
-          type="button"
+        <MetricCard
+          icon={Users}
+          iconClass="bg-brand-soft text-primary"
+          label={t("admin.kpiActiveUsers")}
+          value={activeUsersCount.toLocaleString()}
+          detail={t("admin.kpiUsersBreakdown", {
+            total: users.length, pending, disabled: disabledUsersCount, rejected: rejectedUsersCount,
+          })}
           onClick={() => navigate("users")}
-          className="group rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
-        >
-          <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors group-hover:border-primary/40">
-            <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-              <div className="flex items-center gap-2">
-                <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-primary">
-                  <Users className="size-3.5" />
-                </span>
-                <span className="font-medium">{t("admin.kpiActiveUsers")}</span>
-              </div>
-              <ArrowUpRight
-                className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
-                aria-hidden="true"
-              />
-            </div>
-            <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
-              {activeUsersCount.toLocaleString()}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-              {t("admin.kpiUsersBreakdown", {
-                total: users.length,
-                pending,
-                disabled: disabledUsersCount,
-                rejected: rejectedUsersCount,
-              })}
-            </p>
-          </Card>
-        </button>
-
-        <button
-          type="button"
+        />
+        <MetricCard
+          icon={Building2}
+          iconClass="bg-brand-soft text-primary"
+          label={t("admin.kpiActiveTeams")}
+          value={activeTeamsCount.toLocaleString()}
+          detail={t("admin.kpiTeamsBreakdown", { total: teams.length, disabled: disabledTeamsCount })}
           onClick={() => navigate("teams")}
-          className="group rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
-        >
-          <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors group-hover:border-primary/40">
-            <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-              <div className="flex items-center gap-2">
-                <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-primary">
-                  <Building2 className="size-3.5" />
-                </span>
-                <span className="font-medium">{t("admin.kpiActiveTeams")}</span>
-              </div>
-              <ArrowUpRight
-                className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
-                aria-hidden="true"
-              />
-            </div>
-            <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
-              {activeTeamsCount.toLocaleString()}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-              {t("admin.kpiTeamsBreakdown", {
-                total: teams.length,
-                disabled: disabledTeamsCount,
-              })}
-            </p>
-          </Card>
-        </button>
-
-        <Card
-          data-glass-surface="admin-task-count"
-          className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors hover:border-primary/40"
-        >
-          <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-            <div className="flex items-center gap-2">
-              <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-lg bg-info-soft text-info-text">
-                <ListChecks className="size-3.5" />
-              </span>
-              <span className="font-medium">{t("admin.kpiTotalTasks")}</span>
-            </div>
-          </div>
-          <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
-            {totalTasks.toLocaleString()}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-            {t("admin.kpiTasks30d", { count: tasks30d })}
-          </p>
-        </Card>
-
-        <button
-          type="button"
-          onClick={() => navigate("diagnostics")}
-          className="group rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
-        >
-          <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors group-hover:border-primary/40">
-            <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
-              <div className="flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "grid size-7 shrink-0 place-items-center rounded-lg",
-                    diagnostics.healthy
-                      ? "bg-success-soft text-success-text"
-                      : "bg-destructive-soft text-danger-text",
-                  )}
-                >
-                  <Activity className="size-3.5" />
-                </span>
-                <span className="font-medium">{t("admin.health")}</span>
-              </div>
-              <ArrowUpRight
-                className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
-                aria-hidden="true"
-              />
-            </div>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <span
-                className={cn(
-                  "text-xl font-semibold tracking-tight",
-                  diagnostics.healthy ? "text-foreground" : "text-danger-text",
-                )}
-              >
+        />
+        <MetricCard
+          surface="admin-task-count"
+          icon={ListChecks}
+          iconClass="bg-info-soft text-info-text"
+          label={t("admin.kpiTotalTasks")}
+          value={totalTasks.toLocaleString()}
+          detail={t("admin.kpiTasks30d", { count: tasks30d })}
+        />
+        <MetricCard
+          icon={Activity}
+          iconClass={diagnostics.healthy ? "bg-success-soft text-success-text" : "bg-destructive-soft text-danger-text"}
+          label={t("admin.health")}
+          valueClass="flex flex-wrap items-center gap-2 text-xl"
+          value={
+            <>
+              <span className={diagnostics.healthy ? "text-foreground" : "text-danger-text"}>
                 {t(diagnostics.healthy ? "admin.healthy" : "admin.unhealthy")}
               </span>
-              {settings.maintenance && (
-                <StatusBadge tone="warning">{t("admin.maintenance")}</StatusBadge>
-              )}
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t("admin.mail")} · {t(diagnostics.mailConfigured ? "admin.ready" : "admin.notReady")}
-            </p>
-          </Card>
-        </button>
+              {settings.maintenance && <StatusBadge tone="warning">{t("admin.maintenance")}</StatusBadge>}
+            </>
+          }
+          detail={<>{t("admin.mail")} · {t(diagnostics.mailConfigured ? "admin.ready" : "admin.notReady")}</>}
+          onClick={() => navigate("diagnostics")}
+        />
       </div>
 
       <Card className="space-y-5 rounded-xl p-4 shadow-[var(--shadow-sm)] sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <Activity className="size-4 text-primary" aria-hidden="true" />
+            <span aria-hidden="true" className="grid size-7 place-items-center rounded-lg bg-brand-soft text-primary">
+              <Activity className="size-3.5" />
+            </span>
             {t("admin.trend")}
           </h2>
           <div
@@ -1413,39 +1398,11 @@ function formatUptime(seconds: number, t: TranslateFn): string {
 function Diagnostics({ fetchedAt }: { fetchedAt: string }) {
   const {
     data: { diagnostics: system, settings },
-    current,
     root,
-    busy,
-    testMail,
+    navigate,
     t,
     date,
   } = useAdmin();
-  const [recipient, setRecipient] = useState(() =>
-    current.email.includes("@") ? current.email : "",
-  );
-  const [sending, setSending] = useState(false);
-  const diagMountedRef = useRef(true);
-
-  useEffect(() => {
-    diagMountedRef.current = true;
-    return () => {
-      diagMountedRef.current = false;
-    };
-  }, []);
-
-  async function handleTestMail(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const to = recipient.trim();
-    if (!to || sending || busy) return;
-    setSending(true);
-    try {
-      await testMail(to);
-    } finally {
-      if (diagMountedRef.current) {
-        setSending(false);
-      }
-    }
-  }
 
   const walBytes = system.databaseWalBytes ?? 0;
 
@@ -1511,34 +1468,16 @@ function Diagnostics({ fetchedAt }: { fetchedAt: string }) {
         </div>
 
         {!system.mailConfigured ? (
-          <p className="text-xs text-text-secondary">{t("admin.mailConfigHint")}</p>
-        ) : root ? (
-          <form onSubmit={handleTestMail} className="space-y-3">
-            <div>
-              <h3 className="text-sm font-medium text-foreground">{t("admin.testMailTitle")}</h3>
-              <p className="mt-0.5 text-xs text-text-secondary">{t("admin.testMailDesc")}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                type="email"
-                required
-                value={recipient}
-                onChange={(event) => setRecipient(event.target.value)}
-                aria-label={t("admin.testMailRecipient")}
-                placeholder={t("admin.testMailPlaceholder")}
-                disabled={sending || busy}
-                className="min-w-0 flex-1 bg-background sm:max-w-sm"
-              />
-              <Button type="submit" disabled={sending || busy || !recipient.trim()}>
-                {sending ? (
-                  <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
-                ) : (
-                  <Send className="size-3.5" aria-hidden="true" />
-                )}
-                {t(sending ? "admin.testMailSending" : "admin.testMailSend")}
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary">
+            {t("admin.mailConfigHint")}
+            {root && (
+              <Button variant="link" className="px-0" onClick={() => navigate("settings", "", { anchor: "smtp" })}>
+                {t("admin.configureSmtp")}
               </Button>
-            </div>
-          </form>
+            )}
+          </div>
+        ) : root ? (
+          <MailTestForm />
         ) : (
           <p className="text-xs text-text-secondary">{t("admin.readOnly")}</p>
         )}
@@ -1710,48 +1649,35 @@ function ActivityLog({
             ariaLabel={t("admin.searchLogs")}
             className="min-w-[200px]"
           />
-          <Select
-            value={category}
-            onValueChange={(value) => {
-              setCategory(value as typeof category);
+          <AdminFilters<{ category: typeof category; actor: string }>
+            filters={{ category, actor }}
+            empty={{ category: "all", actor: "all" }}
+            fields={[
+              {
+                key: "category",
+                label: t("admin.logCategoryFilter"),
+                all: t("admin.allCategories"),
+                options: (["settings", "review", "user", "team", "mail"] as const).map((value) => ({
+                  value, label: t(`admin.logCategory.${value}`),
+                })),
+              },
+              {
+                key: "actor",
+                label: t("admin.logActorFilter"),
+                all: t("admin.allActors"),
+                options: actors.map((item) => ({ value: item.id, label: item.label })),
+              },
+            ]}
+            onChange={(next) => {
+              setCategory(next.category);
+              setActor(next.actor);
               setPage(1);
             }}
-          >
-            <SelectTrigger aria-label={t("admin.logCategoryFilter")} className="h-9 w-36 bg-card max-md:h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("admin.all")}</SelectItem>
-              {(["settings", "review", "user", "team", "mail"] as const).map((cat) => (
-                <SelectItem key={cat} value={cat}>
-                  {t(`admin.logCategory.${cat}`)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={actor}
-            onValueChange={(value) => {
-              setActor(value);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label={t("admin.logActorFilter")} className="h-9 w-40 bg-card max-md:h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("admin.all")}</SelectItem>
-              {actors.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
           {hasFilters && (
             <Button variant="ghost" size="sm" onClick={resetFilters}>
               <RotateCcw className="size-3.5" aria-hidden="true" />
-              {t("admin.resetFilters")}
+              {t("common.resetFilters")}
             </Button>
           )}
           <div className="ml-auto flex items-center gap-1.5">
@@ -1805,7 +1731,7 @@ function ActivityLog({
             <div className="space-y-2">
               <p>{t("admin.emptyFiltered")}</p>
               <Button variant="outline" size="sm" onClick={resetFilters}>
-                {t("admin.resetFilters")}
+                {t("common.resetFilters")}
               </Button>
             </div>
           ) : undefined

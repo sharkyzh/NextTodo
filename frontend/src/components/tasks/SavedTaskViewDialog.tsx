@@ -72,7 +72,7 @@ export function SavedTaskViewDialog({ initialName, initialStorage, onSave, onDel
             </div>
             <label className="grid gap-2 text-sm">
               {locale === "zh-CN" ? "可见范围" : "Visibility"}
-              <select className="h-9 rounded-md border bg-background px-2" value={storage}
+              <select className="native-select" value={storage}
                 onChange={e => setStorage(e.target.value as ViewStorage)}>
                 {initialStorage === "browser" && <option value="browser">{locale === "zh-CN" ? "仅此浏览器" : "This browser"}</option>}
                 <option value="account">{locale === "zh-CN" ? "个人账号 · 多端同步" : "My account"}</option>

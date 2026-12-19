@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type Rea
 import { resolveFocusTarget } from "@/lib/focusRestore";
 import type { AdminActions, AdminSnapshot, AdminTeam, AdminUser } from "@contracts/api";
 import { useI18n } from "@/lib/i18n";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Inbox, Loader2, Search, Send, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   AlertDialog,
@@ -41,6 +41,7 @@ interface AdminContextValue {
     options?: { onCommitted?: () => void },
   ) => Promise<boolean>;
   reload: () => Promise<void>;
+  testingMail: boolean;
   testMail: (to: string) => Promise<boolean>;
   navigate: (section: Section, id?: string, options?: AdminNavigateOptions) => void;
 }
@@ -111,26 +112,6 @@ export function Details({ items }: { items: [string, ReactNode][] }) {
   );
 }
 
-export function FilterToolbar({
-  children,
-  className,
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      data-glass-surface="admin-toolbar"
-      className={cn(
-        "space-y-2.5 rounded-xl border border-border bg-card/85 p-3 shadow-[var(--shadow-sm)]",
-        className,
-      )}
-    >
-      {children}
-    </div>
-  );
-}
-
 export interface TableHeaderConfig {
   label: string;
   align?: "left" | "right";
@@ -148,7 +129,7 @@ export function Table({
   empty,
 }: {
   headers: (string | TableHeaderConfig)[];
-  rows: { key: string | number; cells: ReactNode[]; selected?: boolean }[];
+  rows: { key: string | number; cells: ReactNode[]; selected?: boolean; onClick?: () => void }[];
   empty?: ReactNode;
 }) {
   const { t } = useAdmin();
@@ -214,17 +195,26 @@ export function Table({
             <tr className={stack ? "max-md:block" : undefined}>
               <td
                 colSpan={normalized.length}
-                className="px-4 py-10 text-center text-muted-foreground max-md:block"
+                className="max-md:block"
               >
-                {empty ?? t("admin.none")}
+                <div className="list-empty">
+                  <div aria-hidden="true" className="list-empty-icon"><Inbox className="size-5" /></div>
+                  {empty ?? t("admin.none")}
+                </div>
               </td>
             </tr>
           )}
           {rows.map((row) => (
             <tr
               key={row.key}
+              onClick={row.onClick && ((event) => {
+                // Keep the detail button as the focus target when the sheet closes.
+                event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
+                row.onClick?.();
+              })}
               className={cn(
                 "transition-colors hover:bg-accent/50 focus-within:bg-accent/50",
+                row.onClick && "cursor-pointer",
                 stack && "max-md:grid max-md:grid-cols-2 max-md:gap-3 max-md:p-4",
                 row.selected && "bg-brand-soft",
               )}
@@ -335,6 +325,81 @@ export function StatusBadge({
   );
 }
 
+export function MailTestForm({ unsaved = false }: { unsaved?: boolean }) {
+  const { current, root, busy, testingMail, testMail, data: { diagnostics, smtp }, t } = useAdmin();
+  const [recipient, setRecipient] = useState(() => current.email.includes("@") ? current.email : "");
+  const [result, setResult] = useState<boolean | null>(null);
+  const configVersion = useRef(0);
+  const recipientId = useId();
+  const disabled = unsaved || busy || testingMail;
+
+  useEffect(() => {
+    setResult(null);
+    return () => {
+      configVersion.current += 1;
+    };
+  }, [unsaved, smtp.host, smtp.port, smtp.from, smtp.user, smtp.passwordConfigured]);
+
+  if (!root || !diagnostics.mailConfigured) return null;
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const to = recipient.trim();
+        if (!to || disabled) return;
+        const version = configVersion.current;
+        setResult(null);
+        const sent = await testMail(to);
+        if (version === configVersion.current) setResult(sent);
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-medium text-foreground">{t("admin.testMailTitle")}</h3>
+        <span role="status">
+          {result !== null && !unsaved && (
+            <StatusBadge tone={result ? "success" : "danger"}>
+              {t(result ? "admin.testMailSuccess" : "admin.testMailFailed")}
+            </StatusBadge>
+          )}
+        </span>
+      </div>
+      <p className="text-xs leading-relaxed text-text-secondary">
+        {t(unsaved ? "admin.testMailSaveFirst" : "admin.testMailDesc")}
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-0 flex-1 basis-56 space-y-1.5 sm:max-w-sm">
+          <label htmlFor={recipientId} className="text-sm text-text-secondary">
+            {t("admin.testMailRecipient")}
+          </label>
+          <Input
+            id={recipientId}
+            type="email"
+            required
+            maxLength={254}
+            value={recipient}
+            onChange={(event) => {
+              setResult(null);
+              setRecipient(event.target.value);
+            }}
+            placeholder={t("admin.testMailPlaceholder")}
+            disabled={disabled}
+            className="bg-background"
+          />
+        </div>
+        <Button type="submit" size="md" variant="outline" disabled={disabled || !recipient.trim()}>
+          {testingMail ? (
+            <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+          ) : (
+            <Send className="size-4" aria-hidden="true" />
+          )}
+          {t(testingMail ? "admin.testMailSending" : "admin.testMailSend")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 export function SearchField({
   value,
   onChange,
@@ -358,7 +423,7 @@ export function SearchField({
       />
       <Input
         type="search"
-        className={cn("bg-card pl-9 max-md:h-11", value && "pr-8")}
+        className={cn("h-9 bg-card pl-9 shadow-none max-lg:h-11", value && "pr-8")}
         aria-label={label}
         placeholder={placeholder ?? t("admin.search")}
         value={value}

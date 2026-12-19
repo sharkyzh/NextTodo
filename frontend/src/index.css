@@ -364,6 +364,59 @@
     border-color: var(--border);
   }
 
+  input[type="checkbox"] {
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+    accent-color: var(--primary);
+  }
+
+  @media screen and (forced-colors: none) {
+    input[type="checkbox"] {
+      appearance: none;
+      display: inline-grid;
+      place-content: center;
+      border: 1px solid var(--task-check);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+    }
+
+    input[type="checkbox"]:enabled:hover {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
+    }
+
+    input[type="checkbox"]:is(:checked, :indeterminate) {
+      border-color: var(--primary);
+      background-color: var(--primary);
+    }
+
+    .dark input[type="checkbox"]:is(:checked, :indeterminate) {
+      background-color: color-mix(in srgb, var(--primary) 65%, black);
+    }
+
+    input[type="checkbox"]:checked:not(:indeterminate)::before {
+      content: "";
+      width: 0.375rem;
+      height: 0.625rem;
+      border: solid white;
+      border-width: 0 2px 2px 0;
+      transform: translateY(-1px) rotate(45deg);
+    }
+
+    input[type="checkbox"]:indeterminate::before {
+      content: "";
+      width: 0.625rem;
+      height: 2px;
+      background-color: white;
+    }
+
+    input[type="checkbox"]:disabled {
+      cursor: not-allowed;
+      opacity: 0.5;
+    }
+  }
+
   html,
   body,
   #root {
@@ -384,6 +437,37 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.native-select {
+  @apply h-9 min-w-0 rounded-lg border border-border bg-card px-2.5 text-xs text-foreground transition-colors outline-none hover:border-input disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.native-select:focus-visible,
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.list-empty {
+  @apply flex flex-col items-center justify-center px-4 py-12 text-center text-sm text-muted-foreground;
+}
+
+.list-empty-icon {
+  @apply mb-3 grid size-10 place-items-center rounded-xl bg-accent text-muted-foreground;
+}
+
+.list-empty [data-slot="button"],
+[data-glass-surface="filter-toolbar"] [data-slot="button"]:not([data-size="icon"]) {
+  min-height: 2.25rem;
+}
+
+@media (max-width: 63.999rem), (pointer: coarse) {
+  .native-select,
+  .list-empty [data-slot="button"],
+  [data-glass-surface="filter-toolbar"] [data-slot="button"] {
+    min-height: 2.75rem;
+  }
 }
 
 .task-list-width {
@@ -445,13 +529,35 @@
   font-weight: 600;
 }
 
-.underline-tabs > button:is([aria-checked="true"], [data-state="active"])::after {
+.underline-tabs:not(.review-tabs) > button:is([aria-checked="true"], [data-state="active"])::after,
+.review-tabs::after {
   content: "";
   position: absolute;
   inset: auto 0.5rem 0;
   height: 2px;
   border-radius: 1px;
   background: currentColor;
+}
+
+.review-tabs {
+  position: relative;
+}
+
+.review-tabs::after {
+  right: auto;
+  width: calc(var(--review-tab-width) - 1rem);
+  background: var(--primary);
+  pointer-events: none;
+  transform: translateX(var(--review-tab-x));
+  transition-property: transform, width;
+  transition-duration: 220ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-tabs::after {
+    transition-property: none;
+  }
 }
 
 :is([data-glass-surface="segmented"], [data-glass-surface="admin-pill-bar"], .underline-tabs) > button:focus-visible {
@@ -467,8 +573,8 @@
 }
 
 @media (min-width: 48rem) {
-  [data-glass-surface="header"] :is([data-slot="select-trigger"], [data-glass-surface="segmented"]) {
-    height: 2rem;
+  [data-glass-surface="header"] [data-glass-surface="segmented"] {
+    height: 2.25rem;
   }
 
   [data-glass-surface="header"] [data-glass-surface="segmented"] button {
@@ -476,11 +582,11 @@
   }
 }
 
-[data-glass-surface="header"] [data-slot="select-trigger"]:not(:focus-visible) {
+[data-glass-surface="filter-toolbar"] [data-slot="select-trigger"]:not(:focus-visible) {
   box-shadow: none;
 }
 
-[data-glass-surface="header"] [data-filter-active] {
+[data-filter-active] {
   border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
   color: var(--primary);
   background-color: var(--bg-active);
@@ -496,13 +602,13 @@
   }
 }
 
-.task-inspector-body [data-glass-surface="inspector-well"] :is([data-slot="select-trigger"], [aria-haspopup="dialog"], input) {
+.task-inspector-body [data-glass-surface="inspector-well"] :is([data-slot="select-trigger"], [aria-haspopup="dialog"], input:not([type="checkbox"])) {
   min-height: 2.25rem;
 }
 
 @media (max-width: 47.999rem), (pointer: coarse) {
-  .task-inspector-body [data-glass-surface="inspector-well"] :is([data-slot="select-trigger"], [aria-haspopup="dialog"], input),
-  .task-inspector-body form :is(input, button) {
+  .task-inspector-body [data-glass-surface="inspector-well"] :is([data-slot="select-trigger"], [aria-haspopup="dialog"], input:not([type="checkbox"])),
+  .task-inspector-body form :is(input:where(:not([type="checkbox"])), button) {
     min-height: 2.75rem;
   }
 

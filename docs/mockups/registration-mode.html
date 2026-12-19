@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NextTodo · 注册模式样式对比</title>
+  <style>
+    :root {
+      --paper: #f3f5fa;
+      --surface: #fff;
+      --ink: #182237;
+      --secondary: #46546c;
+      --muted: #606d84;
+      --line: #dce2ed;
+      --track: #eff2f7;
+      --raised: #fff;
+      --accent: #4f46e5;
+      --fill: #5147e7;
+      --tint: #f1f1ff;
+      --selected: #7168ed;
+      --shadow: 0 1px 2px #1527530a, 0 4px 14px #15275305;
+    }
+    :root.dark {
+      color-scheme: dark;
+      --paper: #10141f;
+      --surface: #1a2030;
+      --ink: #f1f4ff;
+      --secondary: #c3cbe0;
+      --muted: #a7b2c9;
+      --line: #333e56;
+      --track: #111727;
+      --raised: #303951;
+      --accent: #afaaff;
+      --fill: #6053e7;
+      --tint: #2b2c50;
+      --selected: #968fff;
+      --shadow: 0 3px 10px #0001;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    main { width: min(583px, 100% - 32px); margin: 0 auto; padding: 32px 0 40px; }
+    header, h2, button, .choice, .hint, .brand { display: flex; align-items: center; }
+    header { justify-content: space-between; margin-bottom: 12px; }
+    .brand { gap: 8px; font-size: 17px; font-weight: 700; letter-spacing: -.3px; }
+    .logo { width: 25px; height: 25px; color: white; background: var(--fill); border-radius: 8px; }
+    .brand span { font-weight: 500; font-size: 14px; color: var(--secondary); }
+    .brand span::before { content: "/"; margin: 0 12px 0 4px; color: var(--muted); }
+    button {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--secondary);
+      font: inherit;
+      font-size: 13px;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+    }
+    button:hover { color: var(--accent); }
+    .dark .moon, :root:not(.dark) .sun { display: none; }
+    h2 { font-size: 14px; font-weight: 600; gap: 9px; margin: 23px 0 10px 1px; }
+    h2 b { color: var(--accent); font: bold 14px/1.5 Consolas, monospace; }
+    h2 small { color: var(--accent); font-weight: 500; background: var(--tint); padding: 1px 7px; border-radius: 6px; }
+    .panel {
+      padding: 22px 24px;
+      background: var(--surface);
+      border-radius: 15px;
+      box-shadow: var(--shadow);
+    }
+    h3 { font-size: 15px; margin: 0 0 12px; font-weight: 600; }
+    .options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .bar {
+      position: relative;
+      border-radius: 11px;
+      background: var(--track);
+      padding: 4px;
+    }
+    .bar::before {
+      content: "";
+      position: absolute;
+      inset: 4px auto 4px 4px;
+      width: calc((100% - 8px) / 3);
+      background: var(--raised);
+      border-radius: 8px;
+      box-shadow: 0 1px 3px #1324491a, 0 2px 5px #1324490a;
+      transform: translateX(var(--offset, 0%));
+      transition: transform .18s ease-out;
+    }
+    .solid::before { background: var(--fill); box-shadow: 0 2px 5px #3824bb26; }
+    label { cursor: pointer; position: relative; }
+    input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    button:focus-visible, input:focus-visible + .choice { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .choice {
+      gap: 8px;
+      border-radius: 8px;
+      justify-content: center;
+      min-height: 38px;
+      color: var(--secondary);
+      transition: color .15s, background-color .15s;
+    }
+    @media (hover: hover) {
+      input:not(:checked) + .choice:hover { color: var(--ink); background: #8290aa16; }
+    }
+    input:checked + .choice { color: var(--accent); font-weight: 600; }
+    .solid input:checked + .choice { color: white; }
+    .hint { margin: 11px 0 0; color: var(--muted); font-size: 13px; gap: 7px; }
+    .hint svg { width: 15px; height: 15px; }
+    .cards { gap: 10px; }
+    .cards .choice {
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      align-items: flex-start;
+      flex-direction: column;
+      justify-content: flex-start;
+      height: 100%;
+      padding: 15px;
+      gap: 5px;
+    }
+    .cards .icon { width: 21px; height: 21px; margin-bottom: 6px; }
+    .cards strong { font-weight: 600; color: var(--ink); }
+    .cards small { font-size: 12px; line-height: 1.65; font-weight: 400; color: var(--muted); text-wrap: pretty; }
+    .tick {
+      position: absolute;
+      top: 16px;
+      right: 15px;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      border: 1px solid var(--line);
+      stroke: transparent;
+      stroke-width: 2.5;
+    }
+    .cards input:checked + .choice { background: var(--tint); border-color: var(--selected); }
+    input:checked + .choice strong { color: var(--accent); }
+    input:checked + .choice .tick { background: var(--fill); stroke: white; border-color: transparent; }
+    footer { color: var(--muted); text-align: center; font-size: 12px; margin-top: 20px; }
+    @media (max-width: 540px) {
+      main { padding: 20px 0; }
+      .panel { padding: 18px 15px; }
+      .choice { gap: 5px; font-size: 13px; min-height: 42px; }
+      .cards { grid-template-columns: 1fr; gap: 8px; }
+      .cards .choice { display: grid; grid-template-columns: 24px 1fr 17px; padding: 12px; gap: 3px 10px; }
+      .cards .icon { grid-row: 1 / 3; align-self: center; margin: 0; }
+      .cards small { grid-column: 2; }
+      .tick { position: static; grid-area: 1 / 3 / 3 / 4; align-self: center; }
+      .brand span::before { margin: 0 7px 0 0; }
+    }
+    @media (max-width: 380px) {
+      .bar .choice { flex-direction: column; min-height: 56px; gap: 3px; }
+      .brand span { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bar::before, .choice { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0">
+    <symbol id="globe" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19"/>
+    </symbol>
+    <symbol id="mail" viewBox="0 0 24 24">
+      <rect x="2" y="4.5" width="20" height="15" rx="2.5"/><path d="m3 6 8 6a1.7 1.7 0 0 0 2 0l8-6"/>
+    </symbol>
+    <symbol id="lock" viewBox="0 0 24 24">
+      <rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>
+    </symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m6.5 12 3.5 3.5 7.5-7.5"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.3"/></symbol>
+  </svg>
+  <main>
+    <header>
+      <div class="brand">
+        <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12 4 4 9-9" stroke-width="2.5"/></svg>
+        NextTodo<span>注册模式</span>
+      </div>
+      <button type="button" aria-pressed="false" aria-label="深色模式">
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 14A9 9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
+        <span>深色</span>
+      </button>
+    </header>
+    <section>
+      <h2><b>A</b>轻量悬浮<small>推荐</small></h2>
+      <div class="panel">
+        <h3>注册模式</h3>
+        <div class="options bar" role="radiogroup" aria-label="轻量悬浮 · 注册模式" aria-describedby="hint-a"></div>
+        <p class="hint" id="hint-a"><svg aria-hidden="true"><use href="#info"/></svg><span></span></p>
+      </div>
+    </section>
+    <section>
+      <h2><b>B</b>实心高亮</h2>
+      <div class="panel">
+        <h3>注册模式</h3>
+        <div class="options bar solid" role="radiogroup" aria-label="实心高亮 · 注册模式" aria-describedby="hint-b"></div>
+        <p class="hint" id="hint-b"><svg aria-hidden="true"><use href="#info"/></svg><span></span></p>
+      </div>
+    </section>
+    <section>
+      <h2><b>C</b>独立卡片</h2>
+      <div class="panel">
+        <h3>注册模式</h3>
+        <div class="options cards" role="radiogroup" aria-label="独立卡片 · 注册模式"></div>
+      </div>
+    </section>
+    <footer>切换任一选项，三组样式会同步更新。预览不会更改站点设置。</footer>
+  </main>
+  <script>
+    const modes = [
+      ["globe", "开放注册", "任何人都可以提交注册申请。"],
+      ["mail", "仅限邀请", "新用户需要有效的团队邀请码才能注册。"],
+      ["lock", "关闭注册", "暂停新用户注册，已有用户仍可登录。"]
+    ];
+    const groups = document.querySelectorAll(".options");
+    function selectMode(index) {
+      for (const group of groups) {
+        group.querySelectorAll("input")[index].checked = true;
+        group.style.setProperty("--offset", index * 100 + "%");
+      }
+      for (const hint of document.querySelectorAll(".hint span")) hint.textContent = modes[index][2];
+    }
+    groups.forEach((group, number) => {
+      const cards = group.classList.contains("cards");
+      group.innerHTML = modes.map(([icon, name, hint], index) => `
+        <label>
+          <input type="radio" name="mode-${number}" value="${index}">
+          <span class="choice">
+            <svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>
+            ${cards ? `<strong>${name}</strong><small>${hint}</small>
+              <svg class="tick" aria-hidden="true"><use href="#check"/></svg>` : name}
+          </span>
+        </label>`).join("");
+      group.addEventListener("change", event => selectMode(Number(event.target.value)));
+    });
+    selectMode(0);
+    const theme = document.querySelector("button");
+    theme.addEventListener("click", () => {
+      const dark = document.documentElement.classList.toggle("dark");
+      theme.setAttribute("aria-pressed", String(dark));
+      theme.querySelector("span").textContent = dark ? "浅色" : "深色";
+    });
+  </script>
+</body>
+</html>

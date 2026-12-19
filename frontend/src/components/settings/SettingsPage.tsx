@@ -31,6 +31,8 @@ import {
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
+import { SettingsCard } from "./SettingsCard";
+import { SettingsPane, settingsGridClass, settingsHeadingClass, settingsNavClass, settingsNavItemClass } from "./SettingsLayout";
 import {
   readStoredDefaultView,
   readStoredDefaultViewOrNull,
@@ -164,7 +166,6 @@ export function SettingsPage({
   const { t } = useI18n();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const activeNavRef = useRef<HTMLButtonElement>(null);
-  const scrollTimer = useRef<number>(undefined);
 
   const [uncontrolledSection, setUncontrolledSection] =
     useState<SettingsSectionId>(() => (user ? "profile" : "appearance"));
@@ -250,10 +251,6 @@ export function SettingsPage({
     activeNavRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [resolvedSection, t]);
 
-  useEffect(() => {
-    return () => window.clearTimeout(scrollTimer.current);
-  }, [resolvedSection]);
-
   const accountItems = visibleNavItems.filter((i) => i.group === "account");
   const workspaceItems = visibleNavItems.filter((i) => i.group === "workspace");
 
@@ -268,19 +265,9 @@ export function SettingsPage({
         data-settings-nav={item.id}
         aria-current={isActive ? "page" : undefined}
         onClick={() => handleSelectSection(item.id)}
-        className={cn(
-          "flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11 md:w-full md:px-2.5",
-          isActive
-            ? "bg-active-surface font-medium text-foreground"
-            : "text-text-secondary hover:bg-accent hover:text-foreground",
-        )}
+        className={settingsNavItemClass(isActive)}
       >
-        <Icon
-          className={cn(
-            "h-4 w-4 shrink-0",
-            isActive ? "text-primary" : "text-muted-foreground",
-          )}
-        />
+        <Icon aria-hidden="true" className={cn("hidden size-4 shrink-0 md:block", isActive && "text-primary")} />
         <span>{t(`settings.nav.${item.id}`)}</span>
       </button>
     );
@@ -292,8 +279,8 @@ export function SettingsPage({
       data-glass-canvas="root"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-3 px-4 pt-3 sm:px-8 md:ml-[max(0px,50%_-_36rem)] md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)] md:gap-x-10 md:pt-6">
-        <div className="flex min-w-0 items-center gap-2 md:col-span-2 lg:col-span-1 lg:block">
+      <div className={settingsGridClass}>
+        <div className={settingsHeadingClass}>
           <div className="flex min-w-0 flex-1 items-center gap-2 lg:px-2.5">
             <Button
               ref={mobileMenuTriggerRef}
@@ -323,7 +310,7 @@ export function SettingsPage({
               id="settings-heading"
               ref={headingRef}
               tabIndex={-1}
-              className="text-lg leading-tight font-semibold tracking-tight text-foreground focus:outline-none"
+              className="text-xl leading-tight font-semibold tracking-tight text-foreground focus:outline-none"
             >
               {t("settings.title")}
             </h1>
@@ -342,36 +329,23 @@ export function SettingsPage({
         <nav
           aria-label={t("settings.navAria")}
           data-glass-surface="settings-nav"
-          className="flex min-h-0 min-w-0 items-center gap-1 overflow-x-auto border-b border-border px-0.5 pt-0.5 pb-2 max-md:-mx-4 max-md:scroll-px-4 max-md:px-4 max-md:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%_-_1rem),transparent)] md:col-start-1 md:row-start-2 md:flex-col md:items-stretch md:gap-0.5 md:overflow-x-hidden md:overflow-y-auto md:border-b-0"
+          className={settingsNavClass}
         >
-          <span className="hidden px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:block">
+          <span className="hidden px-3 pt-1 pb-1 text-xs font-medium text-text-secondary md:block">
             {t("settings.group.account")}
           </span>
           {accountItems.map(renderNavButton)}
 
-          <span className="hidden px-2.5 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:block">
+          <span className="mt-2 hidden border-t border-border px-3 pt-4 pb-1 text-xs font-medium text-text-secondary md:block">
             {t("settings.group.workspace")}
           </span>
           {workspaceItems.map(renderNavButton)}
         </nav>
 
-        <section
-          key={resolvedSection}
-          aria-label={t(`settings.nav.${resolvedSection}`)}
-          tabIndex={0}
-          data-settings-section={resolvedSection}
-          data-glass-surface="settings-pane"
-          onScroll={({ currentTarget }) => {
-            currentTarget.dataset.scrolling = "true";
-            window.clearTimeout(scrollTimer.current);
-            scrollTimer.current = window.setTimeout(() => {
-              delete currentTarget.dataset.scrolling;
-            }, 800);
-          }}
-          className="-mr-4 -ml-1 min-h-0 min-w-0 overflow-y-auto pr-3 pb-12 pl-1.5 [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50 *:max-w-3xl sm:-mr-8 sm:pr-5 md:col-start-2 md:row-start-2 lg:row-start-1 lg:row-end-3"
-        >
+        <SettingsPane section={resolvedSection} label={t(`settings.nav.${resolvedSection}`)}>
           {resolvedSection === "profile" && user && (
             <ProfileSection
+              key={user.id}
               user={user}
               activeWorkspace={activeWorkspace}
               onUpdateProfile={onUpdateProfile}
@@ -383,6 +357,7 @@ export function SettingsPage({
 
           {resolvedSection === "appearance" && (
             <AppearanceSection
+              grouped
               onChangeLocale={onChangeLocale}
               onChangeThemeMode={onChangeThemeMode}
               onChangeThemePalette={onChangeThemePalette}
@@ -450,10 +425,10 @@ export function SettingsPage({
           {resolvedSection === "about" && (
             <div className="space-y-5">
               <h2 className="text-lg font-semibold">{t("settings.nav.about")}</h2>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-y py-4">
+              <SettingsCard className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-sm text-text-secondary">{t("admin.version")}</span>
                 <span className="font-medium tabular-nums">v{import.meta.env.VITE_APP_VERSION}</span>
-              </div>
+              </SettingsCard>
             </div>
           )}
 
@@ -465,7 +440,7 @@ export function SettingsPage({
               onOpenTeamModal={onOpenTeamModal}
             />
           )}
-        </section>
+        </SettingsPane>
       </div>
     </main>
   );

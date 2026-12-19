@@ -190,6 +190,43 @@ describe("Stage 4 frontend fixes", () => {
     vi.restoreAllMocks();
   });
 
+  it("discards mobile filter drafts on Escape and applies changes only on confirmation", async () => {
+    const user = userEvent.setup();
+    const onChangeFilters = vi.fn();
+    render(
+      <WorkspaceHeader
+        navigation={{ kind: "view", view: "today" }}
+        activeProject={null}
+        displayMode="list"
+        filters={{ ...EMPTY_TASK_FILTERS, priority: "high" }}
+        members={MEMBERS}
+        tags={TAGS}
+        taskCount={2}
+        sidebarCollapsedDesktop={false}
+        onExpandDesktopSidebar={vi.fn()}
+        onChangeDisplayMode={vi.fn()}
+        onChangeFilters={onChangeFilters}
+        onNewTaskClick={vi.fn()}
+        onOpenMobileSidebar={vi.fn()}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "筛选" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "重置筛选" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(onChangeFilters).not.toHaveBeenCalled();
+    await user.click(trigger);
+    const panel = within(screen.getByRole("dialog", { name: "筛选" }));
+    expect(panel.getByRole("combobox", { name: "按优先级筛选" })).toHaveTextContent("高");
+    await user.click(panel.getByRole("button", { name: "重置筛选" }));
+    expect(onChangeFilters).not.toHaveBeenCalled();
+    await user.click(panel.getByRole("button", { name: "应用筛选" }));
+    expect(onChangeFilters).toHaveBeenCalledTimes(1);
+    expect(onChangeFilters).toHaveBeenCalledWith(EMPTY_TASK_FILTERS);
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
   it("shows status filters only in the list and preserves them when clearing board filters", async () => {
     const user = userEvent.setup();
     const onChangeFilters = vi.fn();

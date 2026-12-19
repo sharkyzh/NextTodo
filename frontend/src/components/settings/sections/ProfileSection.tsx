@@ -15,7 +15,6 @@ import {
   Loader2,
   LogOut,
   Mail,
-  RotateCcw,
   ShieldCheck,
 } from "lucide-react";
 import { api } from "@/api/endpoints";
@@ -25,7 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
+import { SettingsCard } from "../SettingsCard";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useI18n } from "@/lib/i18n";
 import { getWorkspaceRoleLabel } from "@/lib/taskMeta";
@@ -129,6 +128,10 @@ export function ProfileSection({
   }
 
   // Password form state
+  const [editingPassword, setEditingPassword] = useState(false);
+  const passwordTrigger = useRef<HTMLButtonElement>(null);
+  const passwordForm = useRef<HTMLFormElement>(null);
+  const restorePasswordFocus = useRef(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -248,6 +251,30 @@ export function ProfileSection({
     }
   };
 
+  function closePasswordForm() {
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setShowCurrentPassword(false);
+    setShowNewPassword(false);
+    setShowConfirmPassword(false);
+    setCurrentPasswordError(null);
+    setNewPasswordError(null);
+    setConfirmPasswordError(null);
+    setPasswordFormError(null);
+    restorePasswordFocus.current = true;
+    setEditingPassword(false);
+  }
+
+  useEffect(() => {
+    if (editingPassword) {
+      passwordForm.current?.scrollIntoView({ block: "nearest" });
+    } else if (restorePasswordFocus.current) {
+      restorePasswordFocus.current = false;
+      if (document.activeElement === document.body) passwordTrigger.current?.focus();
+    }
+  }, [editingPassword]);
+
   const handlePasswordSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (passwordSaving) return;
@@ -291,16 +318,7 @@ export function ProfileSection({
         });
       }
       if (!isMountedRef.current) return;
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-      setShowCurrentPassword(false);
-      setShowNewPassword(false);
-      setShowConfirmPassword(false);
-      setCurrentPasswordError(null);
-      setNewPasswordError(null);
-      setConfirmPasswordError(null);
-      setPasswordFormError(null);
+      closePasswordForm();
       pushToast({
         title: t("settings.security.passwordChangedToast"),
         tone: "success",
@@ -335,10 +353,10 @@ export function ProfileSection({
     !passwordSaving;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {/* Section Header */}
       <div>
-        <h2 className="text-base font-semibold tracking-tight text-foreground">
+        <h2 className="text-lg font-semibold tracking-tight text-foreground">
           {t("settings.profile.title")}
         </h2>
         <p className="mt-1 text-xs text-muted-foreground">
@@ -346,9 +364,8 @@ export function ProfileSection({
         </p>
       </div>
 
-      {/* Live Identity Summary Banner */}
-      <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-center gap-3.5">
+      <SettingsCard className="space-y-5">
+        <div className="flex min-w-0 items-center gap-3.5 border-b border-border pb-5">
           <Avatar
             data-testid="profile-live-avatar"
             name={liveDisplayName}
@@ -390,337 +407,353 @@ export function ProfileSection({
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Profile Edit Form */}
-      <form onSubmit={handleProfileSubmit} className="space-y-5">
-        {profileError && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-danger-text"
-          >
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{profileError}</span>
-          </div>
-        )}
-
-        <div className="space-y-1.5">
-          <Label htmlFor="settings-display-name">
-            {t("settings.profile.displayName")}
-          </Label>
-          <Input
-            id="settings-display-name"
-            type="text"
-            value={draftName}
-            maxLength={100}
-            disabled={profileSaving}
-            placeholder={t("settings.profile.displayNamePlaceholder")}
-            onChange={(e) => {
-              setDraftName(e.target.value);
-              if (profileError) setProfileError(null);
-            }}
-            className="max-w-md bg-card"
-          />
-          <p className="text-[11px] text-muted-foreground">
-            {t("settings.profile.displayNameHint")}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <span
-            id="settings-avatar-color-label"
-            className="block text-xs font-medium text-text-secondary"
-          >
-            {t("settings.profile.avatarColor")}
-          </span>
-          <div
-            role="radiogroup"
-            aria-labelledby="settings-avatar-color-label"
-            aria-label={t("settings.profile.avatarColorAria")}
-            className="flex flex-wrap items-center gap-2.5"
-          >
-            {AVATAR_COLORS.map((color, idx) => {
-              const selected = idx === activeSwatchIndex;
-              const isFocusable = idx === focusableSwatchIndex;
-              return (
-                <button
-                  key={color}
-                  ref={(el) => {
-                    swatchRefs.current[idx] = el;
-                  }}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  aria-label={t("settings.profile.avatarColorOptionAria", {
-                    color,
-                  })}
-                  tabIndex={isFocusable ? 0 : -1}
-                  disabled={profileSaving}
-                  onClick={() => {
-                    setDraftAvatarColor(color);
-                    if (profileError) setProfileError(null);
-                  }}
-                  onKeyDown={(e) => handleSwatchKeyDown(e, idx)}
-                  style={{ backgroundColor: color }}
-                  className={cn(
-                    "flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white transition-transform outline-none hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50",
-                    selected
-                      ? "ring-2 ring-ring ring-offset-2 ring-offset-background"
-                      : "ring-1 ring-black/10 dark:ring-white/15",
-                  )}
-                >
-                  {selected && <Check className="h-4 w-4 stroke-[2.75]" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 pt-1">
-          <Button
-            type="submit"
-            disabled={!isProfileDirty || profileSaving}
-          >
-            {profileSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {t("common.saveChanges")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={!isProfileDirty || profileSaving}
-            onClick={handleResetProfile}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            {t("settings.profile.reset")}
-          </Button>
-        </div>
-      </form>
-
-      <Separator />
-
-      {/* Security / Change Password Form */}
-      <div className="space-y-5">
-        <div className="flex items-start gap-2.5">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-          <div>
-            <h3 className="text-sm font-semibold text-foreground">
-              {t("settings.security.title")}
-            </h3>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {t("settings.security.description")}
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handlePasswordSubmit} className="max-w-md space-y-4">
-          {passwordFormError && (
+        <form onSubmit={handleProfileSubmit} className="space-y-5">
+          {profileError && (
             <div
               role="alert"
               className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-danger-text"
             >
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{passwordFormError}</span>
+              <span>{profileError}</span>
             </div>
           )}
 
-          {/* Current password */}
           <div className="space-y-1.5">
-            <Label htmlFor="settings-current-password">
-              {t("settings.security.currentPassword")}
+            <Label htmlFor="settings-display-name" className="text-sm">
+              {t("settings.profile.displayName")}
             </Label>
-            <div className="relative">
-              <Input
-                id="settings-current-password"
-                type={showCurrentPassword ? "text" : "password"}
-                autoComplete="current-password"
-                value={currentPassword}
-                disabled={passwordSaving}
-                aria-invalid={currentPasswordError ? true : undefined}
-                aria-describedby={
-                  currentPasswordError
-                    ? "settings-current-password-error"
-                    : undefined
-                }
-                onChange={(e) => {
-                  setCurrentPassword(e.target.value);
-                  if (currentPasswordError) setCurrentPasswordError(null);
-                  if (passwordFormError) setPasswordFormError(null);
-                }}
-                className="bg-card pr-9"
-              />
-              <button
-                type="button"
-                data-testid="toggle-current-password"
-                aria-label={
-                  showCurrentPassword
-                    ? t("settings.security.hidePassword")
-                    : t("settings.security.showPassword")
-                }
-                aria-pressed={showCurrentPassword}
-                onClick={() => setShowCurrentPassword((v) => !v)}
-                className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-              >
-                {showCurrentPassword ? (
-                  <EyeOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
-            {currentPasswordError && (
-              <p
-                id="settings-current-password-error"
-                role="alert"
-                className="text-xs text-danger-text"
-              >
-                {currentPasswordError}
-              </p>
-            )}
+            <Input
+              id="settings-display-name"
+              type="text"
+              value={draftName}
+              maxLength={100}
+              disabled={profileSaving}
+              placeholder={t("settings.profile.displayNamePlaceholder")}
+              onChange={(e) => {
+                setDraftName(e.target.value);
+                if (profileError) setProfileError(null);
+              }}
+              className="bg-background max-md:h-11"
+            />
+            <p className="text-xs text-text-secondary">
+              {t("settings.profile.displayNameHint")}
+            </p>
           </div>
 
-          {/* New password */}
-          <div className="space-y-1.5">
-            <Label htmlFor="settings-new-password">
-              {t("settings.security.newPassword")}
-            </Label>
-            <div className="relative">
-              <Input
-                id="settings-new-password"
-                type={showNewPassword ? "text" : "password"}
-                autoComplete="new-password"
-                value={newPassword}
-                disabled={passwordSaving}
-                placeholder={t("settings.security.newPasswordPlaceholder")}
-                aria-invalid={newPasswordError ? true : undefined}
-                aria-describedby={
-                  newPasswordError ? "settings-new-password-error" : undefined
-                }
-                onChange={(e) => {
-                  setNewPassword(e.target.value);
-                  if (newPasswordError) setNewPasswordError(null);
-                  if (passwordFormError) setPasswordFormError(null);
-                }}
-                className="bg-card pr-9"
-              />
-              <button
-                type="button"
-                data-testid="toggle-new-password"
-                aria-label={
-                  showNewPassword
-                    ? t("settings.security.hidePassword")
-                    : t("settings.security.showPassword")
-                }
-                aria-pressed={showNewPassword}
-                onClick={() => setShowNewPassword((v) => !v)}
-                className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-              >
-                {showNewPassword ? (
-                  <EyeOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
-            {newPasswordError && (
-              <p
-                id="settings-new-password-error"
-                role="alert"
-                className="text-xs text-danger-text"
-              >
-                {newPasswordError}
-              </p>
-            )}
-          </div>
-
-          {/* Confirm new password */}
-          <div className="space-y-1.5">
-            <Label htmlFor="settings-confirm-password">
-              {t("settings.security.confirmPassword")}
-            </Label>
-            <div className="relative">
-              <Input
-                id="settings-confirm-password"
-                type={showConfirmPassword ? "text" : "password"}
-                autoComplete="new-password"
-                value={confirmPassword}
-                disabled={passwordSaving}
-                aria-invalid={confirmPasswordError ? true : undefined}
-                aria-describedby={
-                  confirmPasswordError
-                    ? "settings-confirm-password-error"
-                    : undefined
-                }
-                onChange={(e) => {
-                  setConfirmPassword(e.target.value);
-                  if (confirmPasswordError) setConfirmPasswordError(null);
-                  if (passwordFormError) setPasswordFormError(null);
-                }}
-                className="bg-card pr-9"
-              />
-              <button
-                type="button"
-                data-testid="toggle-confirm-password"
-                aria-label={
-                  showConfirmPassword
-                    ? t("settings.security.hidePassword")
-                    : t("settings.security.showPassword")
-                }
-                aria-pressed={showConfirmPassword}
-                onClick={() => setShowConfirmPassword((v) => !v)}
-                className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-              >
-                {showConfirmPassword ? (
-                  <EyeOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
-            {confirmPasswordError && (
-              <p
-                id="settings-confirm-password-error"
-                role="alert"
-                className="text-xs text-danger-text"
-              >
-                {confirmPasswordError}
-              </p>
-            )}
-          </div>
-
-          <div className="pt-1">
-            <Button type="submit" disabled={!canSubmitPassword}>
-              {passwordSaving && (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              )}
-              {t("settings.security.updatePassword")}
-            </Button>
-          </div>
-        </form>
-      </div>
-
-      {/* Session Footer Row */}
-      {onLogout && (
-        <>
-          <Separator />
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
-            <div>
-              <div className="text-sm font-medium text-foreground">
-                {t("settings.session.title")}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {t("settings.session.description")}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="destructive-outline"
-              onClick={onLogout}
+          <div className="@container space-y-2">
+            <span
+              id="settings-avatar-color-label"
+              className="block text-sm font-medium text-text-secondary"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              {t("app.signOut")}
-            </Button>
+              {t("settings.profile.avatarColor")}
+            </span>
+            <div
+              role="radiogroup"
+              aria-labelledby="settings-avatar-color-label"
+              aria-label={t("settings.profile.avatarColorAria")}
+              className="grid w-fit grid-cols-4 gap-3 @[21.5rem]:grid-cols-8"
+            >
+              {AVATAR_COLORS.map((color, idx) => {
+                const selected = idx === activeSwatchIndex;
+                const isFocusable = idx === focusableSwatchIndex;
+                return (
+                  <button
+                    key={color}
+                    ref={(el) => {
+                      swatchRefs.current[idx] = el;
+                    }}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={t("settings.profile.avatarColorOptionAria", {
+                      color,
+                    })}
+                    tabIndex={isFocusable ? 0 : -1}
+                    disabled={profileSaving}
+                    onClick={() => {
+                      setDraftAvatarColor(color);
+                      if (profileError) setProfileError(null);
+                    }}
+                    onKeyDown={(e) => handleSwatchKeyDown(e, idx)}
+                    style={{ backgroundColor: color }}
+                    className={cn(
+                      "flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white transition-transform outline-none hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50",
+                      selected
+                        ? "ring-2 ring-ring ring-offset-2 ring-offset-background"
+                        : "ring-1 ring-black/10 dark:ring-white/15",
+                    )}
+                  >
+                    {selected && <Check className="h-4 w-4 stroke-[2.75]" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </>
+
+          {(isProfileDirty || profileSaving) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+              <span role="status" className="text-xs text-text-secondary tabular-nums">
+                {t("settings.profile.unsaved", { count: Number(nameChanged) + Number(colorChanged) })}
+              </span>
+              <div className="ml-auto flex items-center gap-2">
+                <Button variant="outline" size="md" disabled={profileSaving} onClick={handleResetProfile}>
+                  {t("common.cancel")}
+                </Button>
+                <Button type="submit" size="md" disabled={profileSaving}>
+                  {profileSaving && <Loader2 className="size-4 motion-safe:animate-spin" />}
+                  {t("common.saveChanges")}
+                </Button>
+              </div>
+            </div>
+          )}
+        </form>
+      </SettingsCard>
+
+      <SettingsCard className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-72">
+            <h3 className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              {t("settings.security.title")}
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-text-secondary">
+              {t("settings.security.description")}
+            </p>
+          </div>
+          {!editingPassword && (
+            <Button
+              ref={passwordTrigger}
+              variant="outline"
+              size="md"
+              onClick={() => setEditingPassword(true)}
+            >
+              {t("settings.security.changePassword")}
+            </Button>
+          )}
+        </div>
+
+        {editingPassword && (
+          <form
+            ref={passwordForm}
+            aria-label={t("settings.security.title")}
+            onSubmit={handlePasswordSubmit}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (!passwordSaving) closePasswordForm();
+            }}
+            className="scroll-my-5 space-y-4 border-t border-border pt-5"
+          >
+            {passwordFormError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-danger-text"
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{passwordFormError}</span>
+              </div>
+            )}
+
+            {/* Current password */}
+            <div className="space-y-1.5">
+              <Label className="text-sm" htmlFor="settings-current-password">
+                {t("settings.security.currentPassword")}
+              </Label>
+              <div className="relative">
+                <Input
+                  id="settings-current-password"
+                  autoFocus
+                  type={showCurrentPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  disabled={passwordSaving}
+                  aria-invalid={currentPasswordError ? true : undefined}
+                  aria-describedby={
+                    currentPasswordError
+                      ? "settings-current-password-error"
+                      : undefined
+                  }
+                  onChange={(e) => {
+                    setCurrentPassword(e.target.value);
+                    if (currentPasswordError) setCurrentPasswordError(null);
+                    if (passwordFormError) setPasswordFormError(null);
+                  }}
+                  className="bg-background pr-10 max-md:h-11"
+                />
+                <button
+                  type="button"
+                  data-testid="toggle-current-password"
+                  aria-label={
+                    showCurrentPassword
+                      ? t("settings.security.hidePassword")
+                      : t("settings.security.showPassword")
+                  }
+                  aria-pressed={showCurrentPassword}
+                  onClick={() => setShowCurrentPassword((v) => !v)}
+                  className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  {showCurrentPassword ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+              {currentPasswordError && (
+                <p
+                  id="settings-current-password-error"
+                  role="alert"
+                  className="text-xs text-danger-text"
+                >
+                  {currentPasswordError}
+                </p>
+              )}
+            </div>
+
+            {/* New password */}
+            <div className="space-y-1.5">
+              <Label className="text-sm" htmlFor="settings-new-password">
+                {t("settings.security.newPassword")}
+              </Label>
+              <div className="relative">
+                <Input
+                  id="settings-new-password"
+                  type={showNewPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  disabled={passwordSaving}
+                  placeholder={t("settings.security.newPasswordPlaceholder")}
+                  aria-invalid={newPasswordError ? true : undefined}
+                  aria-describedby={
+                    newPasswordError ? "settings-new-password-error" : undefined
+                  }
+                  onChange={(e) => {
+                    setNewPassword(e.target.value);
+                    if (newPasswordError) setNewPasswordError(null);
+                    if (passwordFormError) setPasswordFormError(null);
+                  }}
+                  className="bg-background pr-10 max-md:h-11"
+                />
+                <button
+                  type="button"
+                  data-testid="toggle-new-password"
+                  aria-label={
+                    showNewPassword
+                      ? t("settings.security.hidePassword")
+                      : t("settings.security.showPassword")
+                  }
+                  aria-pressed={showNewPassword}
+                  onClick={() => setShowNewPassword((v) => !v)}
+                  className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  {showNewPassword ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+              {newPasswordError && (
+                <p
+                  id="settings-new-password-error"
+                  role="alert"
+                  className="text-xs text-danger-text"
+                >
+                  {newPasswordError}
+                </p>
+              )}
+            </div>
+
+            {/* Confirm new password */}
+            <div className="space-y-1.5">
+              <Label className="text-sm" htmlFor="settings-confirm-password">
+                {t("settings.security.confirmPassword")}
+              </Label>
+              <div className="relative">
+                <Input
+                  id="settings-confirm-password"
+                  type={showConfirmPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  disabled={passwordSaving}
+                  aria-invalid={confirmPasswordError ? true : undefined}
+                  aria-describedby={
+                    confirmPasswordError
+                      ? "settings-confirm-password-error"
+                      : undefined
+                  }
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (confirmPasswordError) setConfirmPasswordError(null);
+                    if (passwordFormError) setPasswordFormError(null);
+                  }}
+                  className="bg-background pr-10 max-md:h-11"
+                />
+                <button
+                  type="button"
+                  data-testid="toggle-confirm-password"
+                  aria-label={
+                    showConfirmPassword
+                      ? t("settings.security.hidePassword")
+                      : t("settings.security.showPassword")
+                  }
+                  aria-pressed={showConfirmPassword}
+                  onClick={() => setShowConfirmPassword((v) => !v)}
+                  className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  {showConfirmPassword ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+              {confirmPasswordError && (
+                <p
+                  id="settings-confirm-password-error"
+                  role="alert"
+                  className="text-xs text-danger-text"
+                >
+                  {confirmPasswordError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+              <Button variant="outline" size="md" onClick={closePasswordForm} disabled={passwordSaving}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="submit" size="md" disabled={!canSubmitPassword}>
+                {passwordSaving && <Loader2 className="size-4 motion-safe:animate-spin" />}
+                {t("settings.security.updatePassword")}
+              </Button>
+            </div>
+          </form>
+        )}
+      </SettingsCard>
+
+      {onLogout && (
+        <SettingsCard className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium text-foreground">
+              {t("settings.session.title")}
+            </div>
+            <p className="mt-1 text-xs text-text-secondary">
+              {t("settings.session.description")}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="destructive-outline"
+            size="md"
+            onClick={onLogout}
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            {t("app.signOut")}
+          </Button>
+        </SettingsCard>
       )}
     </div>
   );

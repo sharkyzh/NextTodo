@@ -11,6 +11,7 @@ import {
   LogOut,
   Monitor,
   Moon,
+  Palette,
   Search,
   Settings2,
   ShieldCheck,
@@ -25,7 +26,7 @@ import type {
   UserDto,
   WorkspaceSummaryDto,
 } from "@contracts/api";
-import { AppSidebar, SidebarToggle, sidebarItemClass } from "@/components/AppShell";
+import { AppSidebar, SidebarToggle, sidebarItemClass, sidebarStyles } from "@/components/AppShell";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,7 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { isFocusableLiveElement } from "@/lib/focusRestore";
+import { isFocusableLiveElement, type FocusTargetResolver } from "@/lib/focusRestore";
 import { useI18n } from "@/lib/i18n";
 import { isTypingTarget } from "@/lib/taskMeta";
 import { getNextThemeMode, useOptionalTheme } from "@/lib/theme";
@@ -82,6 +83,7 @@ interface AdminNavigationProps extends AdminAccount {
   isDirty?: boolean;
   collapsed: boolean;
   mobileOpen: boolean;
+  mobileReturnFocusTo: FocusTargetResolver;
   onCloseMobile: () => void;
   onCollapse: () => void;
   onNavigate: (
@@ -91,6 +93,7 @@ interface AdminNavigationProps extends AdminAccount {
     onExecuted?: () => void,
   ) => void;
   onExitAdmin: () => void;
+  onAppearance: () => void;
   onGuardAction: (action: () => void) => void;
   onUpdatePreferences?: (patch: UpdateUserPreferencesRequest) => void;
 }
@@ -109,10 +112,12 @@ export function AdminNavigation({
   isDirty = false,
   collapsed,
   mobileOpen,
+  mobileReturnFocusTo,
   onCloseMobile,
   onCollapse,
   onNavigate,
   onExitAdmin,
+  onAppearance,
   onGuardAction,
   onUpdatePreferences,
 }: AdminNavigationProps) {
@@ -131,6 +136,9 @@ export function AdminNavigation({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      const shortcut = event.ctrlKey || event.metaKey
+        ? event.key.toLowerCase() === "k"
+        : event.key === "/";
       if (
         event.defaultPrevented ||
         !isDesktop ||
@@ -138,9 +146,8 @@ export function AdminNavigation({
         collapsed ||
         event.isComposing ||
         event.keyCode === 229 ||
-        event.key !== "/" ||
-        event.ctrlKey ||
-        event.metaKey ||
+        !shortcut ||
+        event.shiftKey ||
         event.altKey ||
         isTypingTarget(event.target)
       ) {
@@ -208,7 +215,7 @@ export function AdminNavigation({
         type="button"
         aria-current={key === section ? "page" : undefined}
         disabled={busy}
-        className={sidebarItemClass + " max-lg:min-h-11"}
+        className={sidebarItemClass}
         onClick={() => handleNavigate(key)}
       >
         <Icon
@@ -217,7 +224,7 @@ export function AdminNavigation({
         />
         <span className="truncate">{t(`admin.${key}`)}</span>
         {key === "review" && pending > 0 && (
-          <Badge variant="brand" className="ml-auto text-xs tabular-nums">
+          <Badge variant="brand" className="ml-auto px-1.5 py-0 text-[11px] tabular-nums">
             {pending}
           </Badge>
         )}
@@ -240,25 +247,28 @@ export function AdminNavigation({
       title={t("admin.title")}
       isCollapsedDesktop={collapsed}
       isOpenMobile={mobileOpen}
+      mobileReturnFocusTo={mobileReturnFocusTo}
       onCloseMobile={onCloseMobile}
     >
       {(isDesktop) => (
         <>
-          <div className="flex items-center gap-1 px-3 pt-3 pb-2">
+          <div className="flex items-center gap-0.5 px-3 pt-3 pb-2">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pr-1 pl-2 text-sm font-semibold hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
+                  className={sidebarStyles.switcher}
                 >
-                  <span className="grid size-6 place-items-center rounded-md bg-primary text-primary-foreground">
-                    <ShieldCheck className="size-4" aria-hidden="true" />
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="grid size-6 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground">
+                      <ShieldCheck className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="truncate text-sm font-semibold text-foreground">{t("admin.title")}</span>
                   </span>
-                  <span className="truncate">{t("admin.title")}</span>
-                  <ChevronDown className="ml-auto size-3.5 text-muted-foreground" aria-hidden="true" />
+                  <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-56">
+              <DropdownMenuContent align="start" className="w-[232px]">
                 {workspaces.length > 0 && (
                   <>
                     <DropdownMenuLabel>{t("sidebar.workspaces")}</DropdownMenuLabel>
@@ -309,7 +319,7 @@ export function AdminNavigation({
             />
           </div>
 
-          <div hidden={!data} className="relative mx-3 mb-3">
+          <div hidden={!data} className="relative mx-3 mb-2">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -317,11 +327,18 @@ export function AdminNavigation({
             <Input
               ref={isDesktop ? desktopSearchRef : undefined}
               type="search"
-              className={cn("h-8 bg-card/80 pl-8 text-xs max-lg:h-11", query ? "pr-8" : "lg:pr-8")}
+              className={cn(sidebarStyles.search, "pl-8", query ? "pr-8" : "lg:pr-16")}
               placeholder={t("admin.quickSearch")}
               aria-label={t("admin.quickSearch")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setQuery("");
+                }
+              }}
             />
             {query ? (
               <button
@@ -336,9 +353,9 @@ export function AdminNavigation({
               isDesktop && (
                 <kbd
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground lg:inline-block"
+                  className={cn(sidebarStyles.shortcut, "pointer-events-none absolute top-1/2 right-2.5 hidden -translate-y-1/2 lg:inline-block")}
                 >
-                  /
+                  {/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
                 </kbd>
               )
             )}
@@ -347,13 +364,13 @@ export function AdminNavigation({
           <nav
             data-sidebar-nav={term ? undefined : ""}
             aria-label={t("admin.title")}
-            className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3"
+            className={sidebarStyles.navigation}
           >
             {!data ? null : term ? (
               <div className="space-y-3">
                 {matchedUsers.length > 0 && (
                   <div className="space-y-0.5">
-                    <p className="px-2.5 py-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
+                    <p className={sidebarStyles.heading}>
                       {t("admin.users")}
                     </p>
                     {matchedUsers.slice(0, QUICK_SEARCH_LIMIT).map((item) => (
@@ -397,7 +414,7 @@ export function AdminNavigation({
 
                 {matchedTeams.length > 0 && (
                   <div className="space-y-0.5">
-                    <p className="px-2.5 py-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
+                    <p className={sidebarStyles.heading}>
                       {t("admin.teams")}
                     </p>
                     {matchedTeams.slice(0, QUICK_SEARCH_LIMIT).map((item) => (
@@ -436,13 +453,13 @@ export function AdminNavigation({
             ) : (
               <>
                 <div className="space-y-0.5">
-                  <p className="px-2.5 pt-1 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
+                  <p className="sr-only">
                     {t("admin.navGroupCore")}
                   </p>
                   {CORE_SECTIONS.map(({ key, icon }) => renderNavButton(key, icon))}
                 </div>
-                <div className="mt-3 space-y-0.5 border-t border-border pt-3">
-                  <p className="px-2.5 pt-0.5 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
+                <div className={sidebarStyles.group}>
+                  <p className={sidebarStyles.heading}>
                     {t("admin.navGroupSystem")}
                   </p>
                   {SYSTEM_SECTIONS.map(({ key, icon }) => renderNavButton(key, icon))}
@@ -451,23 +468,56 @@ export function AdminNavigation({
             )}
           </nav>
 
-          <div className="flex items-center gap-2.5 border-t border-border px-4 py-3">
-            <Avatar
-              name={user.displayName}
-              color={user.avatarColor || "var(--primary)"}
-              className={user.avatarColor ? undefined : "text-primary-foreground"}
-              size="md"
-              singleInitial
-              aria-hidden="true"
-            />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{user.displayName}</p>
-              {current && (
-                <p className="truncate text-xs text-muted-foreground">
-                  {t(`admin.role.${current.role}`)}
-                </p>
-              )}
-            </div>
+          <div className={cn(sidebarStyles.footer, "flex items-center justify-between gap-2")}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  data-sidebar-trigger="account-menu"
+                  aria-label={t("sidebar.openAccountMenuAria", { name: user.displayName })}
+                  className={sidebarStyles.account}
+                >
+                  <Avatar
+                    name={user.displayName}
+                    color={user.avatarColor || "var(--primary)"}
+                    className={user.avatarColor ? undefined : "text-primary-foreground"}
+                    size="sm"
+                    singleInitial
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium" title={user.displayName}>{user.displayName}</span>
+                    {current && (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {t(`admin.role.${current.role}`)}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" side="top" className="w-56">
+                <DropdownMenuLabel className="truncate" title={user.email}>{user.email}</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={onAppearance}>
+                  <Palette className="size-3.5" />
+                  {t("settings.nav.appearance")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => {
+                  onCloseMobile();
+                  onGuardAction(onExitAdmin);
+                }}>
+                  <ArrowLeft className="size-3.5" />
+                  {t("admin.back")}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => {
+                  if (isDirty) onGuardAction(onLogout);
+                  else setSignOutConfirmOpen(true);
+                }}>
+                  <LogOut className="size-3.5" />
+                  {t("app.signOut")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <div className="flex shrink-0 items-center gap-0.5">
               {themeCtx && (
                 <Button
@@ -489,22 +539,6 @@ export function AdminNavigation({
                   <ThemeModeIcon className="size-4" aria-hidden="true" />
                 </Button>
               )}
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-text-secondary hover:text-foreground max-lg:size-11"
-                aria-label={t("app.signOut")}
-                title={t("app.signOut")}
-                onClick={() => {
-                  if (isDirty) {
-                    onGuardAction(onLogout);
-                  } else {
-                    setSignOutConfirmOpen(true);
-                  }
-                }}
-              >
-                <LogOut className="size-4" aria-hidden="true" />
-              </Button>
             </div>
           </div>
         </>

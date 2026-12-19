@@ -12,7 +12,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
+import { SettingsCard } from "../SettingsCard";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useI18n } from "@/lib/i18n";
@@ -140,11 +140,11 @@ export function NotificationsSection({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {/* Section Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold tracking-tight text-foreground">
+          <h2 className="text-lg font-semibold tracking-tight text-foreground">
             {t("settings.notifications.title")}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -161,7 +161,7 @@ export function NotificationsSection({
       </div>
 
       {onChangeCompletionSound && (
-        <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+        <SettingsCard className="flex items-center justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
             <span
               aria-hidden="true"
@@ -195,12 +195,12 @@ export function NotificationsSection({
             checked={completionSoundEnabled}
             onCheckedChange={onChangeCompletionSound}
           />
-        </div>
+        </SettingsCard>
       )}
 
       {/* Desktop Notification Toggle Row */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+      <SettingsCard className="space-y-4">
+        <div className="flex items-center justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
             <span
               aria-hidden="true"
@@ -243,7 +243,7 @@ export function NotificationsSection({
         <div
           data-testid="notification-permission-card"
           data-permission={desktopPermission}
-          className="rounded-xl border border-border bg-sidebar/60 p-4"
+          className="rounded-lg bg-muted/60 p-3 sm:p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-medium text-foreground">
@@ -258,7 +258,7 @@ export function NotificationsSection({
         </div>
 
         {/* Send Test Notification Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <div className="min-w-0">
             <div className="text-sm font-medium text-foreground">
               {t("settings.notifications.testTitle")}
@@ -278,12 +278,10 @@ export function NotificationsSection({
             {t("settings.notifications.sendTest")}
           </Button>
         </div>
-      </div>
-
-      <Separator />
+      </SettingsCard>
 
       {/* Notification Center Quick Link */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
+      <SettingsCard className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <span
             aria-hidden="true"
@@ -323,7 +321,7 @@ export function NotificationsSection({
             {t("settings.notifications.openCenter")}
           </Button>
         )}
-      </div>
+      </SettingsCard>
     </div>
   );
 }

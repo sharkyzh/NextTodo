@@ -370,8 +370,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     await openSettingsFromSidebar(user);
 
     const nameInput = screen.getByLabelText("显示名称");
-    const saveBtn = screen.getByRole("button", { name: "保存修改" });
-    expect(saveBtn).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
 
     // Typing characters including shortcut keys ("n", "v", "1") inside Settings input must NOT navigate away
     await user.clear(nameInput);
@@ -385,20 +384,17 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     const liveAvatar = screen.getByTestId("profile-live-avatar");
     expect(liveAvatar).toHaveTextContent("NV");
     expect(liveAvatar).toHaveStyle({ backgroundColor: "rgb(20, 184, 166)" });
-    expect(saveBtn).toBeEnabled();
-
-    // Reset button restores original unsaved draft values cleanly
-    await user.click(screen.getByRole("button", { name: "重置" }));
+    expect(screen.getByText("有 2 项未保存更改")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "取消" }));
     expect(nameInput).toHaveValue("林晚");
-    expect(saveBtn).toBeDisabled();
+    expect(tealSwatch).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
 
     // Re-apply changes and submit
     await user.clear(nameInput);
     await user.type(nameInput, "Nova Lin v1");
     await user.click(tealSwatch);
-    expect(saveBtn).toBeEnabled();
-
-    await user.click(saveBtn);
+    await user.click(screen.getByRole("button", { name: "保存修改" }));
     expect(await screen.findByText("个人资料已更新")).toBeInTheDocument();
     expect(screen.getByText("用户名 · lin_wan")).toBeVisible();
     expect(profilePayloads).toEqual([
@@ -424,6 +420,44 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     });
     await user.click(within(teamDialog).getByRole("tab", { name: "成员 (2)" }));
     expect(within(teamDialog).getByText("Nova Lin v1")).toBeInTheDocument();
+  });
+
+  it("discards password fields on Escape or cancel without resetting a profile edit", async () => {
+    const user = userEvent.setup();
+    const changePassword = vi.fn();
+    render(
+      <I18nProvider>
+        <ToastProvider>
+          <ProfileSection user={BASE_USER} onChangePassword={changePassword} />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    const name = screen.getByLabelText("显示名称");
+    await user.type(name, " A");
+    await user.click(screen.getByRole("button", { name: "修改密码" }));
+    await user.type(screen.getByLabelText("当前密码"), "temporary");
+    await user.click(screen.getByTestId("toggle-current-password"));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText("当前密码")).toBeNull();
+    expect(screen.getByRole("button", { name: "修改密码" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const current = screen.getByLabelText("当前密码");
+    expect(current).toHaveValue("");
+    expect(current).toHaveAttribute("type", "password");
+    await user.type(current, "temporary");
+    await user.type(screen.getByLabelText("新密码"), "short");
+    await user.type(screen.getByLabelText("确认新密码"), "short");
+    await user.click(screen.getByRole("button", { name: "更新密码" }));
+    expect(screen.getByRole("alert")).toBeVisible();
+    const form = screen.getByRole("form", { name: "账号安全" });
+    await user.click(within(form).getByRole("button", { name: "取消" }));
+    expect(screen.getByRole("button", { name: "修改密码" })).toHaveFocus();
+    expect(name).toHaveValue("林晚 A");
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByLabelText("新密码")).toHaveValue("");
+    expect(screen.getByLabelText("确认新密码")).toHaveValue("");
+    expect(changePassword).not.toHaveBeenCalled();
   });
 
   it("validates change password client rules, handles 400 INVALID_CURRENT_PASSWORD inline without logging out, and clears fields on 204 success", async () => {
@@ -467,7 +501,10 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
     await openSettingsFromSidebar(user);
 
+    expect(screen.queryByLabelText("当前密码")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "修改密码" }));
     const currentInput = screen.getByLabelText("当前密码");
+    expect(currentInput).toHaveFocus();
     const newInput = screen.getByLabelText("新密码");
     const confirmInput = screen.getByLabelText("确认新密码");
     const updateBtn = screen.getByRole("button", { name: "更新密码" });
@@ -516,10 +553,13 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
 
     expect(await screen.findByText("密码已更新")).toBeInTheDocument();
     expect(passwordCalls).toBe(2);
-    expect(currentInput).toHaveValue("");
-    expect(newInput).toHaveValue("");
-    expect(confirmInput).toHaveValue("");
-    expect(currentInput).toHaveAttribute("type", "password");
+    expect(screen.getByRole("button", { name: "修改密码" })).toHaveFocus();
+    expect(screen.queryByLabelText("当前密码")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "修改密码" }));
+    expect(screen.getByLabelText("当前密码")).toHaveValue("");
+    expect(screen.getByLabelText("新密码")).toHaveValue("");
+    expect(screen.getByLabelText("确认新密码")).toHaveValue("");
+    expect(screen.getByLabelText("当前密码")).toHaveAttribute("type", "password");
   });
 
   it("hydrates preferences from /auth/me, coalesces rapid multi-field edits into minimal deltas, rolls back failed fields cleanly, and applies density & defaultView", async () => {
@@ -994,6 +1034,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
     // Also start an in-flight password write at the same time
+    await user.click(screen.getByRole("button", { name: "修改密码" }));
     await user.type(screen.getByLabelText("当前密码"), "OldPass123!");
     await user.type(screen.getByLabelText("新密码"), "NewPass123!");
     await user.type(screen.getByLabelText("确认新密码"), "NewPass123!");
@@ -1108,6 +1149,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     await user.type(acctAName, "Account A Mutated");
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
+    await user.click(screen.getByRole("button", { name: "修改密码" }));
     await user.type(screen.getByLabelText("当前密码"), "OldPass123!");
     await user.type(screen.getByLabelText("新密码"), "NewPass123!");
     await user.type(screen.getByLabelText("确认新密码"), "NewPass123!");
@@ -1420,27 +1462,22 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     );
 
     const nameInput = screen.getByLabelText("显示名称");
-    const saveBtn = screen.getByRole("button", { name: "保存修改" });
-    const resetBtn = screen.getByRole("button", { name: "重置" });
-
     await user.clear(nameInput);
     await user.type(nameInput, "Standalone Nova");
+    const saveBtn = screen.getByRole("button", { name: "保存修改" });
     expect(saveBtn).toBeEnabled();
-
     await user.click(saveBtn);
     expect(await screen.findByText("个人资料已更新")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "取消" })).toBeNull();
 
-    // Save and Reset MUST be disabled immediately after save even without parent onUserUpdated
-    expect(saveBtn).toBeDisabled();
-    expect(resetBtn).toBeDisabled();
-
-    // Subsequent edit + Reset reverts to "Standalone Nova", NOT stale prop "林晚"
+    // Cancel must restore the server-confirmed profile even without onUserUpdated.
     await user.clear(nameInput);
     await user.type(nameInput, "Unsaved Temp");
-    expect(saveBtn).toBeEnabled();
-    await user.click(resetBtn);
+    expect(screen.getByRole("button", { name: "保存修改" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "取消" }));
     expect(nameInput).toHaveValue("Standalone Nova");
-    expect(saveBtn).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "保存修改" })).toBeNull();
   });
 
   it("Important #5: suppresses Ctrl/Cmd+K while focused in Settings form inputs without breaking CommandPalette toggle elsewhere", async () => {
@@ -1488,6 +1525,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     expect(nameInput).toHaveFocus();
 
     // Focus Current Password input and press Ctrl+K -> CommandPalette must NOT open
+    await user.click(screen.getByRole("button", { name: "修改密码" }));
     const passwordInput = screen.getByLabelText("当前密码");
     passwordInput.focus();
     await user.keyboard("{Control>}k{/Control}");
@@ -2069,6 +2107,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     expect(await screen.findByRole("heading", { name: "今天" })).toBeInTheDocument();
     await openSettingsFromSidebar(user);
 
+    await user.click(screen.getByRole("button", { name: "修改密码" }));
     await user.type(screen.getByLabelText("当前密码"), "OldPass123!");
     await user.type(screen.getByLabelText("新密码"), "NewPass123!");
     await user.type(screen.getByLabelText("确认新密码"), "NewPass123!");
@@ -2286,6 +2325,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     await user.type(nameInput, "Confirmed Name");
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
+    await user.click(screen.getByRole("button", { name: "修改密码" }));
     const currentPwd = screen.getByLabelText("当前密码");
     const newPwd = screen.getByLabelText("新密码");
     const confirmPwd = screen.getByLabelText("确认新密码");
@@ -2325,9 +2365,11 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
         name: "打开账户菜单（Confirmed Name）",
       }),
     ).toBeInTheDocument();
-    expect(currentPwd).toHaveValue("");
-    expect(newPwd).toHaveValue("");
-    expect(confirmPwd).toHaveValue("");
+    expect(screen.queryByLabelText("当前密码")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "修改密码" }));
+    expect(screen.getByLabelText("当前密码")).toHaveValue("");
+    expect(screen.getByLabelText("新密码")).toHaveValue("");
+    expect(screen.getByLabelText("确认新密码")).toHaveValue("");
   });
 
   it("Round 2 Important #4: does not mutate UI state or localStorage for preferences, theme, or locale during an in-flight logout that fails with 502", async () => {

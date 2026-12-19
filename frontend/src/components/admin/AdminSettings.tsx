@@ -1,20 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { AdminSmtp, SiteSettings } from "@contracts/api";
-import { AlertTriangle, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff, Globe, HardDrive, Info, LockKeyhole, Mail, Megaphone, ShieldAlert, Ticket, UserPlus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { SettingsCard } from "@/components/settings/SettingsCard";
+import { SettingsPane, settingsNavClass, settingsNavItemClass } from "@/components/settings/SettingsLayout";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { ConfirmDialog, LimitField, useAdmin, type Limit } from "./AdminControls";
+import { ConfirmDialog, LimitField, MailTestForm, StatusBadge, useAdmin, type Limit } from "./AdminControls";
 
 const NUMBER_KEYS = [
   "createLimit",
@@ -42,23 +36,39 @@ type TextKey = "loginNotice" | "banner" | "popup";
 
 type SettingsDraft = Omit<SiteSettings, NumberKey> & Record<NumberKey, string>;
 
+const REGISTRATION_MODES = [
+  { mode: "open", icon: Globe },
+  { mode: "invite_only", icon: Mail },
+  { mode: "disabled", icon: LockKeyhole },
+] as const;
+
 const SECTIONS = [
   {
-    id: "registration",
+    id: "registration", group: "access", icon: UserPlus,
     fields: ["registrationMode", "reviewRequired", "inviteExempt", "allowReapply", "emailNotifications"],
   },
-  { id: "smtp", fields: [] },
-  { id: "teams", fields: ["createLimit", "joinLimit", "memberLimit"] },
-  { id: "invites", fields: ["allowInvitedRegistration", "inviteDays", "inviteUses"] },
+  { id: "invites", group: "access", icon: Ticket, fields: ["allowInvitedRegistration", "inviteDays", "inviteUses"] },
+  { id: "teams", group: "access", icon: Users, fields: ["createLimit", "joinLimit", "memberLimit"] },
+  { id: "smtp", group: "services", icon: Mail, fields: [] },
   {
-    id: "storage",
+    id: "storage", group: "services", icon: HardDrive,
     fields: ["uploadsEnabled", "fileMb", "userMb", "teamMb", "totalMb", "warningPercent"],
   },
-  { id: "notices", fields: ["loginNotice", "banner", "popup"] },
-  { id: "maintenance", fields: ["maintenance"] },
-] as const satisfies readonly { id: string; fields: readonly (keyof SiteSettings)[] }[];
+  { id: "notices", group: "system", icon: Megaphone, fields: ["loginNotice", "banner", "popup"] },
+  { id: "maintenance", group: "system", icon: ShieldAlert, fields: ["maintenance"] },
+] as const;
 
-type SectionId = (typeof SECTIONS)[number]["id"];
+type Section = (typeof SECTIONS)[number];
+type SectionId = Section["id"];
+
+// The API replaces all site settings. Only copy the active section across the draft boundary.
+function withSection(base: SettingsDraft, source: SettingsDraft, section: Section) {
+  const next = { ...base };
+  section.fields.forEach(<K extends keyof SettingsDraft>(key: K) => {
+    next[key] = source[key];
+  });
+  return next;
+}
 
 type SmtpDraft = {
   host: string;
@@ -233,7 +243,6 @@ function getSmtpChangedCount(draft: SmtpDraft, base: AdminSmtp): number {
 
 function getChanges(draft: SettingsDraft, base: SiteSettings) {
   const counts = new Map<SectionId, number>();
-  let changedCount = 0;
   for (const { id, fields } of SECTIONS) {
     const count = fields.filter((key) => {
       const value = draft[key];
@@ -243,16 +252,17 @@ function getChanges(draft: SettingsDraft, base: SiteSettings) {
         : value !== original;
     }).length;
     counts.set(id, count);
-    changedCount += count;
   }
-  return { counts, changedCount };
+  return counts;
 }
 
 export function AdminSettings({
+  actions,
   resetVersion = 0,
   onDirty,
   scrollToAnchor,
 }: {
+  actions: ReactNode;
   resetVersion?: number;
   onDirty: (changed: boolean) => void;
   scrollToAnchor?: { id: string; seq: number };
@@ -262,6 +272,7 @@ export function AdminSettings({
     t,
     root,
     busy,
+    testingMail,
     save,
   } = useAdmin();
   const [draft, setDraft] = useState<SettingsDraft>(() => toDraft(settings));
@@ -271,11 +282,12 @@ export function AdminSettings({
   const committedSettingsRef = useRef<SiteSettings>(settings);
   const committedSmtpRef = useRef<AdminSmtp>(smtp);
   const prevResetVersionRef = useRef(resetVersion);
-  const noticeIdPrefix = useId();
+  const fieldIdPrefix = useId();
   const navRef = useRef<HTMLElement>(null);
-  const bottomTarget = useRef<{ id: SectionId; scrollTop: number } | null>(null);
   const [activeSection, setActiveSection] = useState<SectionId>("registration");
   const [smtpDraft, setSmtpDraft] = useState<SmtpDraft>(() => toSmtpDraft(smtp));
+  const [showPassword, setShowPassword] = useState(false);
+  const [invalidFields, setInvalidFields] = useState<Partial<Record<keyof SmtpDraft, boolean>>>({});
   const sections = root ? SECTIONS : SECTIONS.filter(({ id }) => id !== "smtp");
 
   useEffect(() => {
@@ -304,24 +316,17 @@ export function AdminSettings({
     }
   }, [settings, smtp, resetVersion]);
 
-  const smtpChangedCount = useMemo(
-    () => (root ? getSmtpChangedCount(smtpDraft, smtp) : 0),
-    [root, smtpDraft, smtp],
-  );
-  const smtpDirty = smtpChangedCount > 0;
-  const { counts, changedCount } = useMemo(() => {
-    const result = getChanges(draft, settings);
-    if (root) {
-      result.counts.set("smtp", smtpChangedCount);
-    }
-    return result;
-  }, [draft, settings, root, smtpChangedCount]);
-  const dirty = changedCount > 0;
-  const anyDirty = dirty || smtpDirty;
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
-  const smtpDirtyRef = useRef(smtpDirty);
-  smtpDirtyRef.current = smtpDirty;
+  const current = sections.find(({ id }) => id === activeSection) ?? SECTIONS[0];
+  const counts = getChanges(draft, settings);
+  if (root) counts.set("smtp", getSmtpChangedCount(smtpDraft, smtp));
+  const changedCount = counts.get(current.id) ?? 0;
+  const otherDirty = sections.some(({ id }) => id !== current.id && counts.get(id));
+  const anyDirty = changedCount > 0 || otherDirty;
+
+  useEffect(() => {
+    setShowPassword(false);
+    setInvalidFields({});
+  }, [current.id, resetVersion, smtp]);
 
   useEffect(() => {
     onDirty(anyDirty);
@@ -331,101 +336,51 @@ export function AdminSettings({
     return () => onDirty(false);
   }, [onDirty]);
 
-  useEffect(() => {
-    const nav = navRef.current;
-    const scroller = nav?.closest<HTMLElement>("[data-admin-scroll]");
-    if (!nav || !scroller) return;
-    const currentSections = sections.map(({ id }) => ({
-      id,
-      element: document.getElementById(`settings-${id}`)!,
-    }));
-    const update = () => {
-      const { scrollTop, clientHeight, scrollHeight } = scroller;
-      if (bottomTarget.current) {
-        if (scrollTop < bottomTarget.current.scrollTop) bottomTarget.current = null;
-        else bottomTarget.current.scrollTop = scrollTop;
-      }
-      if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
-        setActiveSection(bottomTarget.current?.id ?? "maintenance");
-        return;
-      }
-      const offset = parseFloat(getComputedStyle(currentSections[0].element).scrollMarginTop);
-      const boundary = scroller.getBoundingClientRect().top + offset + 1;
-      let current: SectionId = "registration";
-      for (const { id, element } of currentSections) {
-        if (element.getBoundingClientRect().top > boundary) break;
-        current = id;
-      }
-      setActiveSection(scrollTop > 0 ? current : "registration");
-    };
-    update();
-    scroller.addEventListener("scroll", update);
-    const observer = new ResizeObserver(update);
-    observer.observe(scroller);
-    observer.observe(nav.closest("form")!);
-    return () => {
-      scroller.removeEventListener("scroll", update);
-      observer.disconnect();
-    };
-  }, [sections]);
-
-  useEffect(() => {
-    const nav = navRef.current;
-    const active = nav?.querySelector<HTMLElement>('[aria-current="location"]');
-    if (!nav || !active) return;
-    const reveal = () => {
-      const left = active.offsetLeft - nav.scrollLeft;
-      if (left < 0) nav.scrollLeft += left;
-      else if (left + active.offsetWidth > nav.clientWidth) {
-        nav.scrollLeft += left + active.offsetWidth - nav.clientWidth;
-      }
-    };
-    const observer = new ResizeObserver(reveal);
-    observer.observe(nav);
-    return () => observer.disconnect();
-  }, [activeSection]);
-
-  function scrollToSection(id: SectionId) {
-    const target = document.getElementById(`settings-${id}`);
-    if (!target || typeof target.scrollIntoView !== "function") return;
-    // Several short sections can share the same final scroll position.
-    const scroller = navRef.current?.closest<HTMLElement>("[data-admin-scroll]");
-    if (scroller) {
-      const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-      const remaining = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-      const offset = parseFloat(getComputedStyle(target).scrollMarginTop);
-      bottomTarget.current =
-        top - offset >= remaining - 1 ? { id, scrollTop: scroller.scrollTop } : null;
-    }
+  function selectSection(id: SectionId) {
     setActiveSection(id);
-    const reduced =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+    const nav = navRef.current;
+    const button = nav?.querySelector<HTMLButtonElement>(`[data-section="${id}"]`);
+    button?.focus({ preventScroll: true });
+    if (nav && (nav.scrollWidth > nav.clientWidth || nav.scrollHeight > nav.clientHeight)) {
+      button?.scrollIntoView({ inline: "center", block: "nearest" });
+    }
   }
 
   useEffect(() => {
-    if (scrollToAnchor && scrollToAnchor.seq > 0) {
-      const section = sections.find(({ id }) => id === scrollToAnchor.id);
-      if (section) scrollToSection(section.id);
+    if (!scrollToAnchor?.seq) return;
+    const target = SECTIONS.find(({ id }) => id === scrollToAnchor.id);
+    if (target && (root || target.id !== "smtp")) selectSection(target.id);
+  }, [scrollToAnchor, root]);
+
+  function cancelChanges() {
+    if (current.id === "smtp") {
+      setSmtpDraft(toSmtpDraft(smtp));
+      setShowPassword(false);
+      setInvalidFields({});
+    } else {
+      setDraft(withSection(draft, toDraft(settings), current));
     }
-  }, [scrollToAnchor]);
+  }
 
   async function commitSave(payload: SiteSettings) {
     return save("settings", payload, {
       onCommitted: () => {
         committedSettingsRef.current = payload;
-        setDraft(toDraft(payload));
-        onDirty(smtpDirtyRef.current);
+        setDraft((prev) => withSection(prev, toDraft(payload), current));
+        onDirty(otherDirty);
       },
     });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!root) return;
-    const payload = toPayload(draft);
+    if (!root || busy || !changedCount) return;
+    if (current.id === "smtp") {
+      if (testingMail) return;
+      await saveSmtp();
+      return;
+    }
+    const payload = toPayload(withSection(toDraft(settings), draft, current));
     if (payload.maintenance && !settings.maintenance) {
       setPendingMaintenancePayload(payload);
       return;
@@ -459,7 +414,7 @@ export function AdminSettings({
         onCommitted: () => {
           committedSmtpRef.current = nextCommitted;
           setSmtpDraft(toSmtpDraft(nextCommitted));
-          onDirty(dirtyRef.current);
+          onDirty(otherDirty);
         },
       },
     );
@@ -470,9 +425,13 @@ export function AdminSettings({
   }
 
   const registrationClosed = draft.registrationMode === "disabled";
-  const reviewInactive = registrationClosed || !draft.reviewRequired;
   const inviteOnlyConflict =
-    draft.registrationMode === "invite_only" && !draft.allowInvitedRegistration;
+    current.id === "registration"
+      ? draft.registrationMode === "invite_only" && !settings.allowInvitedRegistration
+      : current.id === "invites" && settings.registrationMode === "invite_only" && !draft.allowInvitedRegistration;
+  // Keep edited limits available for validation even if uploads are paused.
+  const storageLimitsEdited =
+    (counts.get("storage") ?? 0) > (draft.uploadsEnabled === settings.uploadsEnabled ? 0 : 1);
 
   function renderToggle(
     key: BoolKey,
@@ -507,366 +466,390 @@ export function AdminSettings({
     );
   }
 
-  function renderSmtpField(
-    name: keyof Omit<SmtpDraft, "port"> | "port",
-    label: string,
-    type = "text",
-  ) {
-    const value = smtpDraft[name];
+  function savedSummary() {
+    switch (current.id) {
+      case "registration":
+        if (settings.registrationMode === "invite_only" && !settings.allowInvitedRegistration) {
+          return t("admin.closed");
+        }
+        return t(settings.registrationMode === "disabled" ? "admin.closed" : `admin.${settings.registrationMode}`);
+      case "invites":
+        return t(settings.allowInvitedRegistration ? "admin.inviteRegistrationOn" : "admin.inviteRegistrationOff");
+      case "teams":
+        return t("admin.teamLimitsSummary", { count: current.fields.filter((key) => settings[key] !== -1).length });
+      case "storage":
+        return t(settings.uploadsEnabled ? "admin.uploadsOn" : "admin.uploadsOff");
+      case "notices":
+        return t("admin.noticesSummary", { count: TEXT_KEYS.filter((key) => settings[key].trim()).length });
+      case "maintenance":
+        return t(settings.maintenance ? "admin.maintenanceOn" : "admin.maintenanceOff");
+      case "smtp":
+        return t(diagnostics.mailConfigured ? "admin.ready" : "admin.notReady");
+    }
+  }
+
+  function renderSmtpField(name: keyof SmtpDraft, label: string, type = "text") {
+    const id = `${fieldIdPrefix}-smtp-${name}`;
+    const password = name === "password";
+    const error = name === "host" ? "admin.smtpHostError"
+      : name === "port" ? "admin.smtpPortError"
+      : name === "from" ? "admin.smtpFromError"
+      : password ? "admin.smtpPasswordError" : null;
+    const invalid = error && invalidFields[name];
+
+    function check(input: HTMLInputElement) {
+      const invalid = !input.validity.valid;
+      setInvalidFields((fields) => ({ ...fields, [name]: invalid }));
+    }
+
     return (
-      <label className="space-y-1.5 text-sm">
-        <span className="text-text-secondary">{label}</span>
-        <Input
-          type={type}
-          value={value}
-          onChange={(event) =>
-            setSmtpDraft((draft) => ({ ...draft, [name]: event.target.value }))
-          }
-          className="bg-background"
-          autoComplete={name === "password" ? "new-password" : "off"}
-        />
-      </label>
+      <div className="min-w-0 space-y-1.5 text-sm">
+        <label htmlFor={id} className="text-text-secondary">{label}</label>
+        <div className="relative">
+          <Input
+            id={id}
+            type={password && showPassword ? "text" : type}
+            required={name !== "user" && !password}
+            pattern={name === "host" ? ".*\\S.*" : password ? ".{0,512}" : undefined}
+            min={name === "port" ? 1 : undefined}
+            max={name === "port" ? 65535 : undefined}
+            maxLength={password ? undefined : 254}
+            value={smtpDraft[name]}
+            aria-invalid={invalid || undefined}
+            aria-describedby={invalid ? `${id}-error` : undefined}
+            onBlur={(event) => check(event.currentTarget)}
+            onInvalid={(event) => check(event.currentTarget)}
+            onChange={(event) => {
+              const input = event.currentTarget;
+              if (invalid) check(input);
+              const value = input.value;
+              setSmtpDraft((draft) => ({ ...draft, [name]: value }));
+            }}
+            className={cn("bg-background", password && "pr-10")}
+            autoComplete={password ? "new-password" : "off"}
+          />
+          {password && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="absolute top-1/2 right-1 -translate-y-1/2"
+              aria-label={t(showPassword ? "settings.security.hidePassword" : "settings.security.showPassword")}
+              onClick={() => setShowPassword((show) => !show)}
+            >
+              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+            </Button>
+          )}
+        </div>
+        {error && invalid && (
+          <p id={`${id}-error`} role="alert" className="text-xs text-danger-text">{t(error)}</p>
+        )}
+      </div>
     );
   }
 
-  return (
-    <form className="mx-auto max-w-3xl space-y-5 pt-2" onSubmit={submit}>
-      {!root && (
-        <p className="rounded-xl border border-border bg-muted/50 px-4 py-2.5 text-sm text-text-secondary">
-          {t("admin.readOnly")}
-        </p>
-      )}
+  const showReview = current.id === "registration" && !registrationClosed;
+  const saveActions = root && changedCount > 0 && (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+      <span role="status" className="text-xs text-text-secondary tabular-nums">
+        {t("admin.unsavedChangesCount", { count: changedCount })}
+      </span>
+      <div className="ml-auto flex items-center gap-2">
+        <Button variant="outline" size="md" onClick={cancelChanges}>
+          {t("common.cancel")}
+        </Button>
+        <Button type="submit" size="md">
+          {busy ? t("admin.saving") : t("common.save")}
+        </Button>
+      </div>
+    </div>
+  );
 
+  return (
+    <>
       <nav
         ref={navRef}
         aria-label={t("admin.settingsNavAria")}
         data-glass-surface="admin-subnav"
-        className="sticky top-0 z-20 flex h-11 gap-1 overflow-x-auto border-b border-border bg-background/80 backdrop-blur-md [scrollbar-width:none] glass:rounded-b-xl glass:border-x glass:px-2 sm:gap-3"
+        className={settingsNavClass}
       >
-        {sections.map(({ id }) => {
+        {sections.map(({ id, group, icon: Icon }, index) => {
           const count = counts.get(id);
+          const selected = current.id === id;
           return (
-            <button
-              key={id}
-              type="button"
-              aria-controls={`settings-${id}`}
-              aria-current={activeSection === id ? "location" : undefined}
-              aria-description={count ? t("admin.unsavedChangesCount", { count }) : undefined}
-              onClick={() => scrollToSection(id)}
-              className={cn(
-                "relative shrink-0 cursor-pointer rounded-sm px-3 text-sm font-medium outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-ring",
-                activeSection === id
-                  ? "text-primary after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary"
-                  : "text-text-secondary hover:text-foreground",
+            <Fragment key={id}>
+              {sections[index - 1]?.group !== group && (
+                <span className={cn(
+                  "hidden px-3 pt-1 pb-1 text-xs font-medium text-text-secondary md:block",
+                  index > 0 && "mt-2 border-t border-border pt-4",
+                )}>
+                  {t(`admin.settingsGroup.${group}`)}
+                </span>
               )}
-            >
-              {t(`admin.settingsNav.${id}`)}
-              {!!count && (
-                <span aria-hidden="true" className="absolute top-3 right-0.5 size-1.5 rounded-full bg-primary" />
-              )}
-            </button>
+              <button
+                type="button"
+                data-section={id}
+                aria-current={selected ? "location" : undefined}
+                aria-description={count ? t("admin.unsavedChangesCount", { count }) : undefined}
+                onClick={() => selectSection(id)}
+                className={cn(settingsNavItemClass(selected), "relative")}
+              >
+                <Icon aria-hidden="true" className={cn("hidden size-4 shrink-0 md:block", selected && "text-primary")} />
+                {t(`admin.settingsNav.${id}`)}
+                {!!count && <span aria-hidden="true" className="absolute right-1.5 size-1.5 rounded-full bg-primary" />}
+              </button>
+            </Fragment>
           );
         })}
       </nav>
 
-      <fieldset disabled={busy} className="min-w-0 space-y-5 [&>[id]]:scroll-mt-16">
-        <Card
-          id="settings-registration"
-          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
-        >
-          <h2 className="text-sm font-semibold text-foreground">
-            {t("admin.settingsNav.registration")}
-          </h2>
-
-          {root ? (
-            <Select
-              name="registrationMode"
-              value={draft.registrationMode}
-              disabled={busy}
-              onValueChange={(value) =>
-                updateField("registrationMode", value as SiteSettings["registrationMode"])
-              }
-            >
-              <SelectTrigger
-                aria-label={t("admin.registrationMode")}
-                className="h-9 w-full bg-background max-md:h-11"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="open">{t("admin.open")}</SelectItem>
-                <SelectItem value="invite_only">{t("admin.invite_only")}</SelectItem>
-                <SelectItem value="disabled">{t("admin.closed")}</SelectItem>
-              </SelectContent>
-            </Select>
-          ) : (
-            <div className="flex items-center justify-between gap-4 text-sm">
-              <span>{t("admin.registrationMode")}</span>
-              <span>
-                {t(settings.registrationMode === "disabled"
-                  ? "admin.closed"
-                  : `admin.${settings.registrationMode}`)}
-              </span>
-            </div>
-          )}
-
-          {inviteOnlyConflict && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-warning/45 bg-warning/12 px-3 py-2.5 text-xs text-foreground"
-            >
-              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-              <p>{t("admin.inviteOnlyConflict")}</p>
-            </div>
-          )}
-
-          <div className="space-y-3 border-t border-border pt-3">
-            {registrationClosed ? (
-              <div className="space-y-3 rounded-lg border border-dashed border-border bg-muted/40 p-3">
-                <p className="text-xs text-text-secondary">{t("admin.registrationClosedNote")}</p>
-                {renderToggle("reviewRequired")}
-                {renderToggle("inviteExempt")}
-                {renderToggle("allowReapply")}
-                {renderToggle("emailNotifications", {
-                  disabled: !diagnostics.mailConfigured && !draft.emailNotifications,
-                })}
-                {!diagnostics.mailConfigured && (
-                  <p className="text-xs text-text-secondary">{t("admin.mailHelp")}</p>
+      <SettingsPane section={current.id} label={t(`admin.settingsNav.${current.id}`)}>
+        <div className="space-y-5">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground">
+                {current.id === "maintenance" && (
+                  <ShieldAlert className="size-5 shrink-0 text-warning" aria-hidden="true" />
                 )}
-              </div>
-            ) : (
-              <>
-                {renderToggle("reviewRequired")}
-                <div
-                  className={cn(
-                    "space-y-3",
-                    reviewInactive && "rounded-lg border border-dashed border-border bg-muted/40 p-3",
-                  )}
-                >
-                  {reviewInactive && (
+                {t(current.id === "maintenance" ? "admin.maintenanceDangerTitle" : `admin.settingsNav.${current.id}`)}
+              </h2>
+              {current.id === "smtp" ? (
+                <StatusBadge tone={diagnostics.mailConfigured ? "success" : "warning"}>
+                  {savedSummary()}
+                </StatusBadge>
+              ) : (
+                <span className="text-xs text-text-secondary">
+                  {t("admin.liveSetting", { value: savedSummary() })}
+                </span>
+              )}
+            </div>
+            {actions}
+            <p className="text-xs text-muted-foreground max-md:col-span-2">
+              {t(`admin.settingsIntro.${current.id}`)}
+            </p>
+          </div>
+          {!root && (
+            <p className="rounded-xl border border-border bg-muted/50 px-4 py-2.5 text-sm text-text-secondary">
+              {t("admin.readOnly")}
+            </p>
+          )}
+          <form onSubmit={submit}>
+            <fieldset disabled={busy || (current.id === "smtp" && testingMail)} className="min-w-0 space-y-5">
+              <SettingsCard
+                id={`settings-${current.id}`}
+                data-glass-surface={current.id === "maintenance" ? "admin-warning-card" : undefined}
+                className={cn("space-y-5", current.id === "maintenance" && "border-warning/50 bg-warning/5")}
+              >
+                {current.id === "registration" && (
+                  root ? (
+                    <fieldset className="min-w-0 space-y-2.5">
+                      <legend className="text-[15px] font-semibold">{t("admin.registrationMode")}</legend>
+                      <div className="@container relative grid grid-cols-3 rounded-xl bg-muted/80 p-1">
+                        <div aria-hidden="true" className="pointer-events-none absolute inset-1">
+                          <div
+                            className="h-full w-1/3 rounded-lg bg-popover shadow-sm motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out"
+                            style={{ transform: `translateX(${REGISTRATION_MODES.findIndex(({ mode }) => mode === draft.registrationMode) * 100}%)` }}
+                          />
+                        </div>
+                        {REGISTRATION_MODES.map(({ mode, icon: Icon }) => (
+                          <label key={mode} className="relative cursor-pointer">
+                            <input
+                              className="peer sr-only"
+                              type="radio"
+                              name="registrationMode"
+                              value={mode}
+                              checked={draft.registrationMode === mode}
+                              onChange={() => updateField("registrationMode", mode)}
+                            />
+                            <span className="flex h-full min-h-10 items-center justify-center gap-2 rounded-lg px-1 py-2 text-center text-sm font-medium text-text-secondary peer-enabled:hover:bg-foreground/5 peer-checked:font-semibold peer-checked:text-primary peer-focus-visible:outline-2 peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed @max-sm:flex-col @max-sm:gap-1 @max-sm:text-[13px]">
+                              <Icon aria-hidden="true" className="size-4 shrink-0" />
+                              {t(mode === "disabled" ? "admin.closed" : `admin.${mode}`)}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      <p className="flex items-start gap-1.5 text-[13px] leading-5 text-muted-foreground">
+                        <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                        {t(`admin.registrationHint.${draft.registrationMode}`)}
+                      </p>
+                    </fieldset>
+                  ) : (
+                    <div className="flex items-center justify-between gap-4 text-sm">
+                      <span>{t("admin.registrationMode")}</span>
+                      <span>
+                        {t(settings.registrationMode === "disabled"
+                          ? "admin.closed"
+                          : `admin.${settings.registrationMode}`)}
+                      </span>
+                    </div>
+                  )
+                )}
+
+                {current.id === "invites" && (
+                  <>
+                    {renderToggle("allowInvitedRegistration")}
+                    {root && <p className="text-xs text-text-secondary">{t("admin.inviteHelp")}</p>}
+                    <div className="grid grid-cols-2 gap-4">
+                      {renderNumberField("inviteDays")}
+                      {renderNumberField("inviteUses")}
+                    </div>
+                  </>
+                )}
+
+                {inviteOnlyConflict && (
+                  <div role="alert" className="flex items-start gap-2 rounded-lg border border-warning/45 bg-warning/10 p-3 text-sm">
+                    <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden="true" />
+                    <div>
+                      <p>{t("admin.inviteOnlyConflict")}</p>
+                      <Button
+                        variant="link"
+                        className="px-0"
+                        onClick={() => selectSection(current.id === "invites" ? "registration" : "invites")}
+                      >
+                        {t(current.id === "invites" ? "admin.configureRegistration" : "admin.configureInvites")}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {current.id === "teams" && (
+                  <>
+                    {root && <p className="text-sm text-text-secondary">{t("admin.limitHelp")}</p>}
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      {renderNumberField("createLimit")}
+                      {renderNumberField("joinLimit")}
+                      {renderNumberField("memberLimit")}
+                    </div>
+                  </>
+                )}
+
+                {root && current.id === "smtp" && (
+                  <>
+                    <p className="text-sm leading-relaxed text-text-secondary">{t("admin.smtpHelp")}</p>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {renderSmtpField("host", t("admin.smtpHost"))}
+                      {renderSmtpField("port", t("admin.smtpPort"), "number")}
+                      {renderSmtpField("from", t("admin.smtpFrom"), "email")}
+                      {renderSmtpField("user", t("admin.smtpUser"))}
+                      {renderSmtpField("password", t("admin.smtpPassword"), "password")}
+                    </div>
+                    {smtp.passwordConfigured && (
+                      <p className="text-xs text-text-secondary">{t("admin.smtpPasswordConfigured")}</p>
+                    )}
+                  </>
+                )}
+
+                {current.id === "storage" && (
+                  <>
+                    {renderToggle("uploadsEnabled")}
+                    {!draft.uploadsEnabled && (
+                      <p className="text-sm text-text-secondary">{t("admin.uploadsDisabledNote")}</p>
+                    )}
+                    {(draft.uploadsEnabled || storageLimitsEdited || !root) && (
+                      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                        {renderNumberField("fileMb")}
+                        {renderNumberField("userMb")}
+                        {renderNumberField("teamMb")}
+                        {renderNumberField("totalMb")}
+                        {renderNumberField("warningPercent")}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {current.id === "notices" && TEXT_KEYS.map((key) => {
+                  if (!root) {
+                    return (
+                      <dl key={key} className="space-y-1.5 text-sm">
+                        <dt className="text-text-secondary">{t(`admin.${key}`)}</dt>
+                        <dd className="whitespace-pre-wrap wrap-anywhere">{settings[key] || "—"}</dd>
+                      </dl>
+                    );
+                  }
+                  const fieldId = `${fieldIdPrefix}-${key}`;
+                  const len = draft[key].length;
+                  return (
+                    <div key={key} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-sm">
+                        <label htmlFor={fieldId} className="text-text-secondary">
+                          {t(`admin.${key}`)}
+                        </label>
+                        <span
+                          className={cn(
+                            "text-xs tabular-nums",
+                            len >= 2000
+                              ? "font-medium text-destructive"
+                              : len >= 1800
+                                ? "font-medium text-warning-text"
+                                : "text-text-secondary",
+                          )}
+                        >
+                          {len} / 2000
+                        </span>
+                      </div>
+                      <Textarea
+                        id={fieldId}
+                        name={key}
+                        className="bg-background"
+                        maxLength={2000}
+                        rows={3}
+                        value={draft[key]}
+                        onChange={(event) => updateField(key, event.target.value)}
+                      />
+                    </div>
+                  );
+                })}
+
+                {current.id === "maintenance" && (
+                  <>
+                    <p className="text-sm leading-relaxed text-text-secondary">
+                      {t("admin.maintenanceDangerWarning")}
+                    </p>
+                    {renderToggle("maintenance")}
+                  </>
+                )}
+                {!showReview && saveActions}
+              </SettingsCard>
+
+              {showReview && (
+                <SettingsCard className="space-y-3">
+                  {renderToggle("reviewRequired")}
+                  {draft.reviewRequired ? (
+                    <div className="space-y-2 border-l-2 border-primary/20 pl-4">
+                      {renderToggle("inviteExempt")}
+                      {renderToggle("allowReapply")}
+                      {renderToggle("emailNotifications", {
+                        disabled: !diagnostics.mailConfigured && !draft.emailNotifications,
+                      })}
+                      {!diagnostics.mailConfigured && (
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-text-secondary">
+                          {t("admin.mailHelp")}
+                          {root && (
+                            <Button variant="link" className="px-0" onClick={() => selectSection("smtp")}>
+                              {t("admin.configureSmtp")}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
                     <p className="text-xs text-text-secondary">{t("admin.reviewDisabledNote")}</p>
                   )}
-                  {renderToggle("inviteExempt")}
-                  {renderToggle("allowReapply")}
-                  {renderToggle("emailNotifications", {
-                    disabled: !diagnostics.mailConfigured && !draft.emailNotifications,
-                  })}
-                  {!diagnostics.mailConfigured && (
-                    <p className="text-xs text-text-secondary">{t("admin.mailHelp")}</p>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        </Card>
-
-        {root && (
-          <Card
-            id="settings-smtp"
-            className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
-          >
-            <div>
-              <h2 className="text-sm font-semibold text-foreground">
-                {t("admin.settingsNav.smtp")}
-              </h2>
-              <p className="mt-1 text-xs text-text-secondary">{t("admin.smtpHelp")}</p>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              {renderSmtpField("host", t("admin.smtpHost"))}
-              {renderSmtpField("port", t("admin.smtpPort"))}
-              {renderSmtpField("from", t("admin.smtpFrom"))}
-              {renderSmtpField("user", t("admin.smtpUser"))}
-              {renderSmtpField("password", t("admin.smtpPassword"), "password")}
-              <div className="sm:col-span-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" onClick={() => void saveSmtp()} disabled={busy}>
-                    {t("admin.smtpSave")}
-                  </Button>
-                  {smtpDirty && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        committedSmtpRef.current = smtp;
-                        setSmtpDraft(toSmtpDraft(smtp));
-                      }}
-                    >
-                      {t("common.cancel")}
-                    </Button>
-                  )}
-                </div>
-                {smtp.passwordConfigured && (
-                  <p className="mt-2 text-xs text-text-secondary">
-                    {t("admin.smtpPasswordConfigured")}
-                  </p>
-                )}
-              </div>
-            </div>
-          </Card>
-        )}
-
-        <Card
-          id="settings-teams"
-          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
-        >
-          <div>
-            <h2 className="text-sm font-semibold text-foreground">
-              {t("admin.settingsNav.teams")}
-            </h2>
-            {root && <p className="mt-1 text-xs text-text-secondary">{t("admin.limitHelp")}</p>}
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {renderNumberField("createLimit")}
-            {renderNumberField("joinLimit")}
-            {renderNumberField("memberLimit")}
-          </div>
-        </Card>
-
-        <Card
-          id="settings-invites"
-          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
-        >
-          <h2 className="text-sm font-semibold text-foreground">
-            {t("admin.settingsNav.invites")}
-          </h2>
-          {renderToggle("allowInvitedRegistration")}
-          {root && <p className="text-xs text-text-secondary">{t("admin.inviteHelp")}</p>}
-          <div className="grid grid-cols-2 gap-4">
-            {renderNumberField("inviteDays")}
-            {renderNumberField("inviteUses")}
-          </div>
-        </Card>
-
-        <Card
-          id="settings-storage"
-          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
-        >
-          <h2 className="text-sm font-semibold text-foreground">
-            {t("admin.settingsNav.storage")}
-          </h2>
-          {renderToggle("uploadsEnabled")}
-          <div
-            className={cn(
-              "space-y-3",
-              !draft.uploadsEnabled &&
-                "rounded-lg border border-dashed border-border bg-muted/40 p-3",
-            )}
-          >
-            {!draft.uploadsEnabled && (
-              <p className="text-xs text-text-secondary">{t("admin.uploadsDisabledNote")}</p>
-            )}
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-              {renderNumberField("fileMb")}
-              {renderNumberField("userMb")}
-              {renderNumberField("teamMb")}
-              {renderNumberField("totalMb")}
-              {renderNumberField("warningPercent")}
-            </div>
-          </div>
-        </Card>
-
-        <Card
-          id="settings-notices"
-          className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6"
-        >
-          <h2 className="text-sm font-semibold text-foreground">
-            {t("admin.settingsNav.notices")}
-          </h2>
-          {TEXT_KEYS.map((key) => {
-            if (!root) {
-              return (
-                <dl key={key} className="space-y-1.5 text-sm">
-                  <dt className="text-text-secondary">{t(`admin.${key}`)}</dt>
-                  <dd className="whitespace-pre-wrap wrap-anywhere">{settings[key] || "—"}</dd>
-                </dl>
-              );
-            }
-            const fieldId = `${noticeIdPrefix}-${key}`;
-            const len = draft[key].length;
-            return (
-              <div key={key} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-sm">
-                  <label htmlFor={fieldId} className="text-text-secondary">
-                    {t(`admin.${key}`)}
-                  </label>
-                  <span
-                    className={cn(
-                      "text-xs tabular-nums",
-                      len >= 2000
-                        ? "font-medium text-destructive"
-                        : len >= 1800
-                          ? "font-medium text-warning-text"
-                          : "text-text-secondary",
-                    )}
-                  >
-                    {len} / 2000
-                  </span>
-                </div>
-                <Textarea
-                  id={fieldId}
-                  name={key}
-                  className="bg-background"
-                  maxLength={2000}
-                  rows={3}
-                  value={draft[key]}
-                  onChange={(event) => updateField(key, event.target.value)}
-                />
-              </div>
-            );
-          })}
-        </Card>
-
-        <Card
-          id="settings-maintenance"
-          data-glass-surface="admin-warning-card"
-          className="space-y-4 rounded-xl border-warning/50 bg-warning/5 p-5 shadow-[var(--shadow-sm)] sm:p-6"
-        >
-          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <ShieldAlert className="size-4 shrink-0 text-warning" aria-hidden="true" />
-            <h2>{t("admin.maintenanceDangerTitle")}</h2>
-          </div>
-          <p className="text-xs leading-relaxed text-text-secondary">
-            {t("admin.maintenanceDangerWarning")}
-          </p>
-          {renderToggle("maintenance")}
-        </Card>
-
-        {root && (
-          <div
-            data-glass-surface="admin-sticky-bar"
-            className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/90 px-4 py-3 shadow-[var(--shadow-md)] backdrop-blur-md"
-          >
-            <span className="text-xs text-text-secondary tabular-nums">
-              {dirty
-                ? smtpDirty
-                  ? t("admin.unsavedChangesWithSmtp", {
-                      count: changedCount,
-                      smtpCount: smtpChangedCount,
-                    })
-                  : t("admin.unsavedChangesCount", { count: changedCount })
-                : smtpDirty
-                  ? t("admin.smtpUnsavedChangesCount", { count: smtpChangedCount })
-                  : t("admin.allChangesSaved")}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                disabled={!dirty || busy}
-                onClick={() => {
-                  committedSettingsRef.current = settings;
-                  setDraft(toDraft(settings));
-                }}
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button type="submit" disabled={!dirty || busy}>
-                {t("common.save")}
-              </Button>
-            </div>
-          </div>
-        )}
-      </fieldset>
+                  {saveActions}
+                </SettingsCard>
+              )}
+            </fieldset>
+          </form>
+          {root && current.id === "smtp" && (
+            <SettingsCard>
+              {diagnostics.mailConfigured ? (
+                <MailTestForm unsaved={changedCount > 0} />
+              ) : (
+                <p className="text-sm text-text-secondary">{t("admin.testMailSetup")}</p>
+              )}
+            </SettingsCard>
+          )}
+        </div>
+      </SettingsPane>
 
       <ConfirmDialog
         open={pendingMaintenancePayload !== null}
@@ -885,6 +868,6 @@ export function AdminSettings({
           return ok;
         }}
       />
-    </form>
+    </>
   );
 }

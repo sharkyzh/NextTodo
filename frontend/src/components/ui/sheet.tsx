@@ -46,7 +46,7 @@ export function SheetOverlay({
 
 export interface SheetContentProps
   extends React.ComponentProps<typeof DialogPrimitive.Content> {
-  side?: "left" | "right";
+  side?: "left" | "right" | "bottom";
   showCloseButton?: boolean;
   closeLabel?: string;
   showOverlay?: boolean;
@@ -77,6 +77,8 @@ export function SheetContent({
           "fixed inset-y-0 z-50 flex flex-col bg-card text-card-foreground shadow-[var(--shadow-lg)] transition ease-in-out outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-150 data-[state=open]:duration-200",
           side === "right" &&
             "right-0 h-full w-full max-w-lg border-l border-border rounded-l-2xl data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right",
+          side === "bottom" &&
+            "inset-x-0 top-auto mx-auto max-h-[90dvh] w-full max-w-lg rounded-t-2xl border-t border-border data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
           side === "left" &&
             "left-0 h-full w-64 border-r border-border data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left",
           className,

@@ -14,8 +14,10 @@ import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { SettingsCard } from "../SettingsCard";
 
 interface AppearanceSectionProps {
+  grouped?: boolean;
   onChangeLocale: (locale: AppLocale) => void;
   onChangeThemeMode?: (mode: ThemeMode) => void;
   onChangeThemePalette?: (palette: ThemePalette) => void;
@@ -62,12 +64,14 @@ const THEME_MODE_ICONS: Record<ThemeMode, typeof Monitor> = {
 };
 
 export function AppearanceSection({
+  grouped = false,
   onChangeLocale,
   onChangeThemeMode,
   onChangeThemePalette,
   onChangeLiquidGlass,
 }: AppearanceSectionProps) {
   const { locale, t } = useI18n();
+  const Group = grouped ? SettingsCard : "div";
   const { theme, setTheme, palette, setPalette, liquidGlassEnabled, setLiquidGlass } =
     useTheme();
 
@@ -88,11 +92,11 @@ export function AppearanceSection({
   };
 
   return (
-    <div className="space-y-8">
+    <div className={grouped ? "space-y-5" : "space-y-8"}>
       {/* Section Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold tracking-tight text-foreground">
+          <h2 className={cn("font-semibold tracking-tight text-foreground", grouped ? "text-lg" : "text-base")}>
             {t("settings.appearance.title")}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -109,83 +113,85 @@ export function AppearanceSection({
       </div>
 
       {/* Display Mode */}
-      <fieldset className="space-y-3">
-        <legend className="text-sm font-semibold text-foreground">
-          {t("settings.theme")}
-        </legend>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          {THEME_MODES.map((option) => {
-            const Icon = THEME_MODE_ICONS[option];
-            const selected = theme === option;
-            const label = t(`theme.${option}`);
-            const descId = `settings-theme-desc-${option}`;
+      <Group>
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold text-foreground">
+            {t("settings.theme")}
+          </legend>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {THEME_MODES.map((option) => {
+              const Icon = THEME_MODE_ICONS[option];
+              const selected = theme === option;
+              const label = t(`theme.${option}`);
+              const descId = `settings-theme-desc-${option}`;
 
-            return (
-              <label
-                key={option}
-                className={cn(
-                  "relative flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
-                  selected
-                    ? "border-primary bg-brand-soft/75"
-                    : "border-border bg-card hover:border-input hover:bg-accent/50",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="settings-theme"
-                  value={option}
-                  checked={selected}
-                  aria-label={label}
-                  aria-describedby={descId}
-                  onChange={() => handleSelectThemeMode(option)}
-                  className="sr-only"
-                />
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
-                      selected
-                        ? "border-primary/30 bg-brand-badge-bg text-primary"
-                        : "border-border bg-sidebar text-text-secondary",
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "flex h-4 w-4 items-center justify-center rounded-full border transition-colors",
-                      selected
-                        ? "border-primary bg-primary text-primary-foreground"
-                        : "border-input bg-background",
-                    )}
-                  >
-                    {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-sm font-medium text-foreground">
-                    {label}
-                  </span>
-                  <span
-                    id={descId}
-                    aria-hidden="true"
-                    className="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
-                  >
-                    {t(`settings.themeDesc.${option}`)}
-                  </span>
-                </div>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
+              return (
+                <label
+                  key={option}
+                  className={cn(
+                    "relative flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring/50",
+                    selected
+                      ? "border-primary bg-brand-soft/75"
+                      : "border-border bg-card hover:border-input hover:bg-accent/50",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="settings-theme"
+                    value={option}
+                    checked={selected}
+                    aria-label={label}
+                    aria-describedby={descId}
+                    onChange={() => handleSelectThemeMode(option)}
+                    className="sr-only"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
+                        selected
+                          ? "border-primary/30 bg-brand-badge-bg text-primary"
+                          : "border-border bg-sidebar text-text-secondary",
+                      )}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "flex h-4 w-4 items-center justify-center rounded-full border transition-colors",
+                        selected
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-input bg-background",
+                      )}
+                    >
+                      {selected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="block text-sm font-medium text-foreground">
+                      {label}
+                    </span>
+                    <span
+                      id={descId}
+                      aria-hidden="true"
+                      className="mt-0.5 block text-[11px] leading-snug text-muted-foreground"
+                    >
+                      {t(`settings.themeDesc.${option}`)}
+                    </span>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+      </Group>
 
-      <Separator />
+      {!grouped && <Separator />}
 
       {/* Color Theme Palette */}
-      <div className="@container space-y-3">
+      <Group className="@container space-y-3">
         <fieldset
           aria-describedby="settings-palette-scope"
           className="min-w-0 space-y-3"
@@ -246,11 +252,11 @@ export function AppearanceSection({
         <p id="settings-palette-scope" className="text-xs text-muted-foreground">
           {t("settings.paletteScope")}
         </p>
-      </div>
+      </Group>
 
-      <Separator />
+      {!grouped && <Separator />}
 
-      <div className="flex items-center justify-between gap-4">
+      <Group className="flex items-center justify-between gap-4">
         <div className="min-w-0 space-y-1">
           <Label
             htmlFor="settings-liquid-glass"
@@ -276,12 +282,12 @@ export function AppearanceSection({
           checked={liquidGlassEnabled}
           onCheckedChange={onChangeLiquidGlass ?? setLiquidGlass}
         />
-      </div>
+      </Group>
 
-      <Separator />
+      {!grouped && <Separator />}
 
       {/* Interface Language */}
-      <div className="space-y-3">
+      <Group className="space-y-3">
         <fieldset
           aria-describedby="settings-language-scope"
           className="space-y-3"
@@ -371,7 +377,7 @@ export function AppearanceSection({
         >
           {t("language.syncHint")}
         </p>
-      </div>
+      </Group>
     </div>
   );
 }

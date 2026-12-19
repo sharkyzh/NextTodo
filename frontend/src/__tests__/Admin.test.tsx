@@ -167,6 +167,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function selectAdminSignOut(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: /打开账户菜单/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "退出登录" }));
+}
+
 async function openAdmin(
   role: AdminUser["role"] = "root",
   account = session.user,
@@ -179,7 +184,9 @@ async function openAdmin(
   vi.spyOn(api.admin, "save").mockResolvedValue(undefined);
   render(<App />);
   if (initialPath === "/admin") {
-    await screen.findByText(/等待审核|已处理全部申请/);
+    await screen.findByText("活跃用户");
+  } else if (initialPath === "/admin/settings" && (role === "root" || role === "auditor")) {
+    await screen.findByRole("navigation", { name: "设置分类导航" });
   } else {
     await screen.findByRole("button", { name: "刷新" });
   }
@@ -422,6 +429,17 @@ describe("site administration", () => {
     expect(api.admin.save).not.toHaveBeenCalled();
   });
 
+  it("restores focus to the current mobile menu when switching between overview and settings", async () => {
+    const user = await openAdmin();
+    for (const section of ["系统设置", "概览"]) {
+      await user.click(screen.getByRole("button", { name: "打开导航栏" }));
+      const drawer = within(await screen.findByRole("dialog", { name: "系统管理" }));
+      await user.click(drawer.getByRole("button", { name: section }));
+      expect(await screen.findByRole("heading", { name: section, level: 1 })).toBeVisible();
+      await waitFor(() => expect(screen.getByRole("button", { name: "打开导航栏" })).toHaveFocus());
+    }
+  });
+
   it("opens user details from the users list identity row without a redundant view action column", async () => {
     const user = await openAdmin("root", session.user, snapshot("root"), "/admin/users");
     const identityButton = await screen.findByRole("button", { name: /Chen chen@example.com/ });
@@ -431,14 +449,29 @@ describe("site administration", () => {
     expect(details.getAllByText("chen@example.com").length).toBeGreaterThanOrEqual(1);
   });
 
+  it.each([
+    { path: "/admin/users", name: "Chen", id: "member" },
+    { path: "/admin/teams", name: "Engineering", id: "team" },
+  ])("opens details from the status badge and row padding on $path", async ({ path, name, id }) => {
+    const user = await openAdmin("root", session.user, undefined, path);
+    const row = await screen.findByRole("row", { name: new RegExp(name) });
+    const trigger = within(row).getByRole("button");
+    for (const target of [within(row).getByText("正常"), row]) {
+      await user.click(target);
+      expect(window.location.search).toBe(`?id=${id}`);
+      expect(await screen.findByRole("dialog", { name })).toBeVisible();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(trigger).toHaveFocus());
+    }
+  });
+
   it("uses styled AlertDialog instead of window.confirm on unsaved navigation and saves full settings", async () => {
     const user = await openAdmin();
     const confirmSpy = vi.spyOn(window, "confirm");
     await user.click(screen.getByRole("button", { name: "系统设置" }));
     const review = screen.getByRole("switch", { name: "审核新用户注册" });
     await user.click(review);
-    await user.click(screen.getByRole("combobox", { name: "注册模式" }));
-    await user.click(await screen.findByRole("option", { name: "仅限邀请" }));
+    await user.click(screen.getByRole("radio", { name: "仅限邀请" }));
     await user.click(screen.getByRole("button", { name: "概览" }));
 
     expect(confirmSpy).not.toHaveBeenCalled();
@@ -456,6 +489,19 @@ describe("site administration", () => {
     });
   });
 
+  it("hides the review banner until a refresh finds pending applications", async () => {
+    const data = snapshot("root");
+    const user = await openAdmin("root", session.user, {
+      ...data,
+      users: data.users.filter((item) => item.status !== "pending"),
+    });
+    expect(screen.queryByText(/等待审核|已处理全部申请/)).not.toBeInTheDocument();
+
+    vi.mocked(api.admin.load).mockResolvedValueOnce(data);
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByRole("button", { name: /1 份申请等待审核/ })).toBeVisible();
+  });
+
   it("reviews selected applications only after confirmation and supports quick reject chips", async () => {
     const user = await openAdmin("operator");
     await user.click(screen.getByText("1 份申请等待审核"));
@@ -469,12 +515,37 @@ describe("site administration", () => {
     await user.clear(reasonBox);
     await user.type(reasonBox, "Invalid");
     expect(api.admin.save).not.toHaveBeenCalled();
+    const data = snapshot("operator");
+    vi.mocked(api.admin.load).mockResolvedValueOnce({
+      ...data,
+      users: data.users.map((item) =>
+        item.status === "pending" ? { ...item, status: "rejected" } : item,
+      ),
+    });
     await user.click(dialog.getByRole("button", { name: "确认" }));
     expect(api.admin.save).toHaveBeenCalledWith("review", {
       ids: ["pending"],
       approve: false,
       reason: "Invalid",
     });
+    expect(await screen.findByText("已处理全部申请")).toBeVisible();
+  });
+
+  it("does not announce completion if another application arrives during review", async () => {
+    const user = await openAdmin("operator");
+    await user.click(screen.getByText("1 份申请等待审核"));
+    await user.click(screen.getByLabelText("全选"));
+    await user.click(screen.getAllByRole("button", { name: "通过" })[0]);
+    const data = snapshot("operator");
+    vi.mocked(api.admin.load).mockResolvedValueOnce({
+      ...data,
+      users: data.users.map((item) =>
+        item.id === "member" ? { ...item, status: "pending" } : { ...item, status: "active" },
+      ),
+    });
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认" }));
+    expect(await screen.findByText("已保存")).toBeVisible();
+    expect(screen.queryByText("已处理全部申请")).not.toBeInTheDocument();
   });
 
   it("redirects operators away from settings and hides the entry in both menus", async () => {
@@ -510,7 +581,13 @@ describe("site administration", () => {
     });
     await user.click(screen.getByRole("button", { name: "系统设置" }));
     expect(screen.getByText("开放注册")).toBeVisible();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "邮件服务" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "系统公告" }));
     expect(screen.getByText("维护公告")).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "团队配额" }));
     expect(screen.getByText("0")).toBeVisible();
     expect(screen.getAllByText("不限").length).toBeGreaterThan(0);
     expect(screen.queryByRole("combobox")).toBeNull();
@@ -551,6 +628,7 @@ describe("site administration", () => {
     const user = await openAdmin();
     expect(screen.getByText("附件用量达到预警阈值。")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "系统设置" }));
+    await user.click(await screen.findByRole("button", { name: "邀请策略" }));
     const days = screen.getByLabelText("有效天数");
     await user.clear(days);
     await user.type(days, "0");
@@ -558,15 +636,20 @@ describe("site administration", () => {
     expect(api.admin.save).not.toHaveBeenCalled();
     await user.clear(days);
     await user.type(days, "7");
+    await user.click(await screen.findByRole("button", { name: "团队配额" }));
     const limit = screen.getByLabelText("可创建团队数");
     await user.clear(limit);
     await user.type(limit, "0");
     await user.click(screen.getByRole("button", { name: "保存" }));
     expect(api.admin.save).toHaveBeenCalledWith("settings", {
       ...snapshot("root").settings,
-      inviteDays: 7,
       createLimit: 0,
     });
+    await user.click(await screen.findByRole("button", { name: "邀请策略" }));
+    expect(screen.getByLabelText("有效天数")).toHaveValue(7);
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.getByLabelText("有效天数")).toHaveValue(-1);
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
   });
 
   it("syncs section/id URLs, normalizes unknown /admin subpaths, and responds to popstate", async () => {
@@ -690,6 +773,7 @@ describe("site administration", () => {
     expect(screen.getByText("系统当前处于维护模式")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "前往关闭" }));
     expect(window.location.pathname).toBe("/admin/settings");
+    expect(await screen.findByRole("switch", { name: "维护模式" })).toBeChecked();
   });
 
   it("keeps unsaved counts per settings section while navigating and reverting edits", async () => {
@@ -698,25 +782,86 @@ describe("site administration", () => {
     const registration = nav.getByRole("button", { name: "注册策略" });
     const quotas = nav.getByRole("button", { name: "团队配额" });
     expect(registration).toHaveAttribute("aria-current", "location");
+    const pane = within(screen.getByRole("region", { name: "注册策略" }));
+    expect(pane.getByRole("heading", { name: "注册策略" })).toBeVisible();
+    expect(pane.getByRole("button", { name: "刷新" })).toBeEnabled();
 
-    const review = screen.getByRole("switch", { name: "审核新用户注册" });
+    const review = pane.getByRole("switch", { name: "审核新用户注册" });
     await user.click(review);
     await user.click(quotas);
     expect(quotas).toHaveAttribute("aria-current", "location");
+    expect(quotas).toHaveFocus();
+    expect(screen.getByRole("region", { name: "团队配额" })).toBeVisible();
     expect(registration).not.toHaveAttribute("aria-current");
     expect(registration).toHaveAccessibleDescription("有 1 项未保存更改");
     expect(quotas).not.toHaveAccessibleDescription();
-
+    expect(screen.queryByRole("switch", { name: "审核新用户注册" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
     const limit = screen.getByLabelText("可创建团队数");
     await user.clear(limit);
     expect(quotas).toHaveAccessibleDescription("有 1 项未保存更改");
-    expect(screen.getByText("有 2 项未保存更改")).toBeVisible();
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
     await user.type(limit, "3");
     expect(quotas).not.toHaveAccessibleDescription();
     expect(registration).toHaveAccessibleDescription("有 1 项未保存更改");
-    await user.click(review);
+    await user.click(registration);
+    const restoredReview = screen.getByRole("switch", { name: "审核新用户注册" });
+    expect(restoredReview).not.toBeChecked();
+    await user.click(restoredReview);
     expect(registration).not.toHaveAccessibleDescription();
     expect(api.admin.save).not.toHaveBeenCalled();
+  });
+
+  it("checks invitation conflicts against saved policy and preserves hidden review choices across shortcuts", async () => {
+    const base = snapshot("root");
+    const user = await openAdmin("root", session.user, {
+      ...base,
+      settings: { ...base.settings, allowInvitedRegistration: false },
+    }, "/admin/settings");
+    await user.click(screen.getByRole("switch", { name: "受邀用户免审核" }));
+    await user.click(screen.getByRole("radio", { name: "关闭注册" }));
+    expect(screen.getByText("当前生效 · 开放注册")).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "审核新用户注册" })).toBeNull();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("radio", { name: "仅限邀请" })).toBeChecked();
+    expect(screen.getByRole("alert")).toHaveTextContent(/新用户将完全无法注册/);
+    await user.click(screen.getByRole("button", { name: "查看邀请策略" }));
+    await user.click(screen.getByRole("switch", { name: "允许团队邀请新用户注册" }));
+    await user.click(screen.getByRole("button", { name: "注册策略" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/新用户将完全无法注册/);
+    expect(screen.getByRole("switch", { name: "受邀用户免审核" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "配置邮件服务" }));
+    expect(screen.getByRole("button", { name: "邮件服务" })).toHaveFocus();
+    await user.type(screen.getByLabelText("SMTP 服务器"), "smtp.example.test");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(screen.getByLabelText("发件人邮箱")).toBeInvalid();
+    expect(api.admin.save).not.toHaveBeenCalled();
+  });
+
+  it("validates edited limits while paused and retains drafts after a failed section save", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/settings");
+    await user.click(screen.getByRole("button", { name: "附件存储" }));
+    const fileSize = screen.getByLabelText("单个文件 (MB)");
+    await user.clear(fileSize);
+    await user.click(screen.getByRole("switch", { name: "允许上传附件" }));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(fileSize).toBeVisible();
+    expect(fileSize).toBeInvalid();
+    expect(api.admin.save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "系统公告" }));
+    await user.type(screen.getByLabelText("登录页公告"), "Draft");
+    vi.mocked(api.admin.save).mockRejectedValueOnce(new Error("Save failed"));
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(api.admin.save).toHaveBeenCalledWith("settings", {
+      ...snapshot("root").settings,
+      loginNotice: "Draft",
+    });
+    expect(screen.getByLabelText("登录页公告")).toHaveValue("Draft");
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    await user.click(screen.getByRole("button", { name: "附件存储" }));
+    expect(screen.getByLabelText("单个文件 (MB)")).toBeInvalid();
+    expect(screen.getByRole("switch", { name: "允许上传附件" })).not.toBeChecked();
   });
 
   it("enforces settings SMTP guard, invite-only conflict warning, exact dirty reset, and maintenance AlertDialog", async () => {
@@ -725,35 +870,33 @@ describe("site administration", () => {
     const emailSwitch = await screen.findByRole("switch", { name: "邮件通知审核结果" });
     expect(emailSwitch).toBeDisabled();
 
-    const saveBtn = screen.getByRole("button", { name: "保存" });
-    expect(saveBtn).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
 
     // Exact dirty tracking: edit and revert back to original -> clean again
     const reviewSwitch = screen.getByRole("switch", { name: "审核新用户注册" });
     await user.click(reviewSwitch);
     expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
-    expect(saveBtn).toBeEnabled();
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+    expect(screen.queryByRole("switch", { name: "邮件通知审核结果" })).toBeNull();
     await user.click(reviewSwitch);
-    expect(screen.getByText("所有更改已保存")).toBeVisible();
-    expect(saveBtn).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
 
-    // Invite-only conflict warning
-    await user.click(screen.getByRole("combobox", { name: "注册模式" }));
-    await user.click(await screen.findByRole("option", { name: "仅限邀请" }));
+    // Conflicts must be evaluated against saved values in the other section.
+    await user.click(screen.getByRole("radio", { name: "仅限邀请" }));
+    await user.click(await screen.findByRole("button", { name: "邀请策略" }));
     await user.click(screen.getByRole("switch", { name: "允许团队邀请新用户注册" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/新用户将完全无法注册/);
-
-    // Maintenance mode AlertDialog confirmation
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "维护模式" }));
     await user.click(screen.getByRole("switch", { name: "维护模式" }));
-    await user.click(saveBtn);
+    await user.click(screen.getByRole("button", { name: "保存" }));
     expect(confirmSpy).not.toHaveBeenCalled();
     const alert = within(await screen.findByRole("alertdialog"));
     expect(alert.getByText("确认开启维护模式？")).toBeVisible();
-    await user.click(alert.getByRole("button", { name: "确认开启" }));
+    await user.click(alert.getByRole("button", { name: "确认开启维护模式" }));
     await waitFor(() =>
       expect(api.admin.save).toHaveBeenCalledWith(
         "settings",
-        expect.objectContaining({ maintenance: true, registrationMode: "invite_only" }),
+        { ...snapshot("root").settings, maintenance: true },
       ),
     );
   });
@@ -811,6 +954,136 @@ describe("site administration", () => {
     // Data is NOT wiped!
     expect(screen.getByRole("switch", { name: "审核新用户注册" })).toBeVisible();
     expect(loadSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("links unconfigured diagnostics to SMTP, reports invalid fields and tests after saving", async () => {
+    const base = snapshot("root");
+    const user = await openAdmin("root", session.user, base, "/admin/diagnostics");
+    const send = vi.spyOn(api.admin, "testMail").mockResolvedValue(undefined);
+    await user.click(await screen.findByRole("button", { name: "配置邮件服务" }));
+    expect(screen.getByText("未配置")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "发送测试邮件" })).toBeNull();
+    const host = screen.getByLabelText("SMTP 服务器");
+    const port = screen.getByLabelText("端口");
+    const from = screen.getByLabelText("发件人邮箱");
+    await user.clear(port);
+    await user.type(port, "65536");
+    await user.type(from, "invalid");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(host).toHaveAccessibleDescription("请输入 SMTP 服务器地址。");
+    expect(port).toHaveAccessibleDescription("端口须为 1 到 65535 之间的整数。");
+    expect(from).toHaveAccessibleDescription("请输入有效的发件人邮箱。");
+    expect(api.admin.save).not.toHaveBeenCalled();
+    await user.type(host, "smtp.example.test");
+    await user.clear(port);
+    await user.type(port, "587");
+    await user.clear(from);
+    await user.type(from, "mailer@example.test");
+    expect(screen.queryByRole("alert")).toBeNull();
+    vi.mocked(api.admin.load).mockResolvedValue({
+      ...base,
+      smtp: { ...base.smtp, host: "smtp.example.test", from: "mailer@example.test" },
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+    });
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("已配置")).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "发送测试邮件" }));
+    expect(await screen.findByText("发送成功")).toBeVisible();
+    expect(send).toHaveBeenCalledWith({ to: "root@example.com" });
+  });
+
+  it("keeps SMTP drafts separate from the test recipient and allows retry after delivery fails", async () => {
+    const base = snapshot("root");
+    const user = await openAdmin("root", session.user, {
+      ...base,
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+      smtp: { ...base.smtp, host: "smtp.example.test", from: "mail@example.test", passwordConfigured: true },
+    }, "/admin/settings");
+    const send = vi.spyOn(api.admin, "testMail")
+      .mockRejectedValueOnce(new Error("Delivery error"))
+      .mockResolvedValueOnce(undefined);
+    await user.click(screen.getByRole("button", { name: "邮件服务" }));
+    const password = screen.getByLabelText("SMTP 密码（可选）");
+    const recipient = screen.getByLabelText("收件人邮箱");
+    const test = screen.getByRole("button", { name: "发送测试邮件" });
+    expect(password).toHaveValue("");
+    await user.click(password);
+    await user.paste("x".repeat(513));
+    await user.tab();
+    expect(password).toHaveAccessibleDescription("SMTP 密码不能超过 512 个字符。");
+    await user.clear(password);
+    expect(password).toBeValid();
+    await user.clear(recipient);
+    await user.type(recipient, "admin@test.example");
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    await user.type(password, "draft");
+    await user.click(screen.getByRole("button", { name: "显示密码" }));
+    expect(password).toHaveAttribute("type", "text");
+    expect(test).toBeDisabled();
+    expect(screen.getByText(/请先保存或取消修改/)).toBeVisible();
+    await user.click(test);
+    expect(send).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(password).toHaveAttribute("type", "password");
+    expect(password).toHaveValue("");
+    expect(recipient).toHaveValue("admin@test.example");
+    await user.click(test);
+    expect(await screen.findByText("发送失败")).toBeVisible();
+    expect(send).toHaveBeenCalledWith({ to: "admin@test.example" });
+    await user.click(test);
+    expect(await screen.findByText("发送成功")).toBeVisible();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(api.admin.save).not.toHaveBeenCalled();
+    await user.clear(recipient);
+    expect(screen.queryByText("发送成功")).toBeNull();
+    expect(test).toBeDisabled();
+    await user.type(recipient, "invalid");
+    await user.click(test);
+    expect(recipient).toBeInvalid();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not label a replacement SMTP configuration with an earlier test result", async () => {
+    const base = snapshot("root");
+    const initial = {
+      ...base,
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+      smtp: { ...base.smtp, host: "smtp.initial.test", from: "sender@example.test" },
+    };
+    const user = await openAdmin("root", session.user, initial, "/admin/settings");
+    const pending = createDeferred<void>();
+    vi.spyOn(api.admin, "testMail").mockReturnValueOnce(pending.promise);
+    await user.click(screen.getByRole("button", { name: "邮件服务" }));
+    await user.click(screen.getByRole("button", { name: "发送测试邮件" }));
+    vi.mocked(api.admin.load).mockResolvedValue({
+      ...initial,
+      smtp: { ...initial.smtp, host: "smtp.replacement.test" },
+    });
+    await user.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByDisplayValue("smtp.replacement.test")).toBeVisible();
+    await act(async () => pending.resolve(undefined));
+    expect(await screen.findByRole("button", { name: "发送测试邮件" })).toBeEnabled();
+    expect(screen.queryByText("发送成功")).toBeNull();
+  });
+
+  it("prevents another mail test across settings and diagnostics while sending", async () => {
+    const base = snapshot("root");
+    const user = await openAdmin("root", session.user, {
+      ...base,
+      diagnostics: { ...base.diagnostics, mailConfigured: true },
+    }, "/admin/settings");
+    const pending = createDeferred<void>();
+    const send = vi.spyOn(api.admin, "testMail").mockReturnValueOnce(pending.promise);
+    await user.click(screen.getByRole("button", { name: "邮件服务" }));
+    await user.click(screen.getByRole("button", { name: "发送测试邮件" }));
+    expect(screen.getByLabelText("SMTP 服务器")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "维护与诊断" }));
+    expect(screen.getByRole("button", { name: "正在发送…" })).toBeDisabled();
+    await act(async () => pending.resolve(undefined));
+    expect(await screen.findByRole("button", { name: "发送测试邮件" })).toBeEnabled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("发送成功")).toBeNull();
   });
 
   it("renders Diagnostics uptime with days, WAL bytes, backup hint, and root SMTP test-mail form", async () => {
@@ -878,8 +1151,10 @@ describe("site administration", () => {
     expect(screen.getByText(/当前仅显示最新 3 条，数据库共记录 620 条/)).toBeVisible();
 
     // Filter by category
+    await user.click(screen.getByRole("button", { name: "筛选" }));
     await user.click(screen.getByRole("combobox", { name: "操作分类" }));
     await user.click(await screen.findByRole("option", { name: "团队管理" }));
+    await user.click(screen.getByRole("button", { name: "应用筛选" }));
     expect(screen.queryByText("更新系统设置")).toBeNull();
     expect(screen.getByText("禁用团队")).toBeVisible();
 
@@ -990,8 +1265,10 @@ describe("site administration", () => {
     expect((checkboxes[0] as HTMLInputElement).indeterminate).toBe(true);
 
     // Filter by source: invited only -> only Wu visible
+    await user.click(screen.getByRole("button", { name: "筛选" }));
     await user.click(screen.getByRole("combobox", { name: "注册来源" }));
     await user.click(await screen.findByRole("option", { name: "受邀注册" }));
+    await user.click(screen.getByRole("button", { name: "应用筛选" }));
     expect(screen.getByText("Wu")).toBeVisible();
     expect(screen.queryByText("Lin")).toBeNull();
 
@@ -1136,6 +1413,7 @@ describe("site administration", () => {
     const user = userEvent.setup();
     render(<App />);
 
+    await user.click(await screen.findByRole("button", { name: "维护模式" }));
     const maintenanceSwitch = await screen.findByRole("switch", { name: "维护模式" });
     expect(maintenanceSwitch).not.toBeChecked();
     expect(screen.queryByText("系统当前处于维护模式")).toBeNull();
@@ -1144,16 +1422,15 @@ describe("site administration", () => {
     await user.click(maintenanceSwitch);
     await user.click(screen.getByRole("button", { name: "保存" }));
     const confirmDialog = within(await screen.findByRole("alertdialog"));
-    await user.click(confirmDialog.getByRole("button", { name: "确认开启" }));
+    await user.click(confirmDialog.getByRole("button", { name: "确认开启维护模式" }));
 
     // Maintenance banner appears immediately AND reload-failed banner is shown
     expect(await screen.findByText("系统当前处于维护模式")).toBeVisible();
     const reloadAlert = await screen.findByRole("alert");
     expect(reloadAlert).toHaveTextContent("操作已完成，刷新失败。请重新加载数据。");
 
-    // Form baseline is synced to committed maintenance: true (clean, Save disabled)
-    expect(screen.getByText("所有更改已保存")).toBeVisible();
-    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    // The successful POST sets the new baseline even when reloading fails.
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
     expect(maintenanceSwitch).toBeChecked();
 
     // Toggling Maintenance back OFF marks form dirty (1 change) and enables Save
@@ -1173,7 +1450,7 @@ describe("site administration", () => {
     // Cancel reverts to committed maintenance: true (NOT the stale false!)
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(maintenanceSwitch).toBeChecked();
-    expect(screen.getByText("所有更改已保存")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
 
     // Toggle Maintenance back OFF and save -> succeeds cleanly
     await user.click(maintenanceSwitch);
@@ -1211,6 +1488,7 @@ describe("site administration", () => {
 
     // Navigate to settings while testMail is still in flight and edit loginNotice
     await user.click(screen.getByRole("button", { name: "系统设置" }));
+    await user.click(await screen.findByRole("button", { name: "系统公告" }));
     const loginNotice = await screen.findByLabelText("登录页公告");
     await user.type(loginNotice, "Unsaved maintenance notice");
     expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
@@ -1274,7 +1552,7 @@ describe("site administration", () => {
     expect(loadSpy).toHaveBeenCalledTimes(1);
 
     // Log out while testMail is in flight (confirm clean-state sign-out dialog)
-    await user.click(screen.getByRole("button", { name: "退出登录" }));
+    await selectAdminSignOut(user);
     const logoutConfirm = within(await screen.findByRole("alertdialog"));
     await user.click(logoutConfirm.getByRole("button", { name: "退出登录" }));
     await screen.findByRole("button", { name: "登录" });
@@ -1543,6 +1821,11 @@ describe("site administration", () => {
   });
 
   it("classifies disabled teams' invite status as Team disabled and filters them accurately", async () => {
+    const matchMedia = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      ...matchMedia(query),
+      matches: query === "(min-width: 1024px)",
+    }));
     const base = snapshot("root");
     const disabledTeam: AdminTeam = {
       ...base.teams[0],
@@ -1561,6 +1844,8 @@ describe("site administration", () => {
     );
 
     // Filter invite status = 团队已禁用 -> only Archived Ops visible
+    expect(screen.getByRole("combobox", { name: "状态" })).toHaveTextContent("全部状态");
+    expect(screen.getByRole("combobox", { name: "邀请码状态" })).toHaveTextContent("全部邀请码");
     await user.click(screen.getByRole("combobox", { name: "邀请码状态" }));
     await user.click(await screen.findByRole("option", { name: "团队已禁用" }));
     expect(screen.getByRole("button", { name: "Archived Ops" })).toBeVisible();
@@ -1579,22 +1864,59 @@ describe("site administration", () => {
     await user.click(await screen.findByRole("option", { name: "正常" }));
     expect(screen.getByRole("button", { name: "Engineering" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Archived Ops" })).toBeNull();
+    const status = screen.getByRole("combobox", { name: "状态" });
+    await user.click(status);
+    await user.click(screen.getByRole("option", { name: "正常" }));
+    expect(status).toHaveTextContent("团队 · 正常");
+    expect(screen.getByRole("combobox", { name: "邀请码状态" })).toHaveTextContent("邀请码 · 正常");
+    await user.click(screen.getByRole("button", { name: "清除团队状态筛选" }));
+    expect(status).toHaveFocus();
+    expect(screen.getByText("显示 1 / 共 2 条")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "清除邀请码状态筛选" }));
+    expect(screen.getByText("共 2 个团队")).toBeVisible();
+  });
+
+  it("discards mobile team filter drafts and only applies confirmed selections", async () => {
+    const base = snapshot("root");
+    const revoked = { ...base.teams[0], id: "ops", name: "Operations", inviteRevoked: true };
+    const user = await openAdmin("root", session.user, { ...base, teams: [...base.teams, revoked] }, "/admin/teams");
+    const filters = screen.getByRole("button", { name: "筛选" });
+    await user.click(filters);
+    await user.click(screen.getByRole("combobox", { name: "邀请码状态" }));
+    await user.click(screen.getByRole("option", { name: "已撤销" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(filters).toHaveFocus());
+    expect(screen.getByText("共 2 个团队")).toBeVisible();
+
+    await user.click(filters);
+    const invite = screen.getByRole("combobox", { name: "邀请码状态" });
+    expect(invite).toHaveTextContent("全部邀请码");
+    await user.click(invite);
+    await user.click(screen.getByRole("option", { name: "已撤销" }));
+    expect(screen.getByText("共 2 个团队")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "应用筛选" }));
+    await waitFor(() => expect(filters).toHaveFocus());
+    expect(screen.getByRole("button", { name: "Operations" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Engineering" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /清除邀请码状态筛选/ }));
+    expect(screen.getByText("共 2 个团队")).toBeVisible();
   });
 
   it("maintains WCAG AA contrast without opacity-60 on dependent settings and high-contrast notice counters", async () => {
     const user = await openAdmin("root", session.user, undefined, "/admin/settings");
 
-    // Turning off uploadsEnabled uses dashed surface helper note instead of opacity-60
+    await user.click(await screen.findByRole("button", { name: "附件存储" }));
     await user.click(await screen.findByRole("switch", { name: "允许上传附件" }));
     expect(screen.getByText(/当前已暂停上传附件/)).toBeVisible();
     expect(document.querySelector(".opacity-60")).toBeNull();
 
-    // Turning off reviewRequired uses dashed surface helper note without opacity-60
+    await user.click(await screen.findByRole("button", { name: "注册策略" }));
     await user.click(screen.getByRole("switch", { name: "审核新用户注册" }));
     expect(screen.getByText(/未开启注册审核/)).toBeVisible();
     expect(document.querySelector(".opacity-60")).toBeNull();
 
     // Notice character counter >= 1800 uses high-contrast semantic warning-text token, >= 2000 uses destructive
+    await user.click(await screen.findByRole("button", { name: "系统公告" }));
     const bannerBox = screen.getByLabelText("工作区横幅") as HTMLTextAreaElement;
     await user.click(bannerBox);
     await user.paste("a".repeat(1850));
@@ -2174,14 +2496,14 @@ describe("site administration", () => {
     expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
 
     // Sign Out -> Confirm discard -> logout fails (502)
-    await user.click(screen.getByRole("button", { name: "退出登录" }));
+    await selectAdminSignOut(user);
     const discardDialog = within(await screen.findByRole("alertdialog"));
     await user.click(discardDialog.getByRole("button", { name: "放弃更改" }));
 
     await waitFor(() => expect(logoutSpy).toHaveBeenCalledTimes(1));
     // Draft must be cleanly reset to saved baseline (reviewRequired: true)
     await waitFor(() => expect(reviewSwitch).toBeChecked());
-    expect(screen.getByText("所有更改已保存")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
 
     // Edit again and attempt navigation -> discard AlertDialog MUST still trigger
     await user.click(reviewSwitch);
@@ -2652,7 +2974,7 @@ describe("site administration", () => {
     });
     vi.spyOn(api.admin, "load").mockResolvedValue(dataWithEmptyAvatar);
 
-    const { container, unmount } = render(<App />);
+    const { container } = render(<App />);
 
     // 1. Overview review banner has warning glass hook, high-contrast warning-text CTA, and forced-colors focus
     const reviewBanner = await screen.findByRole("button", { name: /1 份申请等待审核/ });
@@ -2713,29 +3035,17 @@ describe("site administration", () => {
     expect(settingsSubnav.className).toContain("bg-background/80");
     expect(settingsSubnav.className).not.toMatch(/\bbg-background\b(?!\/)/);
 
+    await user.click(await screen.findByRole("button", { name: "维护模式" }));
     const maintenanceCard = document.getElementById("settings-maintenance");
     expect(maintenanceCard).toHaveAttribute("data-glass-surface", "admin-warning-card");
 
+    await user.click(await screen.findByRole("button", { name: "系统公告" }));
     const loginNotice = screen.getByLabelText("登录页公告");
     await user.click(loginNotice);
     await user.paste("a".repeat(1850));
     const counter = screen.getByText("1850 / 2000");
     expect(counter).toHaveClass("text-warning-text");
     expect(counter.className).not.toContain("amber-");
-    unmount();
-
-    // 6. Overview review banner switches to admin-banner glass hook and primary CTA when pending === 0
-    vi.restoreAllMocks();
-    window.history.replaceState(null, "", "/admin");
-    vi.spyOn(api.auth, "me").mockResolvedValue(session);
-    vi.spyOn(api.admin, "load").mockResolvedValue({
-      ...baseData,
-      users: baseData.users.filter((u) => u.status !== "pending"),
-    });
-    render(<App />);
-    const clearBanner = await screen.findByRole("button", { name: /已处理全部申请/ });
-    expect(clearBanner).toHaveAttribute("data-glass-surface", "admin-banner");
-    expect(within(clearBanner).getByText("查看")).toHaveClass("text-primary");
   });
 
   it("covers SMTP single label, Diagnostics centering, clean sign-out confirmation, quick-search '/' shortcut, DatePickers, and detail hero headers", async () => {
@@ -2748,10 +3058,15 @@ describe("site administration", () => {
     vi.spyOn(api.auth, "config").mockResolvedValue({ registrationMode: "open" });
     const user = await openAdmin("root", session.user, snapshot("root"), "/admin/settings");
 
-    // 1. SMTP save button renders single label (no duplicate "保存")
-    const smtpSaveButton = await screen.findByRole("button", { name: "保存邮件服务" });
-    expect(smtpSaveButton.closest("#settings-smtp")).not.toBeNull();
-    expect(smtpSaveButton.textContent?.trim()).toBe("保存邮件服务");
+    // 1. SMTP has a single section action, displayed only while editing.
+    await user.click(await screen.findByRole("button", { name: "邮件服务" }));
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    const host = screen.getByLabelText("SMTP 服务器");
+    await user.type(host, "smtp.test");
+    expect(screen.getByRole("button", { name: "保存" }).closest("#settings-smtp")).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(host).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
 
     // 2. Diagnostics root grid is centered with mx-auto
     await user.click(screen.getByRole("button", { name: "维护与诊断" }));
@@ -2761,11 +3076,15 @@ describe("site administration", () => {
 
     // 3. UsersView uses DatePicker buttons (no native input[type="date"]), right-aligned numeric headers/mobile wrappers, and UserDetails hero header
     await user.click(screen.getByRole("button", { name: "用户" }));
+    const registration = await screen.findByRole("button", { name: "注册日期" });
+    await user.click(registration);
     const startPicker = await screen.findByRole("button", { name: "注册起始日期" });
     const endPicker = screen.getByRole("button", { name: "注册截止日期" });
     expect(startPicker).toBeVisible();
     expect(endPicker).toBeVisible();
     expect(document.querySelector('input[type="date"]')).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(registration).toHaveFocus());
 
     // Numeric cells wrap content in max-md:text-right so mobile stacked cards align numeric values right
     const chenRow = screen.getByRole("button", { name: /Chen chen@example.com/ }).closest("tr") as HTMLElement;
@@ -2777,6 +3096,11 @@ describe("site administration", () => {
     const desktopSidebar = document.querySelector('[data-sidebar-surface="desktop"]') as HTMLElement;
     const quickSearch = within(desktopSidebar).getByRole("searchbox", { name: "搜索用户或团队" });
     expect(quickSearch).not.toHaveFocus();
+    await user.keyboard("{Control>}k{/Control}");
+    expect(quickSearch).toHaveFocus();
+    await user.type(quickSearch, "Chen{Escape}");
+    expect(quickSearch).toHaveValue("");
+    await user.tab();
     const consumedSlash = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
     consumedSlash.preventDefault();
     act(() => {
@@ -2818,17 +3142,41 @@ describe("site administration", () => {
     await user.keyboard("{Escape}");
 
     // 5. Clean-state sign-out opens ConfirmDialog; cancel keeps session, confirm logs out
-    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    await selectAdminSignOut(user);
     const cancelAlert = within(await screen.findByRole("alertdialog"));
     expect(cancelAlert.getByText("确定退出当前管理会话吗？")).toBeVisible();
     await user.click(cancelAlert.getByRole("button", { name: "取消" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(logoutSpy).not.toHaveBeenCalled();
 
-    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    await selectAdminSignOut(user);
     const confirmAlert = within(await screen.findByRole("alertdialog"));
     await user.click(confirmAlert.getByRole("button", { name: "退出登录" }));
     await waitFor(() => expect(logoutSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("clears individual desktop user filters without dropping the other selections", async () => {
+    const matchMedia = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      ...matchMedia(query),
+      matches: query === "(min-width: 1024px)",
+    }));
+    const user = await openAdmin("root", session.user, snapshot("root"), "/admin/users");
+    const status = screen.getByRole("combobox", { name: "状态" });
+    const role = screen.getByRole("combobox", { name: "角色筛选" });
+    expect(status).toHaveTextContent("全部状态");
+    expect(role).toHaveTextContent("全部角色");
+    await user.click(status);
+    await user.click(screen.getByRole("option", { name: "正常" }));
+    await user.click(role);
+    await user.click(screen.getByRole("option", { name: "普通用户" }));
+    expect(screen.getByText("显示 1 / 共 3 条")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "清除状态筛选" }));
+    expect(status).toHaveFocus();
+    expect(role).toHaveTextContent("普通用户");
+    expect(screen.getByText("显示 2 / 共 3 条")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "清除系统角色筛选" }));
+    expect(screen.getByText("共 3 位用户")).toBeVisible();
   });
 
   it("filters UsersView via DatePicker local-day selection, auto-clears inverted range, guards SMTP-only dirty sign-out, and suppresses '/' on mobile", async () => {
@@ -2866,45 +3214,64 @@ describe("site administration", () => {
     expect(hiddenDesktopSearch).not.toHaveFocus();
 
     // 2. DatePicker interaction: select start day 15 -> only Chen (day 20) remains
-    const startPicker = await screen.findByRole("button", { name: "注册起始日期" });
-    const endPicker = screen.getByRole("button", { name: "注册截止日期" });
-    await user.click(startPicker);
+    const filters = screen.getByRole("button", { name: "筛选" });
+    await user.click(filters);
+    await user.click(screen.getByRole("combobox", { name: "状态" }));
+    await user.click(screen.getByRole("option", { name: "待审核" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(filters).toHaveFocus());
+    expect(screen.getByText("共 3 位用户")).toBeVisible();
+    const applyFilters = async () => {
+      await user.click(screen.getByRole("button", { name: "应用筛选" }));
+      await waitFor(() => expect(filters).toHaveFocus());
+    };
+    await user.click(filters);
+    await user.click(screen.getByRole("button", { name: "注册起始日期" }));
     const startPopover = within(await screen.findByRole("dialog", { name: "注册起始日期" }));
     await user.click(startPopover.getByRole("button", { name: new RegExp(`^${year}年${month + 1}月15日 `) }));
+    expect(screen.getByText("共 3 位用户")).toBeVisible();
+    await applyFilters();
 
     expect(screen.getByRole("button", { name: /Chen chen@example.com/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Lin lin@example.com/ })).toBeNull();
     expect(screen.getByText("显示 1 / 共 3 条")).toBeVisible();
 
     // Selecting an out-of-order end date (day 10 < day 15) auto-clears start date
-    await user.click(endPicker);
+    await user.click(filters);
+    await user.click(screen.getByRole("button", { name: "注册截止日期" }));
     const endPopover = within(await screen.findByRole("dialog", { name: "注册截止日期" }));
     await user.click(endPopover.getByRole("button", { name: new RegExp(`^${year}年${month + 1}月10日 `) }));
 
-    expect(startPicker).toHaveTextContent("注册起始日期");
+    expect(screen.getByRole("button", { name: "注册起始日期" })).toHaveTextContent("选择日期");
+    await applyFilters();
     expect(screen.getByRole("button", { name: /Lin lin@example.com/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Chen chen@example.com/ })).toBeNull();
     expect(screen.getByText("显示 2 / 共 3 条")).toBeVisible();
 
     // Clear end date from popover restores all users
-    await user.click(endPicker);
+    await user.click(filters);
+    await user.click(screen.getByRole("button", { name: "注册截止日期" }));
     const endPopoverAgain = within(await screen.findByRole("dialog", { name: "注册截止日期" }));
     await user.click(endPopoverAgain.getByRole("button", { name: "清除" }));
-    expect(screen.getByText("显示 3 / 共 3 条")).toBeVisible();
+    await applyFilters();
+    expect(screen.getByText("共 3 位用户")).toBeVisible();
 
     // Re-apply start date and reset filters via toolbar Reset button
-    await user.click(startPicker);
+    await user.click(filters);
+    await user.click(screen.getByRole("button", { name: "注册起始日期" }));
     const startPopoverAgain = within(await screen.findByRole("dialog", { name: "注册起始日期" }));
     await user.click(startPopoverAgain.getByRole("button", { name: new RegExp(`^${year}年${month + 1}月15日 `) }));
+    await applyFilters();
     expect(screen.getByText("显示 1 / 共 3 条")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "重置筛选" }));
-    expect(screen.getByText("显示 3 / 共 3 条")).toBeVisible();
+    expect(screen.getByText("共 3 位用户")).toBeVisible();
 
     // 3. SMTP-only dirty state activates discard guard on Sign Out and resets SMTP host draft on Discard
     const logoutSpy = vi
       .spyOn(api.auth, "logout")
       .mockRejectedValueOnce(new ApiError(502, "HTTP_502", "Bad Gateway"));
     await user.click(within(desktopSidebar).getByRole("button", { name: "系统设置" }));
+    await user.click(await screen.findByRole("button", { name: "邮件服务" }));
     const smtpHostInput = await screen.findByLabelText("SMTP 服务器");
     expect(smtpHostInput).toHaveValue("");
     await user.type(smtpHostInput, "smtp.unsaved.test");
@@ -2915,7 +3282,7 @@ describe("site administration", () => {
     });
     expect(smtpSubnavBtn).toHaveAttribute("aria-description", "有 1 项未保存更改");
 
-    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    await selectAdminSignOut(user);
     const discardAlert = within(await screen.findByRole("alertdialog"));
     expect(discardAlert.getByText("放弃未保存的更改？")).toBeVisible();
     expect(discardAlert.queryByText("确定退出当前管理会话吗？")).toBeNull();
@@ -2953,30 +3320,28 @@ describe("site administration", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const smtpHostInput = await screen.findByLabelText("SMTP 服务器");
-    const loginNotice = screen.getByLabelText("登录页公告");
+    const smtpNav = await screen.findByRole("button", { name: "邮件服务" });
+    await user.click(smtpNav);
+    const smtpHostInput = screen.getByLabelText("SMTP 服务器");
     const desktopSidebar = document.querySelector('[data-sidebar-surface="desktop"]') as HTMLElement;
 
-    // 1. SMTP-only edit does NOT falsely show "所有更改已保存" in bottom sticky bar
     await user.clear(smtpHostInput);
     await user.type(smtpHostInput, "smtp.changed.test");
-    expect(
-      screen.getByText("邮件服务有 1 项未保存更改（请在上方单独保存）"),
-    ).toBeVisible();
-    expect(screen.queryByText("所有更改已保存")).toBeNull();
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
+    expect(smtpNav).toHaveAccessibleDescription("有 1 项未保存更改");
 
-    // 2. Editing SiteSettings as well shows both unsaved counts in sticky bar
-    await user.type(loginNotice, "Notice v1");
-    expect(
-      screen.getByText("站点设置有 1 项未保存更改，邮件服务有 1 项未保存更改"),
-    ).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "系统公告" }));
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    await user.type(screen.getByLabelText("登录页公告"), "Notice v1");
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
+    expect(smtpNav).toHaveAccessibleDescription("有 1 项未保存更改");
 
     // 3. Save SiteSettings while SMTP is still dirty -> leave guard remains active WHILE post-save reload is pending!
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(saveSpy).toHaveBeenCalledWith("settings", expect.any(Object)));
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(2));
 
-    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    await selectAdminSignOut(user);
     const guardDuringReload = within(await screen.findByRole("alertdialog"));
     expect(guardDuringReload.getByText("放弃未保存的更改？")).toBeVisible();
     await user.click(guardDuringReload.getByRole("button", { name: "取消" }));
@@ -2989,28 +3354,25 @@ describe("site administration", () => {
         settings: { ...smtpSnap.settings, loginNotice: "Notice v1" },
       });
     });
-    await waitFor(() => expect(smtpHostInput).not.toBeDisabled());
-    expect(smtpHostInput).toHaveValue("smtp.changed.test");
-    expect(
-      screen.getByText("邮件服务有 1 项未保存更改（请在上方单独保存）"),
-    ).toBeVisible();
+    await user.click(smtpNav);
+    const restoredHost = screen.getByLabelText("SMTP 服务器");
+    await waitFor(() => expect(restoredHost).not.toBeDisabled());
+    expect(restoredHost).toHaveValue("smtp.changed.test");
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
 
-    // 4. Save SMTP (204 succeeds) while its post-save reload FAILS (500) -> baseline updates cleanly and subsequent edits STILL guard leave!
-    await user.click(screen.getByRole("button", { name: "保存邮件服务" }));
+    // A successful SMTP save clears only this draft even if the reload fails.
+    await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(saveSpy).toHaveBeenCalledWith("smtp", expect.objectContaining({ host: "smtp.changed.test" })));
     await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(smtpHostInput).not.toBeDisabled());
+    await waitFor(() => expect(restoredHost).not.toBeDisabled());
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    expect(smtpNav).not.toHaveAttribute("aria-description");
 
-    expect(screen.getByText("所有更改已保存")).toBeVisible();
+    await user.clear(restoredHost);
+    await user.type(restoredHost, "smtp.after-reload-fail.test");
+    expect(screen.getByText("有 1 项未保存更改")).toBeVisible();
 
-    // Edit SMTP again after failed reload -> leave guard must still engage!
-    await user.clear(smtpHostInput);
-    await user.type(smtpHostInput, "smtp.after-reload-fail.test");
-    expect(
-      screen.getByText("邮件服务有 1 项未保存更改（请在上方单独保存）"),
-    ).toBeVisible();
-
-    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    await selectAdminSignOut(user);
     const guardAfterFail = within(await screen.findByRole("alertdialog"));
     expect(guardAfterFail.getByText("放弃未保存的更改？")).toBeVisible();
     await user.click(guardAfterFail.getByRole("button", { name: "取消" }));

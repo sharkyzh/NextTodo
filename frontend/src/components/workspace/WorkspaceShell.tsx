@@ -567,6 +567,7 @@ export function WorkspaceShell({
   const [detachedSelectedTask, setDetachedSelectedTask] =
     useState<TaskDto | null>(null);
   const [dashboardRefreshSeq, setDashboardRefreshSeq] = useState(0);
+  const [dashboardRefreshTarget, setDashboardRefreshTarget] = useState<HTMLDivElement | null>(null);
   const bumpDashboardRefresh = useCallback(
     () => setDashboardRefreshSeq((v) => v + 1),
     [],
@@ -5515,6 +5516,7 @@ export function WorkspaceShell({
               includeCompleted,
               onChangePresentation: setPersonalPresentation,
             } : undefined}
+            dashboardRefreshRef={setDashboardRefreshTarget}
             onSaveView={isDoneView || isDashboardView ? undefined : openSavedViewDialog}
             editingSavedView={Boolean(editableView)}
             filters={filters}
@@ -5536,13 +5538,14 @@ export function WorkspaceShell({
 
           <div className="flex-1 overflow-y-auto px-4 pt-2 [scrollbar-gutter:stable] sm:px-6 md:pt-4">
             {renderDashboard && (
-              <div className="mx-auto max-w-5xl pb-8" hidden={holdPage && !dashboardReady} inert={holdPage}>
+              <div className="mx-auto max-w-6xl pb-8" hidden={holdPage && !dashboardReady} inert={holdPage}>
                 <WorkDashboard
                   workspaceId={workspaceId}
                   userId={user.id}
                   members={members}
                   projects={projects}
                   refreshSeq={dashboardRefreshSeq}
+                  refreshTarget={dashboardRefreshTarget}
                   active={isDashboardView}
                   onInitialLoad={handleDashboardLoad}
                   taskSync={taskSync}

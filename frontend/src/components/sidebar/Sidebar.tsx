@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Ref } from "react";
-import { AppSidebar, SidebarToggle, sidebarItemClass as PINNED_VIEW_CLASS } from "@/components/AppShell";
+import { AppSidebar, SidebarToggle, sidebarItemClass as PINNED_VIEW_CLASS, sidebarStyles } from "@/components/AppShell";
 import type {
   ProjectDto,
   SmartView,
@@ -219,7 +219,7 @@ export function Sidebar({
                 type="button"
                 data-sidebar-trigger="workspace-switcher"
                 title={activeWorkspace.name}
-                className="flex min-w-0 flex-1 items-center justify-between gap-1 rounded-lg py-1.5 pr-1 pl-2 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
+                className={sidebarStyles.switcher}
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground">
@@ -373,20 +373,20 @@ export function Sidebar({
             }
             onOpenCommandPalette();
           }}
-          className="h-8 w-full justify-between px-2.5 text-xs font-normal text-muted-foreground hover:text-text-secondary"
+          className={cn(sidebarStyles.search, "w-full justify-between px-2.5 text-muted-foreground hover:text-text-secondary")}
         >
           <span className="flex items-center gap-2">
             <Search className="h-3.5 w-3.5" />
             <span>{t("sidebar.searchTasks")}</span>
           </span>
-          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground">
+          <kbd className={sidebarStyles.shortcut}>
             {/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
           </kbd>
         </Button>
       </div>
 
       {/* Scrollable navigation area */}
-      <div data-sidebar-nav="" className="flex-1 overflow-y-auto px-3 py-1">
+      <div data-sidebar-nav="" className={sidebarStyles.navigation}>
         {/* Smart Views */}
         <nav aria-label={t("sidebar.smartViewsAria")} className="space-y-0.5">
           <button
@@ -499,8 +499,8 @@ export function Sidebar({
               {t("savedViews.mine")}
             </button>
           )}
-          <div className="mt-2.5 space-y-0.5 border-t border-border/70 pt-2.5">
-            <div className="mb-1 px-2 text-[11px] font-medium tracking-wide text-muted-foreground">
+          <div className={sidebarStyles.group}>
+            <div className={sidebarStyles.heading}>
               {t("sidebar.historyGroup")}
             </div>
             {HISTORY_SMART_VIEWS.map((item) => {
@@ -869,7 +869,7 @@ export function Sidebar({
       </div>
 
       {/* Bottom utility bar */}
-      <div className="border-t border-border px-3 py-2.5">
+      <div className={sidebarStyles.footer}>
         <div className="flex items-center justify-between gap-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -880,11 +880,12 @@ export function Sidebar({
                 aria-label={t("sidebar.openAccountMenuAria", {
                   name: user.displayName,
                 })}
-                className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent data-[state=open]:bg-accent max-lg:h-11"
+                className={sidebarStyles.account}
               >
                 <Avatar
                   name={user.displayName}
-                  color={user.avatarColor}
+                  color={user.avatarColor || "var(--primary)"}
+                  className={user.avatarColor ? undefined : "text-primary-foreground"}
                   size="sm"
                   singleInitial
                   aria-hidden="true"
@@ -900,6 +901,7 @@ export function Sidebar({
             <DropdownMenuContent
               align="start"
               side="top"
+              className="w-56"
               onCloseAutoFocus={(event) => {
                 if (!pendingAccountSettingsRef.current) return;
                 event.preventDefault();
@@ -909,6 +911,7 @@ export function Sidebar({
                 }
               }}
             >
+              <DropdownMenuLabel className="truncate" title={user.email}>{user.email}</DropdownMenuLabel>
               <DropdownMenuItem
                 aria-current={settingsPageOpen ? "page" : undefined}
                 onSelect={() => {

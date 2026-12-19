@@ -1,6 +1,7 @@
 import type { SmartView } from "@contracts/api";
 import { useI18n } from "@/lib/i18n";
 import { getSmartViewMeta } from "@/lib/taskMeta";
+import { SettingsCard } from "../SettingsCard";
 
 interface ShortcutItem {
   label: string;
@@ -89,10 +90,10 @@ export function ShortcutsSection() {
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       {/* Section Header */}
       <div>
-        <h2 className="text-base font-semibold tracking-tight text-foreground">
+        <h2 className="text-lg font-semibold tracking-tight text-foreground">
           {t("settings.shortcuts.title")}
         </h2>
         <p className="mt-1 text-xs text-muted-foreground">
@@ -101,17 +102,17 @@ export function ShortcutsSection() {
       </div>
 
       {/* Grouped Shortcut Reference */}
-      <div className="space-y-6">
+      <div className="space-y-4">
         {groups.map((group) => (
-          <section key={group.title} className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <SettingsCard key={group.title} className="space-y-3">
+            <h3 className="text-base font-semibold text-foreground">
               {group.title}
             </h3>
-            <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+            <div className="divide-y divide-border border-t border-border">
               {group.items.map((item) => (
                 <div
                   key={`${group.title}-${item.label}`}
-                  className="flex items-center justify-between gap-4 px-4 py-2.5"
+                  className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 py-2.5 last:pb-0"
                 >
                   <span className="text-sm text-foreground">{item.label}</span>
                   <span className="flex shrink-0 items-center gap-1">
@@ -135,7 +136,7 @@ export function ShortcutsSection() {
                 </div>
               ))}
             </div>
-          </section>
+          </SettingsCard>
         ))}
       </div>
     </div>

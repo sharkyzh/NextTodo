@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AdminUser } from "@contracts/api";
-import { Building2, ChevronRight, Info, RotateCcw } from "lucide-react";
+import { Building2, Info, RotateCcw } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,6 @@ import {
   Confirm,
   Details,
   DetailSheet,
-  FilterToolbar,
   LimitField,
   PaginationBar,
   Panel,
@@ -31,6 +30,8 @@ import {
   size,
   useAdmin,
 } from "./AdminControls";
+import { FilterToolbar } from "@/components/FilterToolbar";
+import { AdminFilters, AdminListToolbar } from "./AdminListToolbar";
 import { formatLogAction, formatLogDetail } from "./adminLogFormat";
 
 const USERS_PAGE_SIZE = 20;
@@ -51,6 +52,24 @@ export function Applications() {
   const [review, setReview] = useState<{ ids: string[]; approve: boolean }>();
   const [rejectReason, setRejectReason] = useState("");
   const selectAllRef = useRef<HTMLInputElement>(null);
+  const reviewTabsRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const tabs = reviewTabsRef.current;
+    const active = tabs?.querySelector<HTMLButtonElement>('button[aria-checked="true"]');
+    if (!tabs || !active) return;
+
+    const alignUnderline = () => {
+      tabs.style.setProperty("--review-tab-x", `${active.offsetLeft}px`);
+      tabs.style.setProperty("--review-tab-width", `${active.offsetWidth}px`);
+    };
+    alignUnderline();
+
+    // A preceding tab can shift the active one when its label or count changes.
+    const observer = new ResizeObserver(alignUnderline);
+    tabs.querySelectorAll("button").forEach((button) => observer.observe(button, { box: "border-box" }));
+    return () => observer.disconnect();
+  }, [filter]);
 
   const tabBuckets = useMemo(() => {
     const pendingList = users.filter((item) => item.status === "pending");
@@ -117,9 +136,10 @@ export function Applications() {
     <div className="space-y-4">
       <FilterToolbar className="flex flex-wrap items-center justify-between gap-3 space-y-0">
         <div
+          ref={reviewTabsRef}
           role="radiogroup"
           aria-label={t("admin.reviewTab")}
-          className="underline-tabs max-w-full border-b border-border"
+          className="underline-tabs review-tabs max-w-full border-b border-border"
         >
           {(["pending", "active", "rejected"] as const).map((status, index, list) => {
             const active = filter === status;
@@ -172,16 +192,20 @@ export function Applications() {
             ariaLabel={t("admin.searchApplications")}
             className="min-w-[min(100%,9rem)] max-sm:[&_input]:text-xs max-sm:[&_input:placeholder-shown]:pr-1 sm:min-w-[180px] sm:max-w-xs"
           />
-          <Select value={source} onValueChange={(value) => setSource(value as typeof source)}>
-            <SelectTrigger aria-label={t("admin.sourceFilter")} className="h-9 w-22 bg-card max-sm:px-1.5 sm:w-36 max-md:h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("admin.all")}</SelectItem>
-              <SelectItem value="public">{t("admin.public")}</SelectItem>
-              <SelectItem value="invited">{t("admin.invited")}</SelectItem>
-            </SelectContent>
-          </Select>
+          <AdminFilters<{ source: typeof source }>
+            filters={{ source }}
+            empty={{ source: "all" }}
+            fields={[{
+              key: "source",
+              label: t("admin.sourceFilter"),
+              all: t("admin.allSources"),
+              options: [
+                { value: "public", label: t("admin.public") },
+                { value: "invited", label: t("admin.invited") },
+              ],
+            }]}
+            onChange={(next) => setSource(next.source)}
+          />
           {hasFilters && (
             <Button
               variant="ghost"
@@ -192,7 +216,7 @@ export function Applications() {
               }}
             >
               <RotateCcw className="size-3.5" aria-hidden="true" />
-              {t("admin.resetFilters")}
+              {t("common.resetFilters")}
             </Button>
           )}
         </div>
@@ -270,7 +294,7 @@ export function Applications() {
                   setSource("all");
                 }}
               >
-                {t("admin.resetFilters")}
+                {t("common.resetFilters")}
               </Button>
             )}
           </div>
@@ -445,6 +469,38 @@ function UserStatus({ status }: { status: AdminUser["status"] }) {
 
 type UserSort = "newest" | "storage_desc" | "last_login_desc" | "owned_desc";
 
+const emptyUserFilters = { status: "", roleFilter: "", start: "", end: "" };
+type UserFilters = typeof emptyUserFilters;
+
+function RegistrationDates({
+  current, update,
+}: {
+  current: UserFilters;
+  update: (next: UserFilters) => void;
+}) {
+  const { t } = useAdmin();
+  return (["start", "end"] as const).map((key) => {
+    const label = t(key === "start" ? "admin.startDate" : "admin.endDate");
+    return (
+      <div key={key} className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+        <span>{label}</span>
+        <DatePicker
+          value={current[key] || null}
+          onChange={(value) => {
+            const next = { ...current, [key]: value ?? "" };
+            if (next.start && next.end && next.start > next.end) {
+              next[key === "start" ? "end" : "start"] = "";
+            }
+            update(next);
+          }}
+          ariaLabel={label}
+          className="h-9 w-36 shadow-none max-md:h-11"
+        />
+      </div>
+    );
+  });
+}
+
 export function UsersView({
   selected,
   onSelect,
@@ -464,11 +520,9 @@ export function UsersView({
     t,
   } = useAdmin();
   const [query, setQuery] = useState(() => initialQuerySeed?.query ?? "");
-  const [status, setStatus] = useState("");
-  const [roleFilter, setRoleFilter] = useState("");
+  const [filters, setFilters] = useState(emptyUserFilters);
+  const { status, roleFilter, start, end } = filters;
   const [sort, setSort] = useState<UserSort>("newest");
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
   const [page, setPage] = useState(1);
   const lastConsumedTokenRef = useRef<number | null>(initialQuerySeed?.token ?? null);
 
@@ -523,131 +577,74 @@ export function UsersView({
     safePage * USERS_PAGE_SIZE,
   );
 
+  let range = "";
+  if (start && end) range = start === end ? start : `${start} – ${end}`;
+  else if (start) range = t("admin.registeredSince", { date: start });
+  else if (end) range = t("admin.registeredUntil", { date: end });
+
+  function changeFilters(next: UserFilters) {
+    setFilters(next);
+    setPage(1);
+  }
+
   function resetFilters() {
     setQuery("");
-    setStatus("");
-    setRoleFilter("");
-    setStart("");
-    setEnd("");
+    setFilters(emptyUserFilters);
     setSort("newest");
     setPage(1);
   }
 
   return (
     <div className="space-y-3">
-      <FilterToolbar>
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchField
-            value={query}
-            onChange={(value) => {
-              setQuery(value);
-              setPage(1);
-            }}
-            className="min-w-[200px]"
-          />
-          <Select
-            value={status || "all"}
-            onValueChange={(value) => {
-              setStatus(value === "all" ? "" : value);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label={t("admin.status")} className="h-9 w-32 bg-card max-md:h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("admin.all")}</SelectItem>
-              {(["pending", "active", "rejected", "disabled"] as const).map((state) => (
-                <SelectItem key={state} value={state}>
-                  {t(`admin.${state}`)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={roleFilter || "all"}
-            onValueChange={(value) => {
-              setRoleFilter(value === "all" ? "" : value);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label={t("admin.roleFilter")} className="h-9 w-36 bg-card max-md:h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t("admin.all")}</SelectItem>
-              {(["root", "operator", "auditor", "none"] as const).map((role) => (
-                <SelectItem key={role} value={role}>
-                  {t(`admin.role.${role}`)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={sort}
-            onValueChange={(value) => {
-              setSort(value as UserSort);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label={t("admin.sortBy")} className="h-9 w-44 bg-card max-md:h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="newest">{t("admin.sortNewest")}</SelectItem>
-              <SelectItem value="storage_desc">{t("admin.sortStorageDesc")}</SelectItem>
-              <SelectItem value="last_login_desc">{t("admin.sortLastLoginDesc")}</SelectItem>
-              <SelectItem value="owned_desc">{t("admin.sortOwnedDesc")}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary">
-          <div className="flex items-center gap-1.5">
-            <span className="whitespace-nowrap">{t("admin.startDate")}</span>
-            <DatePicker
-              value={start || null}
-              onChange={(next) => {
-                const nextStart = next ?? "";
-                setStart(nextStart);
-                if (nextStart && end && nextStart > end) {
-                  setEnd("");
-                }
-                setPage(1);
-              }}
-              placeholder={t("admin.startDate")}
-              ariaLabel={t("admin.startDate")}
-              className="h-8 w-36 bg-card text-xs max-md:h-10"
-            />
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="whitespace-nowrap">{t("admin.endDate")}</span>
-            <DatePicker
-              value={end || null}
-              onChange={(next) => {
-                const nextEnd = next ?? "";
-                setEnd(nextEnd);
-                if (nextEnd && start && nextEnd < start) {
-                  setStart("");
-                }
-                setPage(1);
-              }}
-              placeholder={t("admin.endDate")}
-              ariaLabel={t("admin.endDate")}
-              className="h-8 w-36 bg-card text-xs max-md:h-10"
-            />
-          </div>
-          {hasFilters && (
-            <Button variant="ghost" size="sm" onClick={resetFilters}>
-              <RotateCcw className="size-3.5" aria-hidden="true" />
-              {t("admin.resetFilters")}
-            </Button>
-          )}
-          <span className="ml-auto tabular-nums">
-            {t("admin.filteredCount", { filtered: filtered.length, total: users.length })}
-          </span>
-        </div>
-      </FilterToolbar>
+      <AdminListToolbar<UserFilters, UserSort>
+        query={query}
+        searchLabel={t("admin.search")}
+        shortSearchLabel={t("admin.searchUsers")}
+        onQueryChange={(value) => {
+          setQuery(value);
+          setPage(1);
+        }}
+        filters={filters}
+        empty={emptyUserFilters}
+        fields={[
+          {
+            key: "status",
+            label: t("admin.status"),
+            all: t("admin.allStatuses"),
+            options: (["pending", "active", "rejected", "disabled"] as const).map((value) => ({
+              value, label: t(`admin.${value}`),
+            })),
+          },
+          {
+            key: "roleFilter",
+            label: t("admin.role"),
+            ariaLabel: t("admin.roleFilter"),
+            all: t("admin.allRoles"),
+            options: (["root", "operator", "auditor", "none"] as const).map((value) => ({
+              value, label: t(`admin.role.${value}`),
+            })),
+          },
+        ]}
+        dateFilter={{
+          label: t("admin.registrationDate"),
+          value: range,
+          clear: () => changeFilters({ ...filters, start: "", end: "" }),
+          render: (current, update) => <RegistrationDates current={current} update={update} />,
+        }}
+        onChange={changeFilters}
+        sort={sort}
+        sortOptions={[
+          { value: "newest", label: t("admin.sortNewest") },
+          { value: "storage_desc", label: t("admin.sortStorageDesc") },
+          { value: "last_login_desc", label: t("admin.sortLastLoginDesc") },
+          { value: "owned_desc", label: t("admin.sortOwnedDesc") },
+        ]}
+        onSortChange={(value) => {
+          setSort(value);
+          setPage(1);
+        }}
+        onReset={hasFilters && filtered.length > 0 ? resetFilters : undefined}
+      />
 
       <Table
         headers={[
@@ -663,24 +660,20 @@ export function UsersView({
             <div className="space-y-2">
               <p>{t("admin.emptyFiltered")}</p>
               <Button variant="outline" size="sm" onClick={resetFilters}>
-                {t("admin.resetFilters")}
+                {t("common.resetFilters")}
               </Button>
             </div>
           ) : undefined
         }
         rows={pageRows.map((item) => ({
           key: item.id,
+          onClick: () => onSelect(item.id),
           cells: [
             <button
               type="button"
-              className="group flex w-full items-center gap-2 rounded-lg text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-ring md:min-w-44"
-              onClick={() => onSelect(item.id)}
+              className="flex w-full items-center rounded-lg text-left outline-hidden hover:text-primary focus-visible:text-primary md:min-w-44"
             >
               <UserIdentity user={item} />
-              <ChevronRight
-                aria-hidden="true"
-                className="ml-auto size-4 shrink-0 text-muted-foreground opacity-50 transition-opacity group-hover:opacity-100"
-              />
             </button>,
             <UserStatus status={item.status} />,
             <span className="whitespace-nowrap text-text-secondary">
@@ -693,6 +686,13 @@ export function UsersView({
         }))}
       />
 
+      {(filtered.length !== users.length || totalPages === 1) && (
+        <p role="status" className="px-1 text-right text-xs text-text-secondary tabular-nums">
+          {filtered.length === users.length
+            ? t("admin.userCount", { total: users.length })
+            : t("admin.filteredCount", { filtered: filtered.length, total: users.length })}
+        </p>
+      )}
       <PaginationBar
         page={safePage}
         pageSize={USERS_PAGE_SIZE}

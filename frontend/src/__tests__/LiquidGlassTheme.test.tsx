@@ -1081,7 +1081,7 @@ describe("Liquid Glass appearance setting", () => {
       "settings-nav",
       "settings-pane",
       "planning-panel",
-      "admin-toolbar",
+      "filter-toolbar",
       "site-notice",
     ]) {
       expect(liquidGlassCss).toContain(`[data-glass-surface="${surface}"]`);
@@ -1185,6 +1185,7 @@ describe("Liquid Glass appearance setting", () => {
       </I18nProvider>,
     );
 
+    expect(kanbanRender.container.querySelector('[data-glass-surface="filter-toolbar"]')).toBeInTheDocument();
     const headerSwitcher = within(kanbanRender.container).getByRole("group", { name: "视图模式" });
     expect(headerSwitcher).toHaveAttribute("data-glass-surface", "segmented");
     expect(headerSwitcher).not.toHaveAttribute("data-segmented-count", "multi");

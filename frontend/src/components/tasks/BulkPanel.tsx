@@ -19,7 +19,6 @@ interface BulkPanelProps {
   onBusyChange?: (busy: boolean) => void;
 }
 
-const selectClass = "min-h-9 min-w-0 rounded-md border border-border bg-background px-2 text-sm text-foreground";
 
 export function BulkPanel({ workspaceId, tasks, projects, members, tags, onChanged, onBusyChange }: BulkPanelProps) {
   const { locale, t } = useI18n();
@@ -106,7 +105,7 @@ export function BulkPanel({ workspaceId, tasks, projects, members, tags, onChang
   return (
     <fieldset disabled={progress !== null} className="min-w-0 space-y-3 text-sm">
       <div className="flex flex-wrap gap-2">
-        <select className={selectClass} aria-label={zh ? "批量操作类型" : "Bulk action"} value={action} onChange={event => {
+        <select className="native-select" aria-label={zh ? "批量操作类型" : "Bulk action"} value={action} onChange={event => {
           setAction(event.target.value as Action);
           setValue("");
           setConfirmTrash(false);
@@ -117,7 +116,7 @@ export function BulkPanel({ workspaceId, tasks, projects, members, tags, onChang
           {Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
         {options && (
-          <select className={selectClass + " flex-1"} aria-label={labels[action]} value={value} onChange={event => setValue(event.target.value)}>
+          <select className="native-select flex-1" aria-label={labels[action]} value={value} onChange={event => setValue(event.target.value)}>
             <option value="" disabled>{zh ? "请选择" : "Choose…"}</option>
             {options.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>

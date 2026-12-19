@@ -339,6 +339,30 @@ describe("Personal task views", () => {
     }
   });
 
+  it("opens advanced filters without focusing the match selector and restores keyboard focus on Escape", async () => {
+    const user = userEvent.setup();
+    render(workspace());
+    const opener = await screen.findByRole("button", { name: "高级筛选" });
+    await user.click(opener);
+    const dialog = screen.getByRole("dialog", { name: "高级筛选" });
+    const match = within(dialog).getByRole("combobox", { name: "组合方式" });
+    expect(match).not.toHaveFocus();
+    expect(match).toHaveTextContent("全部条件");
+    expect(match).toHaveAttribute("aria-expanded", "false");
+
+    await user.tab();
+    expect(match).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.click(await screen.findByRole("option", { name: "任意条件" }));
+    expect(match).toHaveTextContent("任意条件");
+    await waitFor(() => expect(match).toHaveFocus());
+    await user.keyboard("{Enter}{Escape}");
+    await waitFor(() => expect(match).toHaveFocus());
+    expect(dialog).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   it("applies exclusions and reads a team view as a different member without edit access", async () => {
     const user = userEvent.setup();
     const first = render(workspace());

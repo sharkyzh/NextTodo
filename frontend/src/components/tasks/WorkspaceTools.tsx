@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { BookMarked, ListChecks, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { TaskDto, ProjectDto, TagDto, WorkspaceMemberDto } from "@contracts/api";
 import { useI18n } from "@/lib/i18n";
@@ -6,6 +6,7 @@ import { emptyRules, hasRules, ruleLabels, type TaskRules, type Rule } from "@/l
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TemplatesPanel } from "./TaskTemplates";
 import { TrashPanel } from "./TrashPanel";
 import { BulkPanel } from "./BulkPanel";
@@ -43,11 +44,17 @@ function RulesEditor({ rules, onApply, projects, members, tags }: Pick<Workspace
   return <div className="space-y-4 text-sm">
     <div className="flex flex-wrap items-center gap-2">
       <span>{t("tools.matchPrefix")}</span>
-      <select className="rounded-md border border-input bg-background p-1.5" aria-label={t("tools.matchModeAria")}
-        value={draft.match} onChange={e => setDraft({ ...draft, match: e.target.value as "all" | "any" })}>
-        <option value="all">{t("tools.matchAll")}</option>
-        <option value="any">{t("tools.matchAny")}</option>
-      </select>
+      <Select value={draft.match} onValueChange={match => {
+        if (match === "all" || match === "any") setDraft({ ...draft, match });
+      }}>
+        <SelectTrigger aria-label={t("tools.matchModeAria")} className="h-9 max-lg:min-h-11 pointer-coarse:min-h-11">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">{t("tools.matchAll")}</SelectItem>
+          <SelectItem value="any">{t("tools.matchAny")}</SelectItem>
+        </SelectContent>
+      </Select>
     </div>
     <div className="grid gap-1 sm:grid-cols-2 sm:gap-x-6">
       {(Object.keys(ruleLabels) as Rule[]).map(key => {
@@ -95,6 +102,8 @@ export function WorkspaceTools(props: WorkspaceToolsProps) {
   ] as const;
   const [panel, setPanel] = useState<typeof panels[number][0] | null>(null);
   const [busy, setBusy] = useState(false);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const rulesOpener = useRef<HTMLButtonElement>(null);
   function select(task: TaskDto) {
     setPanel(null);
     props.onSelect(task);
@@ -107,12 +116,15 @@ export function WorkspaceTools(props: WorkspaceToolsProps) {
           variant={rulesActive ? "secondary" : "ghost"}
           disabled={key === "bulk" && !tasks.length}
           className={cn(
-            "h-8 gap-1.5 rounded-lg px-2.5 text-xs max-md:min-h-10",
+            "h-8 gap-1.5 rounded-lg px-2.5 text-xs max-lg:min-h-11",
             rulesActive
               ? "border border-primary/35 bg-active-surface/75 font-medium text-primary hover:bg-active-surface"
               : "text-text-secondary hover:text-foreground",
           )}
-          onClick={() => setPanel(key)}>
+          onClick={event => {
+            rulesOpener.current = key === "rules" ? event.currentTarget : null;
+            setPanel(key);
+          }}>
           <Icon className="size-3.5" aria-hidden="true" />
           <span>{label}</span>
           {rulesActive && <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />}
@@ -120,8 +132,20 @@ export function WorkspaceTools(props: WorkspaceToolsProps) {
       })}
     </div>
     <Dialog open={panel !== null} onOpenChange={open => { if (!open && !busy) setPanel(null); }}>
-      <DialogContent aria-describedby={undefined} className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogTitle>{panels.find(([key]) => key === panel)?.[2]}</DialogTitle>
+      <DialogContent aria-describedby={undefined} className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl"
+        onOpenAutoFocus={event => {
+          if (panel !== "rules") return;
+          event.preventDefault();
+          titleRef.current?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={event => {
+          if (!rulesOpener.current) return;
+          event.preventDefault();
+          rulesOpener.current.focus({ preventScroll: true });
+        }}>
+        <DialogTitle ref={titleRef} tabIndex={-1} className="outline-none">
+          {panels.find(([key]) => key === panel)?.[2]}
+        </DialogTitle>
         {panel === "rules" && <RulesEditor {...props} onApply={next => { props.onApply(next); setPanel(null); }} />}
         {panel === "templates" && <TemplatesPanel {...{ workspaceId, userId, projects, tags }} onCreated={task => { onChanged(); select(task); }} />}
         {panel === "trash" && <TrashPanel workspaceId={workspaceId} onRestored={onChanged} />}

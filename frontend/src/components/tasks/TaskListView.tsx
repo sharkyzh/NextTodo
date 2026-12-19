@@ -706,8 +706,8 @@ export function TaskListView({
           : Sparkles;
 
     return (
-      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-input bg-card/50 px-6 py-14 text-center">
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-muted-foreground">
+      <div className="list-empty rounded-xl border border-dashed border-input bg-card/50">
+        <div className="list-empty-icon" aria-hidden="true">
           <EmptyIcon className="h-5 w-5" />
         </div>
         <h3 className="text-sm font-semibold text-foreground">
