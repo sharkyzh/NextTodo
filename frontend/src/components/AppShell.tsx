@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { VisuallyHidden } from "radix-ui";
 import { Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
+import { useOptionalTheme } from "@/lib/theme";
 import {
   isFocusableLiveElement,
   resolveFocusTarget,
@@ -49,6 +50,36 @@ export function AppSidebar({
   const mobileOpenerRef = useRef<HTMLElement | null>(null);
   const wasMobileOpenRef = useRef(false);
   const mobileDrawerOpen = isOpenMobile && !isDesktopViewport;
+  const liquidGlassEnabled = useOptionalTheme()?.liquidGlassEnabled;
+  const desktopSidebarRef = useRef<HTMLElement>(null);
+  const previousSelection = useRef<HTMLButtonElement | null>(null);
+
+  useLayoutEffect(() => {
+    const sidebar = desktopSidebarRef.current;
+    const previous = previousSelection.current;
+    const current = isDesktopViewport && liquidGlassEnabled
+      ? sidebar?.querySelector<HTMLButtonElement>('[data-sidebar-nav] button[aria-current="page"]') ?? null
+      : null;
+    previousSelection.current = current;
+    if (!current || !previous || previous === current || !sidebar?.contains(previous)) return;
+    // Only move the glass layer. Unsupported browsers keep the static highlight.
+    if (
+      typeof KeyframeEffect === "undefined" ||
+      !("pseudoElement" in KeyframeEffect.prototype) ||
+      !window.matchMedia("(prefers-reduced-motion: no-preference) and (forced-colors: none)").matches
+    ) return;
+
+    const from = previous.getBoundingClientRect();
+    const to = current.getBoundingClientRect();
+    if (!from.width || !to.width) return;
+    const dy = from.top - to.top;
+    const widthRatio = from.width / to.width;
+    current.animate([
+      { transform: `translateY(${dy}px) scaleX(${widthRatio})` },
+      { transform: `translateY(${dy / 2}px) scale(${(1 + widthRatio) / 2}, 1.09)` },
+      { transform: "none" },
+    ], { pseudoElement: "::before", duration: 220, easing: "cubic-bezier(0.22, 0.7, 0.3, 1)" });
+  });
 
   if (mobileDrawerOpen && !wasMobileOpenRef.current) {
     const active =
@@ -65,6 +96,7 @@ export function AppSidebar({
 
   const renderSidebarContent = (isDesktop: boolean) => (
     <aside
+      ref={isDesktop ? desktopSidebarRef : undefined}
       data-sidebar-surface={isDesktop ? "desktop" : "mobile"}
       className="flex h-full w-64 flex-col border-r border-border bg-sidebar select-none"
     >
@@ -187,9 +219,9 @@ export function AppHeader({
     <header
       data-glass-surface="header"
       data-calendar-header={isCalendar || undefined}
-      className="max-h-[60dvh] shrink-0 overflow-y-auto border-b border-border bg-background/95 px-4 py-1.5 backdrop-blur-sm [scrollbar-gutter:stable] sm:px-6 md:py-3"
+      className="max-h-[60dvh] shrink-0 overflow-y-auto border-b border-border bg-background/95 px-4 py-1.5 backdrop-blur-sm sm:px-6 md:min-h-[72px] md:py-3"
     >
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-start">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-start md:gap-x-2">
         <div className="flex min-w-0 items-center gap-2.5 md:items-start">
           <Button
             ref={mobileMenuTriggerRef}
@@ -225,14 +257,14 @@ export function AppHeader({
 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <h1 title={title} className="truncate text-xl font-semibold tracking-tight text-foreground md:text-[22px]">
+              <h1 title={title} className="truncate text-xl font-semibold tracking-tight text-foreground md:text-[22px] md:leading-7">
                 {projectColor && (
                   <span className="mr-2 inline-block size-3 rounded-full align-middle" style={{ backgroundColor: projectColor }} />
                 )}
                 {title}
               </h1>
               {count != null && (
-                <Badge variant="muted" className="min-w-6 max-w-full justify-center bg-brand-soft text-xs whitespace-normal text-primary tabular-nums">
+                <Badge variant="brand" className="min-w-6 max-w-full justify-center text-xs whitespace-normal tabular-nums">
                   {count}
                 </Badge>
               )}

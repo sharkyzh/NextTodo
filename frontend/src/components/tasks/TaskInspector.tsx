@@ -644,7 +644,7 @@ export function TaskInspector({
           }
           className={cn(
             isDone &&
-              "border border-primary bg-brand-soft text-primary hover:bg-brand-soft hover:text-primary",
+              "border border-primary bg-brand-badge-bg text-primary hover:bg-brand-badge-bg hover:text-primary",
           )}
         >
           <Check className="h-3.5 w-3.5" />
@@ -915,7 +915,7 @@ export function TaskInspector({
                     className={cn(
                       "inline-flex min-h-6 max-w-full items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs wrap-anywhere transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-9 pointer-coarse:min-h-9",
                       active
-                        ? "border-primary bg-brand-soft font-medium text-primary"
+                        ? "border-primary bg-brand-badge-bg font-medium text-primary"
                         : "border-border bg-background text-text-secondary hover:border-input",
                     )}
                   >
@@ -949,7 +949,7 @@ export function TaskInspector({
                 variant="ghost"
                 size="xs"
                 onClick={() => void onPatchTask(task.id, { dueAt: null })}
-                className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
+                className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-danger-text"
               >
                 {t("common.clear")}
               </Button>
@@ -1279,7 +1279,7 @@ export function TaskInspector({
                   variant="ghost"
                   size="xs"
                   onClick={() => void onPatchTask(task.id, { remindAt: null })}
-                  className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
+                  className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-danger-text"
                 >
                   {t("common.clear")}
                 </Button>
@@ -1468,7 +1468,7 @@ export function TaskInspector({
                     onClick={() =>
                       void onPatchTask(task.id, { recurrenceEndAt: null })
                     }
-                    className="shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
+                    className="shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-danger-text"
                   >
                     {t("common.clear")}
                   </Button>
@@ -1483,7 +1483,7 @@ export function TaskInspector({
       {/* Footer: timestamps & role-aware delete */}
       <div className="shrink-0 border-t border-border bg-background/70 px-5 py-1.5">
         <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <span aria-live="polite" aria-atomic="true" className={cn("tabular-nums", feedback === "saveFailed" && "text-destructive")}>
+          <span aria-live="polite" aria-atomic="true" className={cn("tabular-nums", feedback === "saveFailed" && "text-danger-text")}>
             {feedback ? t(`inspector.${feedback}`) : t("inspector.updatedAt", {
               time: formatDateTimeShort(task.updatedAt, locale),
             })}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowLeft,
@@ -9,13 +9,22 @@ import {
   History,
   LayoutDashboard,
   LogOut,
+  Monitor,
+  Moon,
   Search,
   Settings2,
   ShieldCheck,
+  Sun,
   Users,
   X,
 } from "lucide-react";
-import type { AdminSnapshot, AdminUser, UserDto, WorkspaceSummaryDto } from "@contracts/api";
+import type {
+  AdminSnapshot,
+  AdminUser,
+  UpdateUserPreferencesRequest,
+  UserDto,
+  WorkspaceSummaryDto,
+} from "@contracts/api";
 import { AppSidebar, SidebarToggle, sidebarItemClass } from "@/components/AppShell";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
@@ -29,9 +38,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { isFocusableLiveElement } from "@/lib/focusRestore";
 import { useI18n } from "@/lib/i18n";
+import { isTypingTarget } from "@/lib/taskMeta";
+import { getNextThemeMode, useOptionalTheme } from "@/lib/theme";
+import { useIsDesktop } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
-import type { AdminNavigateOptions } from "./AdminControls";
+import { ConfirmDialog, type AdminNavigateOptions } from "./AdminControls";
 import { isUnmodifiedPrimaryClick, type Section } from "./adminRoutes";
 
 export type { Section };
@@ -66,6 +79,7 @@ interface AdminNavigationProps extends AdminAccount {
   data?: AdminSnapshot;
   pending: number;
   busy: boolean;
+  isDirty?: boolean;
   collapsed: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -78,6 +92,7 @@ interface AdminNavigationProps extends AdminAccount {
   ) => void;
   onExitAdmin: () => void;
   onGuardAction: (action: () => void) => void;
+  onUpdatePreferences?: (patch: UpdateUserPreferencesRequest) => void;
 }
 
 export function AdminNavigation({
@@ -91,6 +106,7 @@ export function AdminNavigation({
   data,
   pending,
   busy,
+  isDirty = false,
   collapsed,
   mobileOpen,
   onCloseMobile,
@@ -98,9 +114,63 @@ export function AdminNavigation({
   onNavigate,
   onExitAdmin,
   onGuardAction,
+  onUpdatePreferences,
 }: AdminNavigationProps) {
   const { t } = useI18n();
+  const isDesktop = useIsDesktop();
+  const themeCtx = useOptionalTheme();
+  const ThemeModeIcon =
+    themeCtx?.theme === "dark"
+      ? Moon
+      : themeCtx?.theme === "light"
+        ? Sun
+        : Monitor;
   const [query, setQuery] = useState("");
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const desktopSearchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        !isDesktop ||
+        !data ||
+        collapsed ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.key !== "/" ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        isTypingTarget(event.target)
+      ) {
+        return;
+      }
+      if (
+        document.querySelector(
+          [
+            '[role="dialog"]',
+            '[role="alertdialog"]',
+            '[role="menu"]',
+            '[role="listbox"]',
+            '[data-slot="popover-content"][data-state="open"]',
+            '[data-slot="select-content"][data-state="open"]',
+            '[data-slot="dropdown-menu-content"][data-state="open"]',
+            '[data-slot="sheet-content"][data-state="open"]',
+          ].join(", "),
+        )
+      ) {
+        return;
+      }
+      const input = desktopSearchRef.current;
+      if (!isFocusableLiveElement(input)) return;
+      event.preventDefault();
+      input.focus();
+      input.select();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [data, collapsed, isDesktop]);
   const term = query.trim().toLowerCase();
   const matchedUsers = term
     ? data?.users.filter((item) =>
@@ -165,6 +235,7 @@ export function AdminNavigation({
   }
 
   return (
+    <>
     <AppSidebar
       title={t("admin.title")}
       isCollapsedDesktop={collapsed}
@@ -244,14 +315,15 @@ export function AdminNavigation({
               className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
             />
             <Input
+              ref={isDesktop ? desktopSearchRef : undefined}
               type="search"
-              className={cn("h-8 bg-card/80 pl-8 text-xs max-lg:h-11", query && "pr-8")}
+              className={cn("h-8 bg-card/80 pl-8 text-xs max-lg:h-11", query ? "pr-8" : "lg:pr-8")}
               placeholder={t("admin.quickSearch")}
               aria-label={t("admin.quickSearch")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            {query && (
+            {query ? (
               <button
                 type="button"
                 aria-label={t("common.clear")}
@@ -260,10 +332,20 @@ export function AdminNavigation({
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
+            ) : (
+              isDesktop && (
+                <kbd
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 right-2 hidden -translate-y-1/2 rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground lg:inline-block"
+                >
+                  /
+                </kbd>
+              )
             )}
           </div>
 
           <nav
+            data-sidebar-nav={term ? undefined : ""}
             aria-label={t("admin.title")}
             className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3"
           >
@@ -386,18 +468,59 @@ export function AdminNavigation({
                 </p>
               )}
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="max-lg:size-11"
-              aria-label={t("app.signOut")}
-              onClick={() => onGuardAction(onLogout)}
-            >
-              <LogOut className="size-4" />
-            </Button>
+            <div className="flex shrink-0 items-center gap-0.5">
+              {themeCtx && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-text-secondary hover:text-foreground max-lg:size-11"
+                  aria-label={t("theme.switchAria", { theme: t(`theme.${themeCtx.theme}`) })}
+                  title={t("theme.clickToSwitch", { theme: t(`theme.${themeCtx.theme}`) })}
+                  onClick={() => {
+                    const nextMode = getNextThemeMode(themeCtx.theme);
+                    if (onUpdatePreferences) {
+                      onUpdatePreferences({ themeMode: nextMode });
+                    } else {
+                      themeCtx.cycleTheme();
+                    }
+                  }}
+                >
+                  <ThemeModeIcon className="size-4" aria-hidden="true" />
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-text-secondary hover:text-foreground max-lg:size-11"
+                aria-label={t("app.signOut")}
+                title={t("app.signOut")}
+                onClick={() => {
+                  if (isDirty) {
+                    onGuardAction(onLogout);
+                  } else {
+                    setSignOutConfirmOpen(true);
+                  }
+                }}
+              >
+                <LogOut className="size-4" aria-hidden="true" />
+              </Button>
+            </div>
           </div>
         </>
       )}
     </AppSidebar>
+    <ConfirmDialog
+      open={signOutConfirmOpen}
+      onOpenChange={setSignOutConfirmOpen}
+      title={t("app.signOut")}
+      description={t("admin.signOutConfirmDesc")}
+      confirmLabel={t("app.signOut")}
+      danger
+      onConfirm={() => {
+        onLogout();
+      }}
+    />
+    </>
   );
 }

@@ -81,7 +81,7 @@ export function SavedTaskViewDialog({ initialName, initialStorage, onSave, onDel
             </label>
             <div className="flex flex-wrap items-center justify-end gap-2">
               {onDelete && (
-                <Button type="button" variant="ghost" className="mr-auto text-destructive" onClick={() => {
+                <Button type="button" variant="ghost" className="mr-auto text-danger-text hover:text-danger-text" onClick={() => {
                   setConfirmDelete(true);
                   setError(null);
                 }}>
@@ -93,7 +93,7 @@ export function SavedTaskViewDialog({ initialName, initialStorage, onSave, onDel
             </div>
           </form>
         )}
-        {error && <p role="alert" className="text-sm text-destructive">{t(error)}</p>}
+        {error && <p role="alert" className="text-sm text-danger-text">{t(error)}</p>}
       </DialogContent>
     </Dialog>
   );

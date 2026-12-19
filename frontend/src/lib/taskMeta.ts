@@ -39,24 +39,24 @@ const PRIORITY_STYLES: Record<
   { dotColor: string; badgeClass: string }
 > = {
   none: {
-    dotColor: "#94A3B8",
-    badgeClass: "text-[var(--text-muted)] bg-transparent",
+    dotColor: "var(--text-muted)",
+    badgeClass: "text-muted-foreground bg-transparent",
   },
   low: {
-    dotColor: "#64748B",
-    badgeClass: "text-slate-600 dark:text-slate-300 bg-slate-500/10",
+    dotColor: "var(--text-muted)",
+    badgeClass: "text-text-secondary bg-muted/80",
   },
   medium: {
-    dotColor: "#2563EB",
-    badgeClass: "text-blue-600 dark:text-blue-400 bg-blue-500/10",
+    dotColor: "var(--info)",
+    badgeClass: "text-info-text bg-info-soft",
   },
   high: {
-    dotColor: "#D97706",
-    badgeClass: "text-amber-800 dark:text-amber-300 bg-amber-500/12",
+    dotColor: "var(--warning)",
+    badgeClass: "text-warning-text bg-warning-soft",
   },
   urgent: {
-    dotColor: "#DC2626",
-    badgeClass: "text-red-700 dark:text-red-300 bg-red-500/12",
+    dotColor: "var(--danger)",
+    badgeClass: "text-danger-text bg-destructive-soft",
   },
 };
 
@@ -126,9 +126,9 @@ export const PRIORITY_MAP: Record<TaskPriority, PriorityOption> =
   );
 
 const STATUS_DOT_COLORS: Record<TaskStatus, string> = {
-  todo: "#94A3B8",
+  todo: "var(--text-muted)",
   in_progress: "var(--primary)",
-  done: "#16A34A",
+  done: "var(--success)",
 };
 
 const STATUS_LABELS: Record<AppLocale, Record<TaskStatus, string>> = {

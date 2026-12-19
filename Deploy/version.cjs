@@ -1,5 +1,4 @@
-// Shared by Vite, MSBuild, packaging and the installed worker. Never run code
-// from a candidate commit just to check its version.
+// Shared by Vite, MSBuild, packaging and GitHub Actions.
 const { execFileSync } = require("node:child_process");
 const { existsSync, readFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
@@ -19,6 +18,10 @@ function releaseVersion(root, branch, commit) {
     throw new Error("version.json must contain a major.minor.patch version (0-65534 per part).");
   }
 
+  // Actions checks out the exact push SHA, so HEAD can be detached.
+  if (!branch && process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_REF_TYPE === "branch") {
+    branch = process.env.GITHUB_REF_NAME;
+  }
   if (!branch && existsSync(join(root, ".git"))) branch = git("branch", "--show-current");
   if (branch !== "Dev") return version;
   if (git("rev-parse", "--is-shallow-repository") === "true") {
@@ -26,7 +29,13 @@ function releaseVersion(root, branch, commit) {
   }
   // Count first-parent commits starting with the version bump. An unpublished
   // version change previews the first Beta until the file is committed.
-  const start = git("log", "-1", "--first-parent", "--format=%H", revision, "--", "version.json");
+  const changes = git("log", "--first-parent", "--format=%H", revision, "--", "version.json").split("\n");
+  let start = changes[0];
+  // Formatting-only edits must not reuse an earlier Beta tag.
+  for (const previous of changes.slice(1)) {
+    if (readVersion(git("show", previous + ":version.json")) !== version) break;
+    start = previous;
+  }
   let number = 1;
   if (start && (commit || readVersion(git("show", "HEAD:version.json")) === version)) {
     number += Number(git("rev-list", "--first-parent", "--count", start + ".." + revision));

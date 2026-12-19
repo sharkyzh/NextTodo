@@ -44,7 +44,7 @@ export function PlannedTime({ task, busy, patch }: Props) {
       )}
       {changed && (
         <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {!valid && <span role="alert" className="text-destructive">
+          {!valid && <span role="alert" className="text-danger-text">
             {zh ? "请选择完整时段，结束须晚于开始" : "Choose a start and a later end."}
           </span>}
           <Button type="button" size="xs" variant="ghost" disabled={busy}

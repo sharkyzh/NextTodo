@@ -6,12 +6,14 @@ function Read-WorkerState {
     if (![IO.File]::Exists($statePath)) {
         return [pscustomobject]@{
             phase = 'idle'; channel = 'master'; current = $null; latest = $null; latestVersion = $null; checkedAt = $null
-            automatic = $false; activeAutomatic = $false; lastDay = $null; history = @()
+            source = 'github'; release = $null; automatic = $false; activeAutomatic = $false; lastDay = $null; history = @()
         }
     }
     $saved = [IO.File]::ReadAllText($statePath) | ConvertFrom-Json
-    if (!$saved.PSObject.Properties['latestVersion']) {
-        $saved | Add-Member -NotePropertyName latestVersion -NotePropertyValue $null
+    if ($saved.source -cne 'github') {
+        $saved | Add-Member -NotePropertyName source -NotePropertyValue 'github' -Force
+        $saved | Add-Member -NotePropertyName release -NotePropertyValue $null -Force
+        $saved | Add-Member -NotePropertyName latestVersion -NotePropertyValue $null -Force
         $saved.latest = $null
         $saved.checkedAt = $null
         if ($saved.phase -notin 'checking', 'building', 'deploying') { $saved.phase = 'idle' }
@@ -30,14 +32,18 @@ function Read-WorkerState {
     return $saved
 }
 
+function Get-ProductVersion($dll) {
+    return [Diagnostics.FileVersionInfo]::GetVersionInfo($dll).ProductVersion
+}
+
 function Get-Revision($dll) {
-    $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($dll).ProductVersion
+    $version = Get-ProductVersion $dll
     if ($version -match '\+([0-9a-f]{40})$') { return $Matches[1] }
     return $null
 }
 
 function Get-InstalledVersion {
-    return [Diagnostics.FileVersionInfo]::GetVersionInfo($installedDll).ProductVersion.Split('+')[0]
+    return (Get-ProductVersion $installedDll).Split('+')[0]
 }
 
 function Save-State($phase) {
@@ -64,58 +70,118 @@ function Complete-Update($result, $automatic) {
     Save-State $result
 }
 
-function Get-RemoteRevision {
-    # Fetch Git objects only. No candidate code runs while checking a version.
-    if (![IO.Directory]::Exists($cache)) {
-        & git init --bare --quiet $cache
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize the local Git cache.' }
+$repository = 'sharkyzh/NextTodo'
+$releaseRoot = "https://github.com/$repository/releases/download"
+$activePhases = 'checking', 'downloading', 'verifying', 'deploying'
+
+function Get-GitHubJson($path) {
+    $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'NextTodo-Updater' }
+    try {
+        $response = Invoke-WebRequest -UseBasicParsing -Headers $headers -TimeoutSec 30 -MaximumRedirection 0 -Uri "https://api.github.com/repos/$repository/$path"
+    } catch {
+        if ($path -eq 'releases/latest' -and $_.Exception.Response.StatusCode -eq 404) { return $null }
+        throw
     }
-    $ref = "refs/heads/$($state.channel)"
-    & git -C $cache fetch --quiet --no-tags $remote "+$($ref):$ref"
-    if ($LASTEXITCODE -ne 0) { throw "Cannot fetch $ref." }
-    $head = & git -C $cache rev-parse --verify $ref
-    if ($LASTEXITCODE -ne 0 -or "$head" -cnotmatch '^[0-9a-f]{40}$') {
-        throw "Cannot resolve $ref."
+    $result = [Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json
+    return $result
+}
+
+function Get-ChannelRelease($channel) {
+    if ($channel -ceq 'master') {
+        $release = Get-GitHubJson 'releases/latest'
+        if ($release -and !$release.draft -and !$release.prerelease -and $release.tag_name -cmatch '^v\d+\.\d+\.\d+$') {
+            return $release
+        }
+        return $null
     }
-    return $head
+    # GitHub lists newest releases first. Compare the numeric Beta suffix within
+    # a page so a slower earlier workflow cannot displace a more recent push.
+    $page = 1
+    do {
+        $items = @(Get-GitHubJson "releases?per_page=100&page=$page")
+        $beta = $items | Where-Object {
+            !$_.draft -and $_.prerelease -and $_.tag_name -cmatch '^v\d+\.\d+\.\d+-beta\.[1-9]\d*$'
+        } | Sort-Object { [version]($_.tag_name.Substring(1).Replace('-beta.', '.')) } -Descending |
+            Select-Object -First 1
+        if ($beta) { return $beta }
+        $page++
+    } while ($items.Count -eq 100)
+    return $null
 }
 
-function Get-CandidateVersion($commit) {
-    $version = & node (Join-Path $PSScriptRoot 'version.cjs') $cache $state.channel $commit
-    if ($LASTEXITCODE -ne 0 -or !$version) { throw 'Cannot read version.json from the selected commit.' }
-    return $version
+function Get-ReleaseAsset($release, $pattern) {
+    $assets = @($release.assets | Where-Object { $_.name -cmatch $pattern -and $_.state -eq 'uploaded' })
+    if ($assets.Count -ne 1 -or $assets[0].size -le 0 -or $assets[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') {
+        throw "Missing or ambiguous release asset or digest on $($release.tag_name)."
+    }
+    return $assets[0]
 }
 
-function Test-Checkout($work) {
-    $source = Join-Path $work 'src'
-    $null = & git clone --quiet --no-local --single-branch --no-tags --branch $state.channel -- $cache $source
-    if ($LASTEXITCODE -ne 0) { throw "Cannot clone $($state.channel)." }
-    $head = & git -C $source rev-parse HEAD
-    if ($LASTEXITCODE -ne 0 -or $head -cne $state.latest) { throw 'Branch changed during checkout.' }
-    $null = & git -C $source rev-parse --quiet --verify "$($state.current)^{commit}"
-    if ($LASTEXITCODE -ne 0) { return $false }
-    & git -C $source merge-base --is-ancestor $state.current $head
-    if ($LASTEXITCODE -gt 1) { throw 'Cannot verify commit ancestry.' }
-    return $LASTEXITCODE -eq 0
+function Get-Candidate {
+    $release = Get-ChannelRelease $state.channel
+    if (!$release) { return $null }
+    $tag = $release.tag_name
+    $zip = Get-ReleaseAsset $release ("^nexttodo-" + [regex]::Escape($tag) + '-\d{8}-\d{6}-\d{3}-windows-x64\.zip$')
+    $metadata = Get-ReleaseAsset $release '^manifest\.json$'
+    $ref = Get-GitHubJson "git/ref/tags/$tag"
+    if ($ref.object.type -ne 'commit' -or $ref.object.sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid release tag.' }
+    $notes = [string]$release.body
+    return [pscustomobject]@{
+        version = $tag.Substring(1); commit = $ref.object.sha
+        file = $zip.name; size = [long]$zip.size; sha256 = $zip.digest.Substring(7)
+        manifestHash = $metadata.digest.Substring(7)
+        publishedAt = ([DateTimeOffset]$release.published_at).ToUnixTimeSeconds()
+        notes = $notes.Substring(0, [Math]::Min($notes.Length, 8000))
+    }
 }
 
-function Invoke-Publish($scriptPath, $package) {
-    # Windows PowerShell 5.1 treats redirected native stderr as errors under Stop.
-    # Keep Publish.ps1 strict in its own process and log both streams here.
-    $engine = (Get-Process -Id $PID).Path
-    $ErrorActionPreference = 'Continue'
-    & $engine -NoProfile -NonInteractive -File $scriptPath -StagingDirectory $package 2>&1 |
-        ForEach-Object { $_.ToString() }
-    if ($LASTEXITCODE -ne 0) { throw "Publish.ps1 failed (exit code $LASTEXITCODE)." }
+function Test-ForwardRelease {
+    $installed = (Get-InstalledVersion) -split '-beta\.'
+    $next = $state.latestVersion -split '-beta\.'
+    if ([version]$next[0] -lt [version]$installed[0]) { return $false }
+    if ($next[0] -eq $installed[0] -and $next.Count -eq 2 -and $installed.Count -eq 2 -and [int]$next[1] -lt [int]$installed[1]) {
+        return $false
+    }
+    if ($state.current -ceq $state.latest) { return $true }
+    $comparison = Get-GitHubJson "compare/$($state.current)...$($state.latest)?per_page=1"
+    return $comparison.status -eq 'ahead' -and $comparison.merge_base_commit.sha -ceq $state.current
 }
 
-function Build-Update($work) {
-    $source = Join-Path $work 'src'
+function Save-ReleaseAsset($name, $path) {
+    # Only use fixed GitHub release URLs, never links from request files or notes.
+    $url = "$releaseRoot/v$($state.latestVersion)/$name"
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $path -TimeoutSec 300 -MaximumRedirection 5
+}
+
+function Assert-Package($work) {
+    $candidate = $state.release
+    $metadata = Join-Path $work 'manifest.json'
+    $zip = Join-Path $work 'release.zip'
+    if ((Get-FileHash -LiteralPath $metadata -Algorithm SHA256).Hash -ne $candidate.manifestHash) {
+        throw 'GitHub manifest digest mismatch.'
+    }
+    $info = [IO.File]::ReadAllText($metadata) | ConvertFrom-Json
+    if ($info.app -cne 'NextTodo' -or $info.target -cne 'windows-x64' -or $info.component -cne 'All' -or
+        $info.version -cne $state.latestVersion -or $info.channel -cne $state.channel -or $info.commit -cne $state.latest -or
+        $info.file -cne $candidate.file -or $info.sha256 -cne $candidate.sha256 -or $info.size -ne $candidate.size) {
+        throw 'Unexpected release manifest.'
+    }
+    if ((Get-Item -LiteralPath $zip).Length -ne $candidate.size -or
+        (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $candidate.sha256) {
+        throw 'GitHub package size or SHA256 mismatch.'
+    }
     $package = Join-Path $work 'package'
-    Invoke-Publish (Join-Path $source 'Publish.ps1') $package
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $package)
+    $lines = [IO.File]::ReadAllLines((Join-Path $package 'manifest.env'))
+    foreach ($line in 'APP_NAME=NextTodo', 'CONFIGURATION=Release', 'COMPONENT=All', 'TARGET=windows-x64', "VERSION=$($state.latestVersion)") {
+        if ($lines -cnotcontains $line) { throw "Invalid ZIP manifest. Expected $line" }
+    }
+    $version = [IO.File]::ReadAllText((Join-Path $package 'version.json')) | ConvertFrom-Json
     $dll = Join-Path $package 'backend\NextTodo.Api.dll'
-    if ([Diagnostics.FileVersionInfo]::GetVersionInfo($dll).ProductVersion -cne "$($state.latestVersion)+$($state.latest)") {
-        throw 'Build version or revision does not match the selected branch.'
+    if ($version.version -cne $state.latestVersion -or !(Test-Path -LiteralPath "$package\frontend\index.html" -PathType Leaf) -or
+        (Get-ProductVersion $dll) -cne "$($state.latestVersion)+$($state.latest)") {
+        throw 'The packaged application does not match the release.'
     }
 }
 
@@ -123,33 +189,43 @@ function Install-Update($work) {
     & (Join-Path $PSScriptRoot 'upgrade.ps1') -PackagePath (Join-Path $work 'package') -Delegated
 }
 
-function Invoke-Update($action, $commit, $automatic) {
+function Invoke-Update($action, $commit, $automatic, $sha256) {
     $state.activeAutomatic = $automatic
     $state.current = Get-Revision $installedDll
     $state.latest = $null
     $state.latestVersion = $null
+    $state.release = $null
     Save-State 'checking'
     $failure = 'checkFailed'
     $work = $null
     try {
-        $candidate = Get-RemoteRevision
-        $state.latestVersion = Get-CandidateVersion $candidate
-        $state.latest = $candidate
+        $candidate = Get-Candidate
         $state.checkedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if (!$candidate) { Save-State 'noRelease'; return }
+        $state.release = $candidate
+        $state.latestVersion = $candidate.version
+        $state.latest = $candidate.commit
         if ($state.latest -eq $state.current -and $state.latestVersion -ceq (Get-InstalledVersion)) {
             Save-State 'current'
             return
         }
         if (!$state.current) { Save-State 'unknown'; return }
+        if (!(Test-ForwardRelease)) { Save-State 'notForward'; return }
         if ($action -eq 'check') { Save-State 'available'; return }
-        if (!$automatic -and $commit -cne $state.latest) { Save-State 'changed'; return }
-        $failure = 'buildFailed'
-        Save-State 'building'
-        $workPath = Join-Path (Split-Path -Parent $statePath) ("build-" + [guid]::NewGuid())
+        if (!$automatic -and ($commit -cne $state.latest -or $sha256 -cne $candidate.sha256)) {
+            Save-State 'changed'
+            return
+        }
+        $failure = 'downloadFailed'
+        Save-State 'downloading'
+        $workPath = Join-Path (Split-Path -Parent $statePath) ("download-" + [guid]::NewGuid())
         $work = (New-Item -ItemType Directory -Path $workPath).FullName
-        if (!(Test-Checkout $work)) { Complete-Update 'notForward' $automatic; return }
-        Build-Update $work
-        if ((Get-Revision $installedDll) -cne $state.current) { throw 'Installation changed during build.' }
+        Save-ReleaseAsset 'manifest.json' (Join-Path $work 'manifest.json')
+        Save-ReleaseAsset $candidate.file (Join-Path $work 'release.zip')
+        $failure = 'verifyFailed'
+        Save-State 'verifying'
+        Assert-Package $work
+        if ((Get-Revision $installedDll) -cne $state.current) { throw 'Installation changed during download.' }
         $failure = 'deployFailed'
         Save-State 'deploying'
         Install-Update $work
@@ -162,14 +238,8 @@ function Invoke-Update($action, $commit, $automatic) {
         Write-Warning $_.Exception.Message
         Complete-Update $failure $automatic
     } finally {
-        if ($work -and [IO.Directory]::Exists($work)) {
-            try {
-                # pnpm's nested paths can exceed Windows PowerShell 5.1's path limit.
-                & node -e "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 3 })" -- $work
-                if ($LASTEXITCODE -ne 0) { throw "Node exited with code $LASTEXITCODE." }
-            } catch {
-                Write-Warning "Cannot clean up $work. $($_.Exception.Message)"
-            }
+        if ($work -and $work -ceq $workPath -and [IO.Directory]::Exists($work)) {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue
         }
     }
 }
@@ -194,7 +264,7 @@ function Invoke-Tick($now) {
             $state.automatic = $request.action -eq 'enable'
             Save-State $state.phase
         } elseif ($request.action -in 'check', 'install') {
-            Invoke-Update $request.action $request.commit $false
+            Invoke-Update $request.action $request.commit $false $request.sha256
         } else {
             Save-State 'expired'
         }
@@ -210,22 +280,16 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run the updater under a non-administrator account.'
 }
-$env:GIT_TERMINAL_PROMPT = '0'
-$env:GCM_INTERACTIVE = 'never'
-$env:CI = 'true'
-$remote = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'origin.txt')).Trim()
-if ($remote -cnotmatch '^https://gitea\.do4u\.cn/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
-    throw 'Expected a trusted Gitea HTTPS origin without embedded credentials.'
-}
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $installedDll = 'C:\tools\NextTodo\backend\NextTodo.Api.dll'
-$cache = Join-Path $PSScriptRoot 'repository.git'
 $statePath = Join-Path $PSScriptRoot 'state.json'
 $requestPath = Join-Path $PSScriptRoot 'inbox\request.json'
 $lock = [IO.File]::Open((Join-Path $PSScriptRoot 'worker.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try {
     $state = Read-WorkerState
     $state.current = Get-Revision $installedDll
-    if ($state.phase -in 'checking', 'building', 'deploying') {
+    if ($state.phase -in $activePhases -or $state.phase -eq 'building') {
         [IO.File]::Delete($requestPath)
         Complete-Update 'interrupted' $state.activeAutomatic
     } else {

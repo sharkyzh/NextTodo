@@ -81,7 +81,7 @@ export function TemplateActions({ task, onCreated }: { task: TaskDto; onCreated:
         {zh ? "与团队共享模板，包含任务备注和子任务" : "Share with the team, including notes and steps"}</label>
       <Button type="button" disabled={busy || !name.trim() || !Number.isInteger(+days) || +days < 0 || +days > 3650} onClick={() => void run("save")}>{zh ? "保存模板" : "Save template"}</Button>
     </div>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
   </div>;
 }
 
@@ -124,7 +124,7 @@ export function TemplatesPanel({ workspaceId, userId, tags, projects, onCreated 
 
   return <div className="space-y-3">
     <p className="text-sm text-muted-foreground">{zh ? "在任务详情中选择「存为模板」。使用模板时会重置完成状态，跳过失效的项目和标签。" : "Save templates from task details. Completed steps reset and unavailable projects and tags are skipped."}</p>
-    {error && <p role="alert" className="text-destructive">{error}</p>}
+    {error && <p role="alert" className="text-danger-text">{error}</p>}
     {!items && !error && (zh ? "正在读取…" : "Loading…")}
     {items?.length === 0 && <p>{zh ? "暂无模板" : "No templates yet"}</p>}
     {items?.map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-xl border p-3">
@@ -133,7 +133,7 @@ export function TemplatesPanel({ workspaceId, userId, tags, projects, onCreated 
         <div className="text-xs text-muted-foreground">{item.shared ? zh ? "团队共享" : "Team" : zh ? "个人" : "Private"} · {item.data.subtaskTitles?.length ?? 0} {zh ? "个子任务" : "steps"}</div>
       </div>
       <Button size="sm" disabled={busy} onClick={() => void apply(item, false)}><Plus />{zh ? "创建任务" : "Create"}</Button>
-      {item.ownerId === userId && <Button size="sm" variant="ghost" className="text-destructive" disabled={busy}
+      {item.ownerId === userId && <Button size="sm" variant="ghost" className="text-danger-text hover:text-danger-text" disabled={busy}
         aria-label={zh ? "移除模板 " + item.name : "Remove template " + item.name}
         onClick={() => confirm === item.id ? void apply(item, true) : setConfirm(item.id)}>
         {confirm === item.id ? zh ? "确认移除" : "Confirm" : <Trash2 />}

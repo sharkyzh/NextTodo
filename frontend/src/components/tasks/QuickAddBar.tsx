@@ -303,14 +303,14 @@ export function QuickAddBar({
       {pendingLines.length > 0 && (
         <div className="px-3.5 pb-2 text-xs text-muted-foreground">
           <label>
-            {locale === "zh-CN" ? "其余任务（每行一项，逐行识别）" : "More tasks (one per line, parsed individually)"}
+            {t("quickAdd.moreTasksLabel")}
             <textarea className="mt-1 block max-h-40 min-h-20 w-full rounded-md border border-border bg-background p-2"
               disabled={submitting} value={pendingLines.join("\n")}
               onChange={e => setPendingLines(e.target.value.split("\n"))}
               onBlur={e => setPendingLines(e.target.value.split("\n").map(line => line.trim()).filter(Boolean))} />
           </label>
           <button type="button" disabled={submitting} className="mt-1 text-primary" onClick={() => setPendingLines([])}>
-            {locale === "zh-CN" ? "仅添加第一项" : "Keep first only"}
+            {t("quickAdd.keepFirstOnly")}
           </button>
         </div>
       )}
@@ -319,7 +319,7 @@ export function QuickAddBar({
           <span className="truncate text-text-secondary">{capture.title}</span>
           {Object.entries(capture.tokens).map(([field, token]) => (
             <button key={field} type="button" disabled={submitting} onClick={() => ignore(field as CaptureField)}
-              aria-label={locale === "zh-CN" ? `取消识别 ${token}` : `Keep literal ${token}`}
+              aria-label={t("quickAdd.keepLiteralAria", { token })}
               className="rounded-md bg-active-surface px-2 py-1 text-primary hover:bg-accent">{token} ×</button>
           ))}
         </div>
@@ -327,7 +327,7 @@ export function QuickAddBar({
       {(columnStatus || expanded) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border bg-background/60 px-3.5 py-2 text-xs max-md:gap-1 max-md:px-1.5">
           {!title && <p className="w-full text-[11px] text-muted-foreground">
-            {locale === "zh-CN" ? "试试 明天下午3点 评审 #项目 @成员 !高" : "Try Review #project @name !high"}
+            {t("quickAdd.captureHint")}
           </p>}
           {!columnStatus && (
             <Select value={status} onValueChange={(next) => setDraftStatus(next as TaskStatus)}>

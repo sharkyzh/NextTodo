@@ -38,6 +38,7 @@ if ($CheckOnly) {
     }
     try {
         $state = [IO.File]::ReadAllText("$root\state.json") | ConvertFrom-Json
+        if ($state.source -cne 'github') { throw 'Update the installed worker to the GitHub Releases version.' }
         if ($state.channel -isnot [string] -or $state.channel -cnotin 'master', 'Dev') {
             throw 'Missing or invalid channel in state.json. Check the installed worker version.'
         }
@@ -63,20 +64,15 @@ if (!$CurrentUser -and (!$Credential -or !$principal.IsInRole([Security.Principa
 if ($task) {
     throw 'Task already registered. Do not overwrite an existing worker.'
 }
-$origin = & git -C $PSScriptRoot remote get-url origin
-if ($LASTEXITCODE -ne 0 -or $origin -cnotmatch '^https://gitea\.do4u\.cn/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
-    throw 'Expected a trusted Gitea HTTPS origin without embedded credentials.'
-}
 if (!(Test-Path -LiteralPath "$root\inbox" -PathType Container)) {
     throw 'Prepare updater and inbox permissions first. See Deploy/README.md.'
 }
-foreach ($name in 'update-worker.ps1', 'upgrade.ps1', 'version.cjs', 'origin.txt') {
+foreach ($name in 'update-worker.ps1', 'upgrade.ps1') {
     if (Test-Path -LiteralPath "$root\$name") { throw "Already exists: $root\$name" }
 }
-foreach ($name in 'update-worker.ps1', 'upgrade.ps1', 'version.cjs') {
+foreach ($name in 'update-worker.ps1', 'upgrade.ps1') {
     [IO.File]::Copy((Join-Path $PSScriptRoot $name), "$root\$name")
 }
-[IO.File]::WriteAllText("$root\origin.txt", $origin)
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WorkingDirectory $root -Argument (
     '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $root + '\update-worker.ps1"')
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries

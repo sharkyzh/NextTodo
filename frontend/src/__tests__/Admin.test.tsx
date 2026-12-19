@@ -195,10 +195,12 @@ describe("site administration", () => {
 
   it("checks master and confirms the exact commit and daily schedule separately", async () => {
     const latest = "b".repeat(40);
+    const sha256 = "c".repeat(64);
     vi.spyOn(api.admin, "updates").mockResolvedValue({
       currentVersion: "1.0.0", online: true, queued: false,
       state: {
         phase: "available", channel: "master", current: "a".repeat(40), latest, latestVersion: "1.0.0", automatic: false,
+        source: "github", release: { publishedAt: 1797650000, size: 1572864, sha256, notes: "更新了提醒功能" },
         checkedAt: 1797650000, history: [],
       },
     });
@@ -208,13 +210,19 @@ describe("site administration", () => {
     expect(submit).toHaveBeenCalledWith({ action: "check", channel: "master" });
     expect(screen.getAllByText("v1.0.0")).toHaveLength(2);
     expect(screen.getByText(latest.slice(0, 10))).toBeInTheDocument();
+    expect(screen.getByText("更新了提醒功能")).toBeVisible();
+    expect(screen.getByText(/1\.50 MB/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "GitHub Releases" })).toHaveAttribute(
+      "href", "https://github.com/sharkyzh/NextTodo/releases/tag/v1.0.0",
+    );
     await user.click(screen.getByRole("button", { name: "立即升级" }));
     const dialog = screen.getByRole("alertdialog");
     expect(within(dialog).getByText(latest)).toBeInTheDocument();
     expect(dialog).toHaveTextContent("v1.0.0");
+    expect(dialog).toHaveTextContent(sha256);
     expect(submit).toHaveBeenCalledTimes(1);
     await user.click(within(dialog).getByRole("button", { name: "确认" }));
-    expect(submit).toHaveBeenLastCalledWith({ action: "install", channel: "master", commit: latest });
+    expect(submit).toHaveBeenLastCalledWith({ action: "install", channel: "master", commit: latest, sha256 });
     const toggle = screen.getByRole("switch", { name: "每天自动更新" });
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
@@ -226,6 +234,7 @@ describe("site administration", () => {
   it("confirms the impact on daily upgrades before switching from stable to Beta", async () => {
     const state = {
       phase: "current" as const, current: "a".repeat(40), latest: "a".repeat(40), latestVersion: "1.0.0",
+      source: "github", release: { publishedAt: 1797650000, size: 1572864, sha256: "d".repeat(64), notes: "" },
       automatic: true, checkedAt: 1797650000, history: [],
     };
     const read = vi.spyOn(api.admin, "updates").mockResolvedValue({
@@ -343,14 +352,13 @@ describe("site administration", () => {
     expect(api.admin.save).not.toHaveBeenCalled();
   });
 
-  it("opens user details from the users list action column", async () => {
+  it("opens user details from the users list identity row without a redundant view action column", async () => {
     const user = await openAdmin("root", session.user, snapshot("root"), "/admin/users");
-    const viewButton = screen.getAllByRole("button", { name: "查看" })
-      .find((button) => button.closest("tr")?.textContent?.includes("Chen"));
-    expect(viewButton).toBeDefined();
-    await user.click(viewButton!);
+    const identityButton = await screen.findByRole("button", { name: /Chen chen@example.com/ });
+    expect(screen.queryByRole("button", { name: "查看" })).toBeNull();
+    await user.click(identityButton);
     const details = within(await screen.findByRole("dialog", { name: "Chen" }));
-    expect(details.getByText("chen@example.com")).toBeVisible();
+    expect(details.getAllByText("chen@example.com").length).toBeGreaterThanOrEqual(1);
   });
 
   it("uses styled AlertDialog instead of window.confirm on unsaved navigation and saves full settings", async () => {
@@ -857,7 +865,14 @@ describe("site administration", () => {
     }));
     const user = await openAdmin("root", session.user, { ...base, trend });
 
-    await user.click(screen.getByRole("radio", { name: "近 7 天" }));
+    const week = screen.getByRole("radio", { name: "近 7 天" });
+    await user.click(week);
+    expect(screen.getByRole("heading", { name: "新增记录趋势" })).toBeVisible();
+    expect(week).toHaveAttribute("aria-checked", "true");
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("radio", { name: "近 14 天", checked: true })).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(week).toHaveFocus();
     const zeroDayButtons = screen.getAllByRole("button", { name: "2026-01-08: 0" });
     expect(zeroDayButtons.length).toBeGreaterThan(0);
     await user.click(zeroDayButtons[0]);
@@ -899,7 +914,7 @@ describe("site administration", () => {
     };
     const user = await openAdmin("root", session.user, customSnap, "/admin/review");
 
-    const checkboxes = screen.getAllByRole("checkbox");
+    const checkboxes = await screen.findAllByRole("checkbox");
     // checkboxes[0] is Select All, [1] and [2] are row checkboxes
     await user.click(checkboxes[1]);
     expect((checkboxes[0] as HTMLInputElement).indeterminate).toBe(true);
@@ -1188,8 +1203,10 @@ describe("site administration", () => {
     await user.click(await screen.findByRole("button", { name: "发送测试邮件" }));
     expect(loadSpy).toHaveBeenCalledTimes(1);
 
-    // Log out while testMail is in flight
+    // Log out while testMail is in flight (confirm clean-state sign-out dialog)
     await user.click(screen.getByRole("button", { name: "退出登录" }));
+    const logoutConfirm = within(await screen.findByRole("alertdialog"));
+    await user.click(logoutConfirm.getByRole("button", { name: "退出登录" }));
     await screen.findByRole("button", { name: "登录" });
 
     // Log in as an ordinary user
@@ -1672,6 +1689,13 @@ describe("site administration", () => {
     const pendingRadio = screen.getByRole("radio", { name: /待审核/ });
     expect(pendingRadio).toHaveAttribute("aria-checked", "true");
     expect(pendingRadio).not.toHaveAttribute("aria-controls");
+    expect(pendingRadio).toHaveAccessibleName("待审核 1");
+    await user.click(pendingRadio);
+    await user.keyboard("{ArrowRight}");
+    const approved = screen.getByRole("radio", { name: "已通过 0", checked: true });
+    expect(approved).toHaveFocus();
+    expect(pendingRadio.tabIndex).toBe(-1);
+    expect(approved.tabIndex).toBe(0);
   });
 
   it("handles clean DetailSheet history, invalid ?id= cleanup, and one-shot Logs filter jump without resurrecting old filters", async () => {
@@ -2136,7 +2160,7 @@ describe("site administration", () => {
   it("preserves DetailSheet list-origin in history.state across browser Back and Forward", async () => {
     const user = await openAdmin("root", session.user, undefined, "/admin/users");
 
-    await user.click(screen.getByRole("button", { name: /Chen chen@example.com/ }));
+    await user.click(await screen.findByRole("button", { name: /Chen chen@example.com/ }));
     expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
     expect(window.location.search).toBe("?id=member");
 
@@ -2316,7 +2340,7 @@ describe("site administration", () => {
     const user = await openAdmin("root", session.user, undefined, "/admin/users");
 
     const nav = screen.getByRole("navigation", { name: "系统管理" });
-    const quickSearch = screen.getByRole("searchbox", { name: "搜索用户或团队" });
+    const quickSearch = await screen.findByRole("searchbox", { name: "搜索用户或团队" });
     await user.type(quickSearch, "Chen");
     await user.click(within(nav).getByRole("button", { name: /Chen/ }));
     expect(await screen.findByRole("dialog", { name: "Chen" })).toBeVisible();
@@ -2642,5 +2666,313 @@ describe("site administration", () => {
     const clearBanner = await screen.findByRole("button", { name: /已处理全部申请/ });
     expect(clearBanner).toHaveAttribute("data-glass-surface", "admin-banner");
     expect(within(clearBanner).getByText("查看")).toHaveClass("text-primary");
+  });
+
+  it("covers SMTP single label, Diagnostics centering, clean sign-out confirmation, quick-search '/' shortcut, DatePickers, and detail hero headers", async () => {
+    const originalMatchMedia = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      ...originalMatchMedia(query),
+      matches: query === "(min-width: 1024px)",
+    }));
+    const logoutSpy = vi.spyOn(api.auth, "logout").mockResolvedValue(undefined);
+    vi.spyOn(api.auth, "config").mockResolvedValue({ registrationMode: "open" });
+    const user = await openAdmin("root", session.user, snapshot("root"), "/admin/settings");
+
+    // 1. SMTP save button renders single label (no duplicate "保存")
+    const smtpSaveButton = await screen.findByRole("button", { name: "保存邮件服务" });
+    expect(smtpSaveButton.closest("#settings-smtp")).not.toBeNull();
+    expect(smtpSaveButton.textContent?.trim()).toBe("保存邮件服务");
+
+    // 2. Diagnostics root grid is centered with mx-auto
+    await user.click(screen.getByRole("button", { name: "维护与诊断" }));
+    const healthHeading = await screen.findByRole("heading", { name: "服务状态" });
+    const diagnosticsGrid = healthHeading.closest(".grid");
+    expect(diagnosticsGrid).toHaveClass("mx-auto", "max-w-4xl");
+
+    // 3. UsersView uses DatePicker buttons (no native input[type="date"]), right-aligned numeric headers/mobile wrappers, and UserDetails hero header
+    await user.click(screen.getByRole("button", { name: "用户" }));
+    const startPicker = await screen.findByRole("button", { name: "注册起始日期" });
+    const endPicker = screen.getByRole("button", { name: "注册截止日期" });
+    expect(startPicker).toBeVisible();
+    expect(endPicker).toBeVisible();
+    expect(document.querySelector('input[type="date"]')).toBeNull();
+
+    // Numeric cells wrap content in max-md:text-right so mobile stacked cards align numeric values right
+    const chenRow = screen.getByRole("button", { name: /Chen chen@example.com/ }).closest("tr") as HTMLElement;
+    const chenCells = chenRow.querySelectorAll("td");
+    expect(chenCells[3].querySelector(".max-md\\:text-right")).not.toBeNull();
+    expect(chenCells[4].querySelector(".max-md\\:text-right")).not.toBeNull();
+
+    // "/" shortcut focuses quick search on desktop when not typing in an input, and respects consumed events
+    const desktopSidebar = document.querySelector('[data-sidebar-surface="desktop"]') as HTMLElement;
+    const quickSearch = within(desktopSidebar).getByRole("searchbox", { name: "搜索用户或团队" });
+    expect(quickSearch).not.toHaveFocus();
+    const consumedSlash = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    consumedSlash.preventDefault();
+    act(() => {
+      window.dispatchEvent(consumedSlash);
+    });
+    expect(quickSearch).not.toHaveFocus();
+    await user.keyboard("/");
+    expect(quickSearch).toHaveFocus();
+
+    // Typing "/" inside an active search input appends normally instead of being hijacked
+    const userSearch = screen.getByRole("searchbox", { name: "搜索名称或邮箱" });
+    await user.click(userSearch);
+    await user.keyboard("/");
+    expect(userSearch).toHaveValue("/");
+    await user.clear(userSearch);
+
+    // UserDetails hero summary header keeps long emails wrappable (break-all)
+    await user.click(screen.getByRole("button", { name: /Chen chen@example.com/ }));
+    const userDialog = await screen.findByRole("dialog", { name: "Chen" });
+    const userHero = userDialog.querySelector('[data-detail-hero="user"]');
+    expect(userHero).not.toBeNull();
+    const heroEmail = within(userHero as HTMLElement).getByText("chen@example.com");
+    expect(heroEmail).toBeVisible();
+    expect(heroEmail).toHaveClass("break-all");
+    expect(heroEmail).not.toHaveClass("truncate");
+
+    // "/" shortcut is suppressed while a dialog is open
+    await user.keyboard("/");
+    expect(quickSearch).not.toHaveFocus();
+    await user.keyboard("{Escape}");
+
+    // 4. TeamDetails hero summary header
+    await user.click(within(desktopSidebar).getByRole("button", { name: "团队" }));
+    await user.click(await screen.findByRole("button", { name: /Engineering/ }));
+    const teamDialog = await screen.findByRole("dialog", { name: "Engineering" });
+    const teamHero = teamDialog.querySelector('[data-detail-hero="team"]');
+    expect(teamHero).not.toBeNull();
+    expect(within(teamHero as HTMLElement).getByText("Engineering")).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    // 5. Clean-state sign-out opens ConfirmDialog; cancel keeps session, confirm logs out
+    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    const cancelAlert = within(await screen.findByRole("alertdialog"));
+    expect(cancelAlert.getByText("确定退出当前管理会话吗？")).toBeVisible();
+    await user.click(cancelAlert.getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(logoutSpy).not.toHaveBeenCalled();
+
+    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    const confirmAlert = within(await screen.findByRole("alertdialog"));
+    await user.click(confirmAlert.getByRole("button", { name: "退出登录" }));
+    await waitFor(() => expect(logoutSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("filters UsersView via DatePicker local-day selection, auto-clears inverted range, guards SMTP-only dirty sign-out, and suppresses '/' on mobile", async () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const baseSnap = snapshot("root");
+    const datedSnap: AdminSnapshot = {
+      ...baseSnap,
+      users: baseSnap.users.map((item) => {
+        if (item.id === "me") {
+          return { ...item, createdAt: new Date(year, month, 1, 12, 0).toISOString() };
+        }
+        if (item.id === "pending") {
+          return { ...item, createdAt: new Date(year, month, 5, 12, 0).toISOString() };
+        }
+        return { ...item, createdAt: new Date(year, month, 20, 12, 0).toISOString() };
+      }),
+    };
+
+    // 1. Mobile viewport (< 1024px, drawer closed): "/" must NOT preventDefault or focus hidden desktop search
+    const originalMatchMedia = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+      ...originalMatchMedia(query),
+      matches: false,
+    }));
+    const user = await openAdmin("root", session.user, datedSnap, "/admin/users");
+    const desktopSidebar = document.querySelector('[data-sidebar-surface="desktop"]') as HTMLElement;
+    const hiddenDesktopSearch = within(desktopSidebar).getByRole("searchbox", { name: "搜索用户或团队" });
+    const slashEvent = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    act(() => {
+      window.dispatchEvent(slashEvent);
+    });
+    expect(slashEvent.defaultPrevented).toBe(false);
+    expect(hiddenDesktopSearch).not.toHaveFocus();
+
+    // 2. DatePicker interaction: select start day 15 -> only Chen (day 20) remains
+    const startPicker = await screen.findByRole("button", { name: "注册起始日期" });
+    const endPicker = screen.getByRole("button", { name: "注册截止日期" });
+    await user.click(startPicker);
+    const startPopover = within(await screen.findByRole("dialog", { name: "注册起始日期" }));
+    await user.click(startPopover.getByRole("button", { name: new RegExp(`^${year}年${month + 1}月15日 `) }));
+
+    expect(screen.getByRole("button", { name: /Chen chen@example.com/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Lin lin@example.com/ })).toBeNull();
+    expect(screen.getByText("显示 1 / 共 3 条")).toBeVisible();
+
+    // Selecting an out-of-order end date (day 10 < day 15) auto-clears start date
+    await user.click(endPicker);
+    const endPopover = within(await screen.findByRole("dialog", { name: "注册截止日期" }));
+    await user.click(endPopover.getByRole("button", { name: new RegExp(`^${year}年${month + 1}月10日 `) }));
+
+    expect(startPicker).toHaveTextContent("注册起始日期");
+    expect(screen.getByRole("button", { name: /Lin lin@example.com/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Chen chen@example.com/ })).toBeNull();
+    expect(screen.getByText("显示 2 / 共 3 条")).toBeVisible();
+
+    // Clear end date from popover restores all users
+    await user.click(endPicker);
+    const endPopoverAgain = within(await screen.findByRole("dialog", { name: "注册截止日期" }));
+    await user.click(endPopoverAgain.getByRole("button", { name: "清除" }));
+    expect(screen.getByText("显示 3 / 共 3 条")).toBeVisible();
+
+    // Re-apply start date and reset filters via toolbar Reset button
+    await user.click(startPicker);
+    const startPopoverAgain = within(await screen.findByRole("dialog", { name: "注册起始日期" }));
+    await user.click(startPopoverAgain.getByRole("button", { name: new RegExp(`^${year}年${month + 1}月15日 `) }));
+    expect(screen.getByText("显示 1 / 共 3 条")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "重置筛选" }));
+    expect(screen.getByText("显示 3 / 共 3 条")).toBeVisible();
+
+    // 3. SMTP-only dirty state activates discard guard on Sign Out and resets SMTP host draft on Discard
+    const logoutSpy = vi
+      .spyOn(api.auth, "logout")
+      .mockRejectedValueOnce(new ApiError(502, "HTTP_502", "Bad Gateway"));
+    await user.click(within(desktopSidebar).getByRole("button", { name: "系统设置" }));
+    const smtpHostInput = await screen.findByLabelText("SMTP 服务器");
+    expect(smtpHostInput).toHaveValue("");
+    await user.type(smtpHostInput, "smtp.unsaved.test");
+    expect(smtpHostInput).toHaveValue("smtp.unsaved.test");
+
+    const smtpSubnavBtn = within(screen.getByRole("navigation", { name: "设置分类导航" })).getByRole("button", {
+      name: "邮件服务",
+    });
+    expect(smtpSubnavBtn).toHaveAttribute("aria-description", "有 1 项未保存更改");
+
+    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    const discardAlert = within(await screen.findByRole("alertdialog"));
+    expect(discardAlert.getByText("放弃未保存的更改？")).toBeVisible();
+    expect(discardAlert.queryByText("确定退出当前管理会话吗？")).toBeNull();
+    await user.click(discardAlert.getByRole("button", { name: "放弃更改" }));
+
+    await waitFor(() => expect(logoutSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(smtpHostInput).toHaveValue(""));
+    expect(smtpSubnavBtn).not.toHaveAttribute("aria-description");
+  });
+
+  it("preserves leave guard across independent settings/SMTP saves, post-save reload failures, and reports SMTP unsaved status accurately", async () => {
+    const base = snapshot("root");
+    const smtpSnap: AdminSnapshot = {
+      ...base,
+      smtp: {
+        host: "smtp.initial.test",
+        port: 587,
+        from: "noreply@initial.test",
+        user: "mailer",
+        passwordConfigured: false,
+      },
+    };
+    const saveReloadDeferred = createDeferred<AdminSnapshot>();
+
+    window.history.replaceState(null, "", "/admin/settings");
+    vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, adminRole: "root" });
+    const loadSpy = vi
+      .spyOn(api.admin, "load")
+      .mockResolvedValueOnce(smtpSnap)
+      .mockReturnValueOnce(saveReloadDeferred.promise)
+      .mockRejectedValueOnce(new ApiError(500, "HTTP_500", "Reload failed"));
+    const saveSpy = vi.spyOn(api.admin, "save").mockResolvedValue(undefined);
+    const logoutSpy = vi.spyOn(api.auth, "logout").mockResolvedValue(undefined);
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    const smtpHostInput = await screen.findByLabelText("SMTP 服务器");
+    const loginNotice = screen.getByLabelText("登录页公告");
+    const desktopSidebar = document.querySelector('[data-sidebar-surface="desktop"]') as HTMLElement;
+
+    // 1. SMTP-only edit does NOT falsely show "所有更改已保存" in bottom sticky bar
+    await user.clear(smtpHostInput);
+    await user.type(smtpHostInput, "smtp.changed.test");
+    expect(
+      screen.getByText("邮件服务有 1 项未保存更改（请在上方单独保存）"),
+    ).toBeVisible();
+    expect(screen.queryByText("所有更改已保存")).toBeNull();
+
+    // 2. Editing SiteSettings as well shows both unsaved counts in sticky bar
+    await user.type(loginNotice, "Notice v1");
+    expect(
+      screen.getByText("站点设置有 1 项未保存更改，邮件服务有 1 项未保存更改"),
+    ).toBeVisible();
+
+    // 3. Save SiteSettings while SMTP is still dirty -> leave guard remains active WHILE post-save reload is pending!
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledWith("settings", expect.any(Object)));
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(2));
+
+    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    const guardDuringReload = within(await screen.findByRole("alertdialog"));
+    expect(guardDuringReload.getByText("放弃未保存的更改？")).toBeVisible();
+    await user.click(guardDuringReload.getByRole("button", { name: "取消" }));
+    expect(logoutSpy).not.toHaveBeenCalled();
+
+    // Finish first post-save reload; SMTP draft and leave guard stay intact
+    await act(async () => {
+      saveReloadDeferred.resolve({
+        ...smtpSnap,
+        settings: { ...smtpSnap.settings, loginNotice: "Notice v1" },
+      });
+    });
+    await waitFor(() => expect(smtpHostInput).not.toBeDisabled());
+    expect(smtpHostInput).toHaveValue("smtp.changed.test");
+    expect(
+      screen.getByText("邮件服务有 1 项未保存更改（请在上方单独保存）"),
+    ).toBeVisible();
+
+    // 4. Save SMTP (204 succeeds) while its post-save reload FAILS (500) -> baseline updates cleanly and subsequent edits STILL guard leave!
+    await user.click(screen.getByRole("button", { name: "保存邮件服务" }));
+    await waitFor(() => expect(saveSpy).toHaveBeenCalledWith("smtp", expect.objectContaining({ host: "smtp.changed.test" })));
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(smtpHostInput).not.toBeDisabled());
+
+    expect(screen.getByText("所有更改已保存")).toBeVisible();
+
+    // Edit SMTP again after failed reload -> leave guard must still engage!
+    await user.clear(smtpHostInput);
+    await user.type(smtpHostInput, "smtp.after-reload-fail.test");
+    expect(
+      screen.getByText("邮件服务有 1 项未保存更改（请在上方单独保存）"),
+    ).toBeVisible();
+
+    await user.click(within(desktopSidebar).getByRole("button", { name: "退出登录" }));
+    const guardAfterFail = within(await screen.findByRole("alertdialog"));
+    expect(guardAfterFail.getByText("放弃未保存的更改？")).toBeVisible();
+    await user.click(guardAfterFail.getByRole("button", { name: "取消" }));
+
+    // Also verify Applications >100 bulk-review error text uses high-contrast text-danger-text class
+    const manyPendingSnap: AdminSnapshot = {
+      ...base,
+      users: [
+        base.users[0],
+        ...Array.from({ length: 101 }, (_, idx) => ({
+          ...base.users[1],
+          id: `pending-${idx}`,
+          email: `applicant${idx}@example.com`,
+          displayName: `Applicant ${idx}`,
+        })),
+      ],
+    };
+    loadSpy.mockResolvedValueOnce(manyPendingSnap);
+    await user.click(within(desktopSidebar).getByRole("button", { name: /注册审核/ }));
+    const discardBeforeApps = within(await screen.findByRole("alertdialog"));
+    await user.click(discardBeforeApps.getByRole("button", { name: "放弃更改" }));
+    await user.click((await screen.findAllByRole("button", { name: "刷新" }))[0]);
+    await waitFor(() => expect(loadSpy).toHaveBeenCalledTimes(4));
+    const selectAllCheckbox = await screen.findByRole("checkbox", { name: "全选" });
+    await user.click(selectAllCheckbox);
+    const maxReviewAlert = await screen.findByRole("alert");
+    expect(maxReviewAlert).toHaveTextContent(/100/);
+    expect(maxReviewAlert).toHaveClass("text-danger-text");
+    expect(maxReviewAlert).not.toHaveClass("text-destructive");
+    const selectedCounter = screen.getByText(/已选\s*101/);
+    expect(selectedCounter).toHaveClass("text-foreground");
+    expect(selectedCounter).not.toHaveClass("text-primary");
+    expect(logoutSpy).not.toHaveBeenCalled();
   });
 });

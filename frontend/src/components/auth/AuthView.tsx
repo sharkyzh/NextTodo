@@ -393,7 +393,7 @@ export function AuthView({
           {config.announcement && (
             <p className="mt-4 max-h-36 overflow-auto border-l-2 border-primary pl-3 text-sm whitespace-pre-wrap wrap-anywhere">{config.announcement}</p>
           )}
-          {config.maintenance && <p className="mt-4 text-sm text-destructive">{t("auth.maintenance")}</p>}
+          {config.maintenance && <p className="mt-4 text-sm text-danger-text">{t("auth.maintenance")}</p>}
           {(notice || sessionNotice) && !errorText && (
             <div
               role="status"
@@ -407,7 +407,7 @@ export function AuthView({
           {errorText && (
             <div
               role="alert"
-              className="mt-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-sm text-destructive"
+              className="mt-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-sm text-danger-text"
             >
               <AlertCircle className="mt-0.5 size-4 shrink-0" />
               <span className="min-w-0 wrap-anywhere">{errorText}</span>

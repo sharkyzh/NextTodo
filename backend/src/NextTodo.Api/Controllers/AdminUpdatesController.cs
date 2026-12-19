@@ -17,10 +17,11 @@ public sealed class AdminUpdatesController(AdministrationService administration,
     TimeProvider clock) : ControllerBase
 {
     public sealed record Entry(long At, string? Commit, string Result, bool Automatic, string? Channel, string? Version);
+    public sealed record ReleaseInfo(long PublishedAt, long Size, string Sha256, string Notes);
     public sealed record UpdateState(string Phase, string? Current, string? Latest, long? CheckedAt,
-        bool Automatic, Entry[] History, string? Channel, string? LatestVersion);
+        bool Automatic, Entry[] History, string? Channel, string? LatestVersion, string? Source, ReleaseInfo? Release);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    public sealed record Command(string Action, string Channel, string? Commit);
+    public sealed record Command(string Action, string Channel, string? Commit, string? Sha256);
 
     private readonly string directory = configuration["Updates:Directory"]
         ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "updater"));
@@ -62,7 +63,8 @@ public sealed class AdminUpdatesController(AdministrationService administration,
         if (!await IsRoot(ct)) return Forbid();
         var queued = System.IO.File.Exists(RequestFile);
         var state = ReadState();
-        return Ok(new { currentVersion = AppVersion.Current, online = state?.Channel is ("master" or "Dev") && Online(), queued, state });
+        var online = state is { Source: "github", Channel: "master" or "Dev" } && Online();
+        return Ok(new { currentVersion = AppVersion.Current, online, queued, state });
     }
 
     [HttpPost]
@@ -72,16 +74,18 @@ public sealed class AdminUpdatesController(AdministrationService administration,
         if (command.Channel is not ("master" or "Dev")) return BadRequest();
         if (command.Action == "install"
             ? command.Commit == null || !Regex.IsMatch(command.Commit, @"\A[0-9a-f]{40}\z")
-            : command.Action is not ("check" or "enable" or "disable" or "channel") || command.Commit != null)
+              || command.Sha256 == null || !Regex.IsMatch(command.Sha256, @"\A[0-9a-f]{64}\z")
+            : command.Action is not ("check" or "enable" or "disable" or "channel") || command.Commit != null || command.Sha256 != null)
             return BadRequest();
 
         if (!Online()) return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (System.IO.File.Exists(RequestFile)) return Conflict();
         var state = ReadState();
-        if (state == null || state.Phase is "checking" or "building" or "deploying") return Conflict();
-        if (state.Channel is not ("master" or "Dev")) return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (state == null || state.Phase is "checking" or "downloading" or "verifying" or "deploying") return Conflict();
+        if (state.Source != "github" || state.Channel is not ("master" or "Dev")) return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (command.Action != "channel" && command.Channel != state.Channel) return Conflict();
-        if (command.Action == "install" && (state.Latest != command.Commit ||
+        if (command.Action == "install" && (state.Latest != command.Commit || state.Release?.Sha256 != command.Sha256 ||
+            state.Current == null || state.Phase is "notForward" or "checkFailed" ||
             (state.Current == command.Commit && (state.LatestVersion == null || state.LatestVersion == AppVersion.Current))))
             return Conflict();
 
@@ -89,7 +93,7 @@ public sealed class AdminUpdatesController(AdministrationService administration,
         var temporary = RequestFile + "." + Guid.NewGuid().ToString("N");
         try
         {
-            var payload = new { command.Action, command.Channel, command.Commit, actor = CurrentUser.RequireId(User),
+            var payload = new { command.Action, command.Channel, command.Commit, command.Sha256, actor = CurrentUser.RequireId(User),
                 requestedAt = clock.GetUtcNow().ToUnixTimeSeconds() };
             await System.IO.File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(payload, JsonSerializerOptions.Web), ct);
             System.IO.File.Move(temporary, RequestFile);

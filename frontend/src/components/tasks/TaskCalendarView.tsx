@@ -12,13 +12,14 @@ import {
   type DragEndEvent,
   type UniqueIdentifier,
 } from "@dnd-kit/core";
-import type { TaskDto, UpdateTaskRequest } from "@contracts/api";
+import type { ProjectDto, TaskDto, UpdateTaskRequest } from "@contracts/api";
 import { PlanningTimeline } from "./PlanningTimeline";
 import { Check, ChevronLeft, ChevronRight, GripVertical, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isTaskOverdue, toDateInputValue } from "@/lib/dates";
 import { useI18n } from "@/lib/i18n";
 import { getTaskCalendarDays, stepTaskCalendar, type TaskCalendarMode } from "@/lib/taskCalendar";
+import { getPriorityMeta } from "@/lib/taskMeta";
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 
@@ -26,6 +27,7 @@ interface TaskCalendarViewProps {
   date: Date;
   mode: TaskCalendarMode;
   tasks: TaskDto[];
+  projectsById?: Map<string, ProjectDto>;
   loading: boolean;
   onChangeDate: (date: Date) => void;
   onChangeMode: (mode: TaskCalendarMode) => void;
@@ -35,8 +37,9 @@ interface TaskCalendarViewProps {
   onPatchTask: (id: string, patch: UpdateTaskRequest) => Promise<boolean>;
 }
 
-function CalendarTask({ task, onSelect, moving }: {
+function CalendarTask({ task, project, onSelect, moving }: {
   task: TaskDto;
+  project?: ProjectDto;
   onSelect: (task: TaskDto) => void;
   moving: boolean;
 }) {
@@ -51,14 +54,18 @@ function CalendarTask({ task, onSelect, moving }: {
   const time = due && (due.getHours() !== 23 || due.getMinutes() !== 59)
     ? due.toLocaleTimeString(locale === "zh-CN" ? "zh-CN" : "en-US", { hour: "2-digit", minute: "2-digit" })
     : null;
+  const priorityMeta =
+    !done && (task.priority === "urgent" || task.priority === "high")
+      ? getPriorityMeta(task.priority, locale)
+      : null;
 
   return (
     <div
       ref={setNodeRef}
       className={cn(
-        "flex min-w-0 items-stretch rounded-md border border-border bg-card",
-        done && "bg-muted/40 text-muted-foreground",
-        overdue && "border-destructive/30 border-l-[3px] border-l-destructive bg-destructive-soft",
+        "flex min-w-0 items-stretch rounded-md border border-border bg-card text-foreground",
+        done && "bg-muted/40 text-text-secondary",
+        overdue && "border-destructive/30 border-l-[3px] border-l-destructive bg-destructive-soft text-foreground",
         isDragging && "opacity-40",
       )}
     >
@@ -69,11 +76,40 @@ function CalendarTask({ task, onSelect, moving }: {
         className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-10"
       >
         {done && <Check className="size-3 shrink-0" aria-hidden="true" />}
+        {project && (
+          <span
+            aria-hidden="true"
+            data-calendar-project-dot={project.id}
+            className="size-1.5 shrink-0 rounded-full"
+            style={{ backgroundColor: project.color }}
+          />
+        )}
+        {priorityMeta && (
+          <span
+            aria-hidden="true"
+            data-calendar-priority-dot={task.priority}
+            className={cn(
+              "size-1.5 shrink-0 rotate-45 rounded-[1px]",
+              task.priority === "urgent" ? "bg-destructive" : "bg-warning",
+            )}
+          />
+        )}
         <span className={cn("min-w-0 truncate", done && "line-through")}>{task.title}</span>
-        <span className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground">
+        <span
+          className={cn(
+            "flex shrink-0 items-center gap-1 text-[11px] tabular-nums",
+            overdue
+              ? "text-danger-text"
+              : done
+                ? "text-text-secondary"
+                : "text-muted-foreground",
+          )}
+        >
           {time && <span>{time}</span>}
+          {project && <span className="sr-only">{project.name}</span>}
+          {priorityMeta && <span className="sr-only">{priorityMeta.label}</span>}
           {done && <span className="sr-only">{t("calendar.completed")}</span>}
-          {overdue && <span className="font-medium text-red-700 dark:text-red-300">{t("calendar.overdue")}</span>}
+          {overdue && <span className="font-medium text-danger-text">{t("calendar.overdue")}</span>}
         </span>
       </button>
       {!done && (
@@ -110,7 +146,7 @@ function CalendarDay({ id, desktop, outsideMonth, children }: {
         "group/day min-w-0 bg-background",
         desktop && "min-h-28 p-1.5",
         outsideMonth && "bg-muted text-muted-foreground",
-        isOver && "relative z-10 bg-active-surface ring-2 ring-inset ring-ring",
+        isOver && "relative z-10 bg-active-surface text-text-secondary ring-2 ring-inset ring-ring",
       )}
     >
       {children}
@@ -119,7 +155,7 @@ function CalendarDay({ id, desktop, outsideMonth, children }: {
 }
 
 export function TaskCalendarView({
-  date, mode, tasks, loading, onChangeDate, onChangeMode, onAddTask, onSelectTask, onMoveTask, onPatchTask,
+  date, mode, tasks, projectsById, loading, onChangeDate, onChangeMode, onAddTask, onSelectTask, onMoveTask, onPatchTask,
 }: TaskCalendarViewProps) {
   const { locale, t } = useI18n();
   const desktop = useIsDesktop();
@@ -165,8 +201,8 @@ export function TaskCalendarView({
   const period = mode === "month" ? monthTitle.format(date) : mode === "day" ? fullDate.format(date) : rangeDate.formatRange(days[0], days[6]);
   const labels = {
     month: t("calendar.month"), week: t("calendar.week"),
-    day: locale === "zh-CN" ? "日排期" : "Day plan",
-    agenda: locale === "zh-CN" ? "周排期" : "Week plan",
+    day: t("calendar.dayPlan"),
+    agenda: t("calendar.weekPlan"),
   };
   const findDay = (id: UniqueIdentifier) => days.find((day) => toDateInputValue(day.toISOString()) === id);
   const taskTitle = (id: UniqueIdentifier) => tasks.find((task) => task.id === id)?.title ?? "";
@@ -191,7 +227,13 @@ export function TaskCalendarView({
   };
 
   const renderTasks = (items: TaskDto[]) => items.map((task) => (
-    <CalendarTask key={task.id} task={task} onSelect={onSelectTask} moving={moving} />
+    <CalendarTask
+      key={task.id}
+      task={task}
+      project={task.projectId ? projectsById?.get(task.projectId) : undefined}
+      onSelect={onSelectTask}
+      moving={moving}
+    />
   ));
 
   return (
@@ -199,15 +241,21 @@ export function TaskCalendarView({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <h2 className="text-base font-semibold tabular-nums text-foreground" aria-live="polite">{period}</h2>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex max-w-full flex-wrap rounded-lg border border-border bg-sidebar p-0.5" data-glass-surface="segmented">
+          <div
+            role="group"
+            aria-label={t("header.viewModeAria")}
+            className="inline-flex max-w-full flex-wrap"
+            data-glass-surface="segmented"
+            data-segmented-count="multi"
+          >
             {(["month", "week", "day", "agenda"] as const).map((item) => (
               <Button
                 key={item}
                 type="button"
                 size="sm"
-                variant={mode === item ? "secondary" : "ghost"}
+                variant="ghost"
                 aria-pressed={mode === item}
-                className="max-lg:min-h-11 max-sm:px-2"
+                className="rounded-md max-lg:min-h-11 max-sm:px-2"
                 onClick={() => onChangeMode(item)}
               >
                 {labels[item]}
@@ -215,11 +263,11 @@ export function TaskCalendarView({
             ))}
           </div>
           <div className="flex items-center gap-1">
-            <Button type="button" variant="outline" size="icon-sm" onClick={() => onChangeDate(stepTaskCalendar(date, mode, -1))} aria-label={mode === "day" ? (locale === "zh-CN" ? "前一天" : "Previous day") : t(mode === "month" ? "calendar.previousMonth" : "calendar.previousWeek")}>
+            <Button type="button" variant="outline" size="icon-sm" onClick={() => onChangeDate(stepTaskCalendar(date, mode, -1))} aria-label={mode === "day" ? t("calendar.previousDay") : t(mode === "month" ? "calendar.previousMonth" : "calendar.previousWeek")}>
               <ChevronLeft aria-hidden="true" />
             </Button>
             <Button type="button" variant="outline" size="sm" onClick={() => onChangeDate(new Date())}>{t("calendar.today")}</Button>
-            <Button type="button" variant="outline" size="icon-sm" onClick={() => onChangeDate(stepTaskCalendar(date, mode, 1))} aria-label={mode === "day" ? (locale === "zh-CN" ? "后一天" : "Next day") : t(mode === "month" ? "calendar.nextMonth" : "calendar.nextWeek")}>
+            <Button type="button" variant="outline" size="icon-sm" onClick={() => onChangeDate(stepTaskCalendar(date, mode, 1))} aria-label={mode === "day" ? t("calendar.nextDay") : t(mode === "month" ? "calendar.nextMonth" : "calendar.nextWeek")}>
               <ChevronRight aria-hidden="true" />
             </Button>
           </div>

@@ -1,61 +1,74 @@
 #Requires -Version 5.1
-# Use temporary files and a local publish stub. No network, service or production access.
+# Simulate GitHub, DLL metadata and the service. Use real ZIPs, hashes and state files.
 . (Join-Path $PSScriptRoot 'update-worker.ps1')
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Assert-True($condition, $message) {
     if (!$condition) { throw $message }
 }
 
-function git {
-    $script:LASTEXITCODE = 0
-    if ($args[2] -eq 'fetch') {
-        $script:checks++
-        $script:queried = $args[-1].Split(':')[1]
-        return
+function New-Fixture($channel, $version, $commit, $product = "$version+$commit") {
+    $dir = Join-Path $testRoot ([guid]::NewGuid().ToString())
+    $source = Join-Path $dir 'package'
+    [void][IO.Directory]::CreateDirectory("$source\backend")
+    [void][IO.Directory]::CreateDirectory("$source\frontend")
+    [IO.File]::WriteAllText("$source\backend\NextTodo.Api.dll", $product)
+    [IO.File]::WriteAllText("$source\frontend\index.html", 'NextTodo')
+    [IO.File]::WriteAllLines("$source\manifest.env", @(
+        'APP_NAME=NextTodo', 'CONFIGURATION=Release', 'COMPONENT=All', 'TARGET=windows-x64', "VERSION=$version"
+    ))
+    [IO.File]::WriteAllText("$source\version.json", (@{ version = $version } | ConvertTo-Json))
+    $file = "nexttodo-v$version-20261218-112233-444-windows-x64.zip"
+    $zip = Join-Path $dir $file
+    [IO.Compression.ZipFile]::CreateFromDirectory($source, $zip)
+    $hash = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
+    $size = (Get-Item -LiteralPath $zip).Length
+    $manifest = @{
+        app = 'NextTodo'; version = $version; channel = $channel; commit = $commit
+        component = 'All'; target = 'windows-x64'; file = $file; sha256 = $hash; size = $size
     }
-    if ($args[0] -eq 'clone') {
-        $script:cloned = $args[[array]::IndexOf($args, '--branch') + 1]
-        return
+    [IO.File]::WriteAllText("$dir\manifest.json", ($manifest | ConvertTo-Json))
+    $metaHash = (Get-FileHash -LiteralPath "$dir\manifest.json").Hash.ToLowerInvariant()
+    $script:folders[$version] = $dir
+    $script:tags["v$version"] = $commit
+    return [pscustomobject]@{
+        tag_name = "v$version"; draft = $false; prerelease = ($channel -ceq 'Dev')
+        published_at = '2026-12-18T03:22:33Z'; body = 'Test release'
+        assets = @(
+            @{ name = $file; digest = "sha256:$hash"; state = 'uploaded'; size = $size },
+            @{ name = 'manifest.json'; digest = "sha256:$metaHash"; state = 'uploaded'; size = 300 }
+        )
     }
-    if ($args[2] -eq 'rev-parse') { return $target }
-    if ($args[2] -eq 'merge-base') {
-        if ($diverged) { $script:LASTEXITCODE = 1 }
-        return
+}
+
+function Get-GitHubJson($path) {
+    if ($path -eq 'releases/latest') { $script:checks++; return $stable }
+    if ($path -like 'releases?per_page=*') { $script:checks++; return $releases }
+    if ($path -like 'git/ref/tags/*') {
+        return @{ object = @{ type = 'commit'; sha = $tags[$path.Split('/')[-1]] } }
     }
-    throw 'Unexpected Git command.'
+    if ($path -like 'compare/*') {
+        $status = if ($diverged) { 'diverged' } else { 'ahead' }
+        return @{ status = $status; merge_base_commit = @{ sha = $state.current } }
+    }
+    throw "Unexpected request: $path"
 }
-function Get-CandidateVersion {
-    if ($state.channel -ceq 'Dev') { return '1.1.0-beta.2' }
-    return '1.0.0'
+function Get-ProductVersion($dll) { return [IO.File]::ReadAllText($dll) }
+function Save-ReleaseAsset($name, $path) {
+    $script:downloads++
+    $script:lastWork = Split-Path -Parent $path
+    if ($failDownload) { throw 'Simulated download failure.' }
+    [IO.File]::Copy((Join-Path $folders[$state.latestVersion] $name), $path)
+    if ($name -eq $corrupt) { [IO.File]::AppendAllText($path, 'bad') }
 }
-function Get-Revision { return $script:installed }
-function Get-InstalledVersion { return $script:installedVersion }
-function Build-Update($work) {
-    $script:builds++
-    $script:lastWork = $work
-    $publish = Join-Path $work 'Publish.ps1'
-    $stub = @'
-param($StagingDirectory)
-$ErrorActionPreference = 'Stop'
-& node -e "console.error('Simulated pnpm warning')"
-if ($LASTEXITCODE -ne 0) { throw 'Warning probe failed.' }
-$deep = $StagingDirectory + '\node_modules\.pnpm\' + ('x' * 170) + '\node_modules\@csstools\css-calc\dist'
-& node -e "require('node:fs').mkdirSync(process.argv[1], { recursive: true })" -- $deep
-if ($LASTEXITCODE -ne 0) { throw 'Cannot create the long path.' }
-Write-Host 'Finished after warning'
-'@
-    if ($failBuild) { $stub += "`nexit 17" }
-    [IO.File]::WriteAllText($publish, $stub)
-    Invoke-Publish $publish (Join-Path $work 'package')
-}
-function Install-Update {
+function Install-Update($work) {
     $script:installs++
-    if ($failInstall) { throw 'Simulated deploy failure.' }
-    $script:installed = $target
-    $script:installedVersion = $state.latestVersion
+    if ($failInstall) { throw 'Simulated deployment failure.' }
+    [IO.File]::Copy("$work\package\backend\NextTodo.Api.dll", $installedDll, $true)
 }
-function Send-Request($action, $commit, $age = 0, $channel = $state.channel) {
-    $request = @{ action = $action; channel = $channel; commit = $commit; requestedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $age }
+function Send-Request($action, $commit = $state.latest, $age = 0, $channel = $state.channel, $sha256 = $state.release.sha256) {
+    $request = @{ action = $action; channel = $channel; commit = $commit; sha256 = $sha256
+        requestedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $age }
     [IO.File]::WriteAllText($requestPath, ($request | ConvertTo-Json))
     Invoke-Tick ([datetime]'2026-01-01 01:00')
     Assert-True (![IO.File]::Exists($requestPath)) 'Request not consumed.'
@@ -63,84 +76,92 @@ function Send-Request($action, $commit, $age = 0, $channel = $state.channel) {
 }
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ("NextTodo-test-" + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $testRoot | Out-Null
+$testRoot = (New-Item -ItemType Directory -Path $testRoot).FullName
 try {
     $statePath = Join-Path $testRoot 'state.json'
-    $cache = $testRoot
     $requestPath = Join-Path $testRoot 'request.json'
-    $log = Join-Path $testRoot 'worker.log'
+    $installedDll = Join-Path $testRoot 'installed.dll'
+    [IO.File]::WriteAllText($installedDll, ('0.9.0+' + 'a' * 40))
     $state = Read-WorkerState
-    Assert-True ($state.channel -ceq 'master') 'Fresh installations must use master.'
-    $checks = $builds = $installs = 0
-    $installed = 'a' * 40
-    $target = 'b' * 40
+    $downloads = $installs = $checks = 0
+    $folders = @{}
+    $tags = @{}
     $three = [datetime]'2026-01-02 03:00'
     Invoke-Tick $three
-    Assert-True ($checks -eq 0) 'Automatic updates must default to off.'
+    Assert-True ($state.channel -ceq 'master' -and $checks -eq 0) 'Expected stable, manual by default.'
     Send-Request 'check'
-    Assert-True ($queried -ceq 'refs/heads/master') 'Wrong stable branch.'
-    Assert-True ($state.latestVersion -eq '1.0.0') 'Wrong stable version.'
-    Assert-True ($state.phase -eq 'available' -and $builds -eq 0) 'Check must not install.'
-    Send-Request 'install' $target 150
-    Assert-True ($state.phase -eq 'expired' -and $builds -eq 0) 'Expired command executed.'
+    Assert-True ($state.phase -eq 'noRelease') 'Missing release treated as an update.'
+    $stable = New-Fixture 'master' '1.0.0' ('b' * 40)
+    Send-Request 'check'
+    Assert-True ($state.phase -eq 'available' -and $state.latestVersion -eq '1.0.0' -and $downloads -eq 0) 'Check must only fetch metadata.'
+    Send-Request 'install' -age 150
+    Assert-True ($state.phase -eq 'expired') 'Expired request accepted.'
+    Send-Request 'install' -sha256 ('a' * 64)
+    Assert-True ($state.phase -eq 'changed' -and $downloads -eq 0) 'Unconfirmed digest downloaded.'
     Send-Request 'install' ('c' * 40)
-    Assert-True ($state.phase -eq 'changed' -and $builds -eq 0) 'Unconfirmed commit built.'
-    $failBuild = $true
-    Send-Request 'install' $target *>> $log
-    Assert-True ($state.phase -eq 'buildFailed' -and $installs -eq 0) 'Deployed after build failure.'
-    Assert-True ([IO.File]::ReadAllText($log).Contains('exit code 17')) 'Publish exit code was lost.'
-    Assert-True (![IO.Directory]::Exists($lastWork)) 'Failed build left its work directory.'
-    $failBuild = $false
+    Assert-True ($state.phase -eq 'changed' -and $downloads -eq 0) 'Unconfirmed commit downloaded.'
+    $failDownload = $true
+    Send-Request 'install'
+    Assert-True ($state.phase -eq 'downloadFailed' -and !$installs -and ![IO.Directory]::Exists($lastWork)) 'Download failure not isolated.'
+    $failDownload = $false
+    foreach ($file in 'manifest.json', $state.release.file) {
+        $corrupt = $file
+        Send-Request 'install'
+        Assert-True ($state.phase -eq 'verifyFailed' -and !$installs) 'Corrupt asset installed.'
+    }
+    $corrupt = $null
+    $stable = New-Fixture 'master' '1.0.1' ('c' * 40) 'wrong-build'
+    Send-Request 'check'
+    Send-Request 'install'
+    Assert-True ($state.phase -eq 'verifyFailed' -and !$installs) 'Incorrect DLL installed.'
+    $stable = New-Fixture 'master' '1.0.2' ('d' * 40)
+    Send-Request 'check'
     $failInstall = $true
-    Send-Request 'install' $target
-    Assert-True ($state.phase -eq 'deployFailed' -and $state.current -ne $target) 'Failed upgrade marked installed.'
+    Send-Request 'install'
+    Assert-True ($state.phase -eq 'deployFailed' -and $state.current -ne $state.latest) 'Failed deployment marked installed.'
     $failInstall = $false
+    Send-Request 'install'
+    Assert-True ($state.phase -eq 'success' -and $installs -eq 2 -and ![IO.Directory]::Exists($lastWork)) 'Manual install failed.'
     Send-Request 'enable'
     Send-Request 'channel' -channel 'DEV'
-    Assert-True ($state.channel -ceq 'master' -and $state.phase -eq 'expired') 'Unexpected channel accepted.'
-    $target = 'c' * 40
+    Assert-True ($state.channel -ceq 'master' -and $state.phase -eq 'expired') 'Invalid channel accepted.'
+    $draft = New-Fixture 'Dev' '2.0.0-beta.1' ('e' * 40)
+    $draft.draft = $true
+    $releases = @($draft, $stable,
+        (New-Fixture 'Dev' '1.1.0-beta.9' ('e' * 40)),
+        (New-Fixture 'Dev' '1.1.0-beta.10' ('f' * 40)))
     Send-Request 'channel' -channel 'Dev'
-    Assert-True ($state.channel -ceq 'Dev' -and $queried -ceq 'refs/heads/Dev' -and $state.latest -eq $target -and $state.automatic) 'Beta selection not persisted.'
-    Send-Request 'install' $target -channel 'master'
-    Assert-True ($state.phase -eq 'expired' -and $installs -eq 1) 'Installed a stale channel request.'
+    Assert-True ($state.latestVersion -eq '1.1.0-beta.10' -and $state.automatic) 'Incorrect Beta selected.'
+    Send-Request 'install' -channel 'master'
+    Assert-True ($state.phase -eq 'expired' -and $installs -eq 2) 'Stale channel request installed.'
     $before = $checks
     Invoke-Tick ($three.AddMinutes(-1))
     Assert-True ($checks -eq $before) 'Early automatic check.'
     Invoke-Tick $three
     Invoke-Tick ($three.AddSeconds(10))
-    Assert-True ($checks -eq ($before + 1) -and $state.current -eq $target) 'Expected one automatic upgrade.'
-    Assert-True ($cloned -ceq 'Dev' -and $state.history[0].channel -ceq 'Dev') 'Automatic upgrade used the wrong channel.'
-    Assert-True ($state.history[0].version -eq '1.1.0-beta.2') 'Beta version missing from history.'
-    Assert-True ($state.history.Count -eq 3 -and $state.history[0].automatic) 'Incorrect update history.'
+    Assert-True ($checks -eq ($before + 1) -and $state.phase -eq 'success' -and $installs -eq 3) 'Expected one automatic install.'
+    Assert-True ($state.history[0].automatic -and $state.history[0].channel -ceq 'Dev') 'Missing Beta update history.'
     Invoke-Tick ($three.AddDays(1))
-    Assert-True ($state.phase -eq 'current' -and $installs -eq 2) 'Reinstalled the same commit.'
-    Send-Request 'disable'
-    $target = 'd' * 40
+    Assert-True ($state.phase -eq 'current' -and $installs -eq 3) 'Repeated installation.'
     Send-Request 'channel' -channel 'master'
-    Assert-True ($queried -ceq 'refs/heads/master' -and $state.latest -eq $target) 'Stable switch kept the Beta candidate.'
+    Assert-True ($state.phase -eq 'notForward') 'Older version accepted.'
+    $stable = New-Fixture 'master' '1.1.0' ('1' * 40)
     $diverged = $true
-    Send-Request 'install' $target
-    Assert-True ($state.phase -eq 'notForward' -and $installs -eq 2) 'Unsafe downgrade attempted.'
-    $diverged = $false
+    Send-Request 'install'
+    Assert-True ($state.phase -eq 'notForward' -and $installs -eq 3) 'Divergent version installed.'
+    $stable = New-Fixture 'master' '1.1.0' ('f' * 40)
+    Send-Request 'check'
+    Assert-True ($state.phase -eq 'available') 'Stable promotion at the same commit hidden.'
+    Send-Request 'disable'
     Invoke-Tick ($three.AddDays(2))
-    Assert-True ($installs -eq 2) 'Disable ignored.'
-    $log = Join-Path $testRoot 'success.log'
-    Send-Request 'install' $target *>> $log
-    Assert-True ($state.phase -eq 'success' -and $state.current -eq $target) 'Manual installation failed.'
-    $output = [IO.File]::ReadAllText($log)
-    Assert-True ($output.Contains('Simulated pnpm warning') -and $output.Contains('Finished after warning')) 'Warning or subsequent output missing.'
-    Assert-True (![IO.Directory]::Exists($lastWork)) 'Successful build left its work directory.'
-    Assert-True ($cloned -ceq 'master' -and $state.history[0].channel -ceq 'master') 'Manual install used the wrong channel.'
-    Send-Request 'channel' -channel 'Dev'
-    Assert-True ($state.phase -eq 'available' -and $state.current -eq $state.latest) 'Channel build hidden at the same commit.'
-    $state.PSObject.Properties.Remove('channel')
-    $state.PSObject.Properties.Remove('latestVersion')
-    $state.automatic = $true
+    Assert-True ($installs -eq 3) 'Disable ignored.'
+    $state.PSObject.Properties.Remove('source')
     Save-State 'available'
     $state = Read-WorkerState
-    Assert-True ($state.channel -ceq 'master' -and !$state.latest -and !$state.automatic) 'Legacy Dev state reused for master.'
+    Assert-True (!$state.latest -and !$state.release -and $state.history.Count -gt 0) 'Legacy candidate reused or history lost.'
     Write-Host 'Updater checks passed.'
 } finally {
-    Get-ChildItem -LiteralPath $testRoot -File | Remove-Item
-    [IO.Directory]::Delete($testRoot)
+    if ((Split-Path -Leaf $testRoot) -match '^NextTodo-test-[0-9a-f-]{36}$') {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force
+    }
 }

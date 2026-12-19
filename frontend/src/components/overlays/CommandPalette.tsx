@@ -11,6 +11,7 @@ import {
   Calendar,
   CalendarClock,
   CalendarDays,
+  ChartNoAxesColumn,
   CheckCircle2,
   Folder,
   Inbox,
@@ -69,11 +70,19 @@ type CommandPaletteProps = {
   displayMode: DisplayMode;
   archiveView?: boolean;
   calendarView?: boolean;
+  dashboardView?: boolean;
   savedViews?: Pick<SavedTaskView, "id" | "name">[];
   onSelectPersonalView?: (id: string) => void;
   returnFocusTo?: FocusTargetResolver;
   onClose: () => void;
-  onSelectTask: (task: TaskDto) => void;
+  onSelectTask: (task: TaskDto, readOrder?: number) => void;
+  getNextReadOrder?: () => number;
+  getSettledSeq?: () => number;
+  onSearchResults?: (
+    fetchedAtSettledSeq: number,
+    items: TaskDto[],
+    fetchReadOrder?: number,
+  ) => TaskDto[];
   onSelectNavigation: (nav: NavigationSelection) => void;
   onQuickAdd: () => void;
   onQuickAddFocus?: () => void;
@@ -93,7 +102,7 @@ function highlightMatch(title: string, query: string) {
   return (
     <>
       {title.slice(0, index)}
-      <mark className="rounded-sm bg-primary/15 text-primary">{title.slice(index, index + query.length)}</mark>
+      <mark className="rounded-sm bg-brand-badge-bg px-0.5 text-primary">{title.slice(index, index + query.length)}</mark>
       {title.slice(index + query.length)}
     </>
   );
@@ -117,6 +126,7 @@ interface TaskSearchState {
   query: string;
   workspaceId: string;
   items: TaskDto[];
+  readOrder?: number;
 }
 
 const TASK_RESULT_LIMIT = 8;
@@ -124,6 +134,7 @@ const EMPTY_TASK_SEARCH_STATE: TaskSearchState = {
   query: "",
   workspaceId: "",
   items: [],
+  readOrder: undefined,
 };
 
 const IME_GUARDED_KEYS = new Set([
@@ -151,11 +162,15 @@ export function CommandPalette({
   displayMode,
   archiveView = false,
   calendarView = false,
+  dashboardView = false,
   savedViews,
   onSelectPersonalView,
   returnFocusTo,
   onClose,
   onSelectTask,
+  getNextReadOrder,
+  getSettledSeq,
+  onSearchResults,
   onSelectNavigation,
   onQuickAdd,
   onQuickAddFocus,
@@ -178,6 +193,12 @@ export function CommandPalette({
   const [selectedValue, setSelectedValue] = useState("");
   const isComposingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const getNextReadOrderRef = useRef(getNextReadOrder);
+  getNextReadOrderRef.current = getNextReadOrder;
+  const getSettledSeqRef = useRef(getSettledSeq);
+  getSettledSeqRef.current = getSettledSeq;
+  const onSearchResultsRef = useRef(onSearchResults);
+  onSearchResultsRef.current = onSearchResults;
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const pendingFocusHandoffRef = useRef<
@@ -215,6 +236,12 @@ export function CommandPalette({
     const controller = new AbortController();
     setSearching(true);
     const timer = window.setTimeout(async () => {
+      const fetchStartSettledSeq = getSettledSeqRef.current
+        ? getSettledSeqRef.current()
+        : 0;
+      const fetchReadOrder = getNextReadOrderRef.current
+        ? getNextReadOrderRef.current()
+        : undefined;
       try {
         const res = await api.tasks.list(
           workspaceId,
@@ -222,10 +249,18 @@ export function CommandPalette({
           controller.signal,
         );
         if (!controller.signal.aborted) {
+          const items = onSearchResultsRef.current
+            ? onSearchResultsRef.current(
+                fetchStartSettledSeq,
+                res.items,
+                fetchReadOrder,
+              )
+            : res.items;
           setResultsState({
             query: trimmed,
             workspaceId,
-            items: res.items,
+            items,
+            readOrder: fetchReadOrder,
           });
         }
       } catch (err) {
@@ -234,6 +269,7 @@ export function CommandPalette({
             query: trimmed,
             workspaceId,
             items: [],
+            readOrder: undefined,
           });
         }
       } finally {
@@ -274,7 +310,26 @@ export function CommandPalette({
         icon: CheckCircle2,
         onRun: () => {
           pendingFocusHandoffRef.current = "overlay";
-          onSelectTask(task);
+          if (resultsState.readOrder !== undefined) {
+            onSelectTask(task, resultsState.readOrder);
+          } else {
+            onSelectTask(task);
+          }
+          onClose();
+        },
+      });
+    }
+
+    const dashboardTitle = t("dashboard.open");
+    const dashboardSearch = `${dashboardTitle} ${t("dashboard.title")} dashboard 工作台`.toLowerCase();
+    if (!q || dashboardSearch.includes(q)) {
+      list.push({
+        id: "view-dashboard",
+        section: "navigate",
+        title: dashboardTitle,
+        icon: ChartNoAxesColumn,
+        onRun: () => {
+          onSelectNavigation({ kind: "dashboard" });
           onClose();
         },
       });
@@ -464,7 +519,7 @@ export function CommandPalette({
       if (archiveView && (action.id === "action-new-task" || action.id === "action-toggle-view")) {
         continue;
       }
-      if (calendarView && action.id === "action-toggle-view") continue;
+      if ((calendarView || dashboardView) && action.id === "action-toggle-view") continue;
       const searchable = `${action.title} ${action.keywords ?? ""}`.toLowerCase();
       if (!q || searchable.includes(q)) {
         list.push(action);
@@ -479,6 +534,7 @@ export function CommandPalette({
     displayMode,
     archiveView,
     calendarView,
+    dashboardView,
     savedViews,
     onSelectPersonalView,
     locale,

@@ -164,7 +164,7 @@ const BASE_CALENDAR_CLASS_NAMES: CalendarProps["classNames"] = {
     DEFAULT_RDP_CLASS_NAMES.day_button,
   ),
   today: cn(
-    "[&>button]:bg-brand-soft [&>button]:font-semibold [&>button]:text-primary",
+    "[&>button]:bg-brand-badge-bg [&>button]:font-semibold [&>button]:text-primary",
     DEFAULT_RDP_CLASS_NAMES.today,
   ),
   selected: cn(
@@ -172,7 +172,7 @@ const BASE_CALENDAR_CLASS_NAMES: CalendarProps["classNames"] = {
     DEFAULT_RDP_CLASS_NAMES.selected,
   ),
   outside: cn(
-    "[&>button]:text-muted-foreground/50",
+    "[&>button]:text-muted-foreground",
     DEFAULT_RDP_CLASS_NAMES.outside,
   ),
   disabled: cn(

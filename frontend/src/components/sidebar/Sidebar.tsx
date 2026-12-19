@@ -17,6 +17,7 @@ import {
   Calendar,
   CalendarClock,
   CalendarDays,
+  ChartNoAxesColumn,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -24,12 +25,16 @@ import {
   Inbox,
   Layers,
   LogOut,
+  Monitor,
+  Moon,
   MoreHorizontal,
   Pencil,
   Plus,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
+  Sun,
   Trash2,
   UserPlus,
   UserRoundCheck,
@@ -56,10 +61,12 @@ import { useI18n } from "@/lib/i18n";
 import type { FocusTargetResolver } from "@/lib/focusRestore";
 import { getSmartViewMeta, getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { MY_TASKS_VIEW_ID, type SavedTaskView } from "@/lib/savedTaskViews";
+import { useOptionalTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 
 export type NavigationSelection =
+  | { kind: "dashboard" }
   | { kind: "view"; view: SmartView }
   | { kind: "calendar" }
   | { kind: "project"; projectId: string };
@@ -98,10 +105,11 @@ interface SidebarProps {
   onCreateTag: () => void;
   onEditTag: (tag: TagDto) => void;
   onDeleteTag: (tag: TagDto) => void;
+  onCycleTheme?: () => void;
   onLogout: () => void;
 }
 
-const SMART_VIEWS: {
+const PRIMARY_SMART_VIEWS: {
   id: SmartView;
   shortcut: string;
   icon: typeof Inbox;
@@ -110,6 +118,13 @@ const SMART_VIEWS: {
   { id: "today", shortcut: "2", icon: Calendar },
   { id: "upcoming", shortcut: "3", icon: CalendarClock },
   { id: "all", shortcut: "4", icon: Layers },
+];
+
+const HISTORY_SMART_VIEWS: {
+  id: SmartView;
+  shortcut: string;
+  icon: typeof Inbox;
+}[] = [
   { id: "completed", shortcut: "5", icon: CheckCircle2 },
   { id: "archived", shortcut: "6", icon: Archive },
 ];
@@ -148,10 +163,18 @@ export function Sidebar({
   onCreateTag,
   onEditTag,
   onDeleteTag,
+  onCycleTheme,
   onLogout,
 }: SidebarProps) {
   const { admin, navigatePath } = useSiteAccess();
   const { locale, t } = useI18n();
+  const themeCtx = useOptionalTheme();
+  const ThemeModeIcon =
+    themeCtx?.theme === "dark"
+      ? Moon
+      : themeCtx?.theme === "light"
+        ? Sun
+        : Monitor;
   const [showArchived, setShowArchived] = useState(false);
   const desktopAccountTriggerRef = useRef<HTMLButtonElement>(null);
   const pendingAccountSettingsRef = useRef(false);
@@ -275,7 +298,7 @@ export function Sidebar({
                       }
                     }}
                   >
-                    <Settings className="size-3.5" />
+                    <ShieldCheck className="size-3.5 text-primary" />
                     {t("admin.title")}
                   </a>
                 </DropdownMenuItem>
@@ -363,10 +386,31 @@ export function Sidebar({
       </div>
 
       {/* Scrollable navigation area */}
-      <div className="flex-1 overflow-y-auto px-3 py-1">
+      <div data-sidebar-nav="" className="flex-1 overflow-y-auto px-3 py-1">
         {/* Smart Views */}
         <nav aria-label={t("sidebar.smartViewsAria")} className="space-y-0.5">
-          {SMART_VIEWS.map((item) => {
+          <button
+            type="button"
+            aria-current={
+              !settingsPageOpen &&
+              !activePersonalViewId &&
+              navigation.kind === "dashboard"
+                ? "page"
+                : undefined
+            }
+            onClick={() => {
+              onSelectNavigation({ kind: "dashboard" });
+              onCloseMobile();
+            }}
+            className={PINNED_VIEW_CLASS}
+          >
+            <ChartNoAxesColumn
+              className="size-4 text-muted-foreground group-aria-[current=page]:text-primary"
+              aria-hidden="true"
+            />
+            {t("dashboard.title")}
+          </button>
+          {PRIMARY_SMART_VIEWS.map((item) => {
             const Icon = item.icon;
             const meta = getSmartViewMeta(item.id, locale);
             const isSelected =
@@ -416,7 +460,12 @@ export function Sidebar({
                     </Badge>
                   )}
                   {count !== null && count > 0 && (
-                    <span className="text-xs text-muted-foreground">
+                    <span
+                      className={cn(
+                        "text-xs",
+                        isSelected ? "text-text-secondary" : "text-muted-foreground",
+                      )}
+                    >
                       {count}
                     </span>
                   )}
@@ -450,6 +499,61 @@ export function Sidebar({
               {t("savedViews.mine")}
             </button>
           )}
+          <div className="mt-2.5 space-y-0.5 border-t border-border/70 pt-2.5">
+            <div className="mb-1 px-2 text-[11px] font-medium tracking-wide text-muted-foreground">
+              {t("sidebar.historyGroup")}
+            </div>
+            {HISTORY_SMART_VIEWS.map((item) => {
+              const Icon = item.icon;
+              const meta = getSmartViewMeta(item.id, locale);
+              const isSelected =
+                !settingsPageOpen &&
+                !activePersonalViewId &&
+                navigation.kind === "view" &&
+                navigation.view === item.id;
+              const count = getCountForView(item.id);
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={isSelected ? "page" : undefined}
+                  onClick={() => {
+                    onSelectNavigation({ kind: "view", view: item.id });
+                    onCloseMobile();
+                  }}
+                  className={cn(
+                    "group flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    isSelected
+                      ? "bg-active-surface font-medium text-foreground"
+                      : "text-text-secondary hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon
+                      className={cn(
+                        "h-4 w-4",
+                        isSelected
+                          ? "text-primary"
+                          : "text-muted-foreground group-hover:text-text-secondary",
+                      )}
+                    />
+                    <span>{meta.sidebarLabel}</span>
+                  </span>
+                  {count !== null && count > 0 && (
+                    <span
+                      className={cn(
+                        "text-xs tabular-nums",
+                        isSelected ? "text-text-secondary" : "text-muted-foreground",
+                      )}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         {onSelectPersonalView && savedViews.length > 0 && (
@@ -468,7 +572,7 @@ export function Sidebar({
                 }}
                 className={PINNED_VIEW_CLASS}
               >
-                {shared ? <Users className="size-4 shrink-0 text-muted-foreground" aria-label={locale === "zh-CN" ? "团队共享" : "Team view"} />
+                {shared ? <Users className="size-4 shrink-0 text-muted-foreground group-aria-[current=page]:text-primary" aria-label={t("sidebar.sharedViewAria")} />
                   : <Bookmark className="size-4 shrink-0 text-muted-foreground group-aria-[current=page]:text-primary" aria-hidden="true" />}
                 <span className="min-w-0 truncate" title={name}>{name}</span>
               </button>
@@ -544,7 +648,12 @@ export function Sidebar({
                         <span className="truncate" title={project.name}>{project.name}</span>
                       </span>
                       {project.openTaskCount > 0 && (
-                        <span className="ml-2 shrink-0 text-xs text-muted-foreground tabular-nums">
+                        <span
+                          className={cn(
+                            "ml-2 shrink-0 text-xs tabular-nums",
+                            isSelected ? "text-text-secondary" : "text-muted-foreground",
+                          )}
+                        >
                           {project.openTaskCount}
                         </span>
                       )}
@@ -559,7 +668,7 @@ export function Sidebar({
                             aria-label={t("sidebar.projectOptionsAria", {
                               name: project.name,
                             })}
-                            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-card max-lg:size-11 pointer-coarse:size-11"
+                            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-[opacity,color,background-color] outline-none hover:bg-card hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 group-hover:opacity-100 data-[state=open]:bg-card data-[state=open]:opacity-100 max-lg:size-11 pointer-coarse:size-11 lg:pointer-fine:opacity-0"
                           >
                             <MoreHorizontal className="h-3.5 w-3.5" />
                           </button>
@@ -625,7 +734,7 @@ export function Sidebar({
                 </span>
               </button>
               {showArchived && (
-                <div className="mt-0.5 space-y-0.5 opacity-75">
+                <div className="mt-0.5 space-y-0.5">
                   {archivedProjects.map((project) => (
                     <div
                       key={project.id}
@@ -745,7 +854,7 @@ export function Sidebar({
                             name: tag.name,
                           })}
                           onClick={() => onDeleteTag(tag)}
-                          className="grid place-items-center rounded p-0.5 text-muted-foreground hover:text-destructive max-lg:size-9 pointer-coarse:size-9"
+                          className="grid place-items-center rounded p-0.5 text-muted-foreground hover:text-danger-text max-lg:size-9 pointer-coarse:size-9"
                         >
                           <X className="h-2.5 w-2.5" />
                         </button>
@@ -771,10 +880,7 @@ export function Sidebar({
                 aria-label={t("sidebar.openAccountMenuAria", {
                   name: user.displayName,
                 })}
-                className={cn(
-                  "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent data-[state=open]:bg-accent max-lg:h-11",
-                  settingsPageOpen && "bg-active-surface",
-                )}
+                className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent data-[state=open]:bg-accent max-lg:h-11"
               >
                 <Avatar
                   name={user.displayName}
@@ -825,6 +931,7 @@ export function Sidebar({
                       }
                     }}
                   >
+                    <ShieldCheck className="h-3.5 w-3.5 text-primary" />
                     {t("admin.title")}
                   </a>
                 </DropdownMenuItem>
@@ -837,32 +944,54 @@ export function Sidebar({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                ref={isDesktop ? notificationTriggerRef : undefined}
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => {
-                  if (!isDesktop) {
-                    suppressMobileCloseFocusRef.current = true;
-                    onCloseMobile();
-                  }
-                  onOpenNotifications();
-                }}
-                aria-label={t("sidebar.openNotificationsAria")}
-                className="relative shrink-0"
-              >
-                <Bell className="h-4 w-4" />
-                {unreadNotifications > 0 && (
-                  <span className="tabular-nums absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold text-destructive-foreground">
-                    {unreadNotifications > 9 ? "9+" : unreadNotifications}
-                  </span>
-                )}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("sidebar.notifications")}</TooltipContent>
-          </Tooltip>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {themeCtx && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => (onCycleTheme ? onCycleTheme() : themeCtx.cycleTheme())}
+                    aria-label={t("theme.switchAria", { theme: t(`theme.${themeCtx.theme}`) })}
+                    className="shrink-0 text-text-secondary hover:text-foreground max-lg:size-11"
+                  >
+                    <ThemeModeIcon className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {t("theme.clickToSwitch", { theme: t(`theme.${themeCtx.theme}`) })}
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  ref={isDesktop ? notificationTriggerRef : undefined}
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => {
+                    if (!isDesktop) {
+                      suppressMobileCloseFocusRef.current = true;
+                      onCloseMobile();
+                    }
+                    onOpenNotifications();
+                  }}
+                  aria-label={t("sidebar.openNotificationsAria")}
+                  className="relative shrink-0 max-lg:size-11"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotifications > 0 && (
+                    <span className="tabular-nums absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold text-destructive-foreground">
+                      {unreadNotifications > 9 ? "9+" : unreadNotifications}
+                    </span>
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("sidebar.notifications")}</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </div>
     </>

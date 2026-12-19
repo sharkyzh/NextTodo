@@ -52,7 +52,7 @@ export function TrashPanel({ workspaceId, onRestored }: { workspaceId: string; o
         {zh ? "任务及附件保留 30 天，期间仍占用存储配额。管理员可恢复所有任务，成员可恢复自己创建的任务。"
           : "Tasks and attachments count toward storage for 30 days. Admins can restore all tasks. Members can restore their own."}
       </p>
-      {error && <p role="alert" className="text-destructive">{error}
+      {error && <p role="alert" className="text-danger-text">{error}
         <Button size="sm" variant="ghost" type="button" onClick={() => setRefresh(n => n + 1)}>{zh ? "重试" : "Retry"}</Button>
       </p>}
       {!error && items === null && <p role="status">{zh ? "正在加载…" : "Loading…"}</p>}

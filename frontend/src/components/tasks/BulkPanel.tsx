@@ -148,14 +148,14 @@ export function BulkPanel({ workspaceId, tasks, projects, members, tags, onChang
             }} />
             <span className="min-w-0 flex-1 break-words">
               {task.title}
-              {errors.has(task.id) && <span className="block text-xs text-destructive">{errors.get(task.id)}</span>}
+              {errors.has(task.id) && <span className="block text-xs text-danger-text">{errors.get(task.id)}</span>}
             </span>
             <span className="shrink-0 text-xs text-muted-foreground">{getStatusMeta(task.status, locale).label}</span>
           </label>
         ))}
       </div>
       {action === "trash" && targets.length > 0 && (
-        <label className="flex items-center gap-2 text-destructive">
+        <label className="flex items-center gap-2 text-danger-text">
           <input type="checkbox" checked={confirmTrash} onChange={event => setConfirmTrash(event.target.checked)} />
           {zh ? `确认将所选 ${targets.length} 项移入回收站` : `Confirm moving ${targets.length} tasks to trash`}
         </label>

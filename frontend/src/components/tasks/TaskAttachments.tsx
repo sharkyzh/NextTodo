@@ -200,7 +200,7 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
       {loading && <p className="text-xs text-muted-foreground">{t("attachments.loading")}</p>}
       {loadError && (
         <div className="flex flex-wrap items-center gap-x-2" role="alert">
-          <p className="text-xs text-destructive">{loadError}</p>
+          <p className="text-xs text-danger-text">{loadError}</p>
           <Button type="button" variant="ghost" size="xs" onClick={() => {
             const signal = requestController.current?.signal;
             if (signal) void load(signal);
@@ -217,13 +217,13 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
       )}
       {uploadProgress && <p className="text-xs text-muted-foreground" role="status">{t("attachments.progress", uploadProgress)}</p>}
       {uploadFailures.length > 0 && (
-        <ul role="alert" className="space-y-1 text-xs text-destructive">
+        <ul role="alert" className="space-y-1 text-xs text-danger-text">
           {uploadFailures.map(({ fileName, message }, index) => (
             <li key={index} className="break-all">{t("attachments.fileError", { name: fileName, message })}</li>
           ))}
         </ul>
       )}
-      {operationError && <p role="alert" className="text-xs text-destructive">{operationError}</p>}
+      {operationError && <p role="alert" className="text-xs text-danger-text">{operationError}</p>}
 
       {items.length > 0 && <ul className="space-y-1.5">
         {items.map((item) => (
@@ -258,7 +258,7 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
       <Dialog open={!!preview} onOpenChange={(open) => { if (!open) setPreview(null); }}>
         {preview && <DialogContent aria-describedby={undefined} className="max-w-3xl" onCloseAutoFocus={restoreFocus}>
           <DialogTitle className="break-all pr-8">{preview.fileName}</DialogTitle>
-          {previewError ? <p role="alert" className="text-sm text-destructive">{t("attachments.previewUnavailable")}</p> : (
+          {previewError ? <p role="alert" className="text-sm text-danger-text">{t("attachments.previewUnavailable")}</p> : (
             <img alt={preview.fileName} className="mx-auto max-h-[70dvh] max-w-full object-contain" src={api.attachments.previewUrl(workspaceId, taskId, preview.id)} onError={() => setPreviewError(true)} />
           )}
         </DialogContent>}
@@ -270,7 +270,7 @@ export function TaskAttachments({ workspaceId, taskId, canManage }: TaskAttachme
             <AlertDialogTitle>{t("attachments.deleteTitle")}</AlertDialogTitle>
             <AlertDialogDescription className="break-all">{t("attachments.deleteDescription", { name: pendingDelete.fileName })}</AlertDialogDescription>
           </AlertDialogHeader>
-          {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
+          {deleteError && <p role="alert" className="text-sm text-danger-text">{deleteError}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>{t("common.cancel")}</AlertDialogCancel>
             <Button type="button" variant="destructive" disabled={deleting} onClick={() => void deleteAttachment()}>{t("common.delete")}</Button>

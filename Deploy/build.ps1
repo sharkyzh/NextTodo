@@ -33,6 +33,10 @@ $packagePath = Join-Path $outputRoot $packageName
 
 if ($Component -in @('Backend', 'All')) {
     $backend = Join-Path $stagingRoot 'backend'
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $product = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $backend 'NextTodo.Api.dll')).ProductVersion
+        if ($product -cne "$version+$env:GITHUB_SHA") { throw 'Unexpected API version or commit.' }
+    }
     foreach ($file in 'web.config', 'NextTodo.Api.runtimeconfig.json', 'NextTodo.Api.deps.json', 'appsettings.json') {
         if (-not (Test-Path -LiteralPath (Join-Path $backend $file) -PathType Leaf)) {
             throw "Missing backend file: $file"
@@ -58,6 +62,13 @@ if ($Component -in @('Frontend', 'All')) {
         -Destination (Join-Path $stagingRoot 'frontend/web.config')
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $stagingRoot 'DEPLOY-WINDOWS.md')
+if ($Component -eq 'All') {
+    # For manual installation only. Online upgrades never execute scripts from the ZIP.
+    $scripts = New-Item -ItemType Directory -Path (Join-Path $stagingRoot 'Deploy')
+    foreach ($name in 'install-update-worker.ps1', 'update-worker.ps1', 'upgrade.ps1') {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts.FullName
+    }
+}
 
 @"
 APP_NAME=NextTodo

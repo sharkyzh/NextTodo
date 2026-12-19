@@ -14,9 +14,10 @@
     --glass-edge: rgb(255 255 255 / 0.86);
     --glass-line: rgb(39 47 85 / 0.1);
     --glass-shadow: rgb(32 42 80 / 0.1);
-    --glass-surface: color-mix(in srgb, var(--card) 76%, transparent);
+    --glass-surface: color-mix(in srgb, var(--card) 78%, transparent);
     --glass-panel: color-mix(in srgb, var(--popover) 84%, transparent);
     --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 76%, transparent);
+    --glass-selection: rgb(255 255 255 / 0.7);
     --glass-filter: blur(18px) saturate(135%);
     --glass-nav-filter: blur(24px) saturate(145%);
     --glass-panel-filter: blur(28px) saturate(155%);
@@ -43,12 +44,13 @@
   :root:where(.dark)[data-liquid-glass] {
     --glass-light: color-mix(in srgb, var(--primary) 22%, transparent);
     --glass-glow: color-mix(in srgb, var(--glass-accent) 16%, transparent);
-    --glass-edge: rgb(255 255 255 / 0.12);
+    --glass-edge: rgb(255 255 255 / 0.14);
     --glass-line: rgb(255 255 255 / 0.09);
     --glass-shadow: rgb(0 0 0 / 0.3);
-    --glass-surface: color-mix(in srgb, var(--popover) 66%, transparent);
+    --glass-surface: color-mix(in srgb, var(--popover) 74%, transparent);
     --glass-panel: color-mix(in srgb, var(--popover) 89%, transparent);
     --glass-navigation: color-mix(in srgb, var(--bg-sidebar) 80%, transparent);
+    --glass-selection: rgb(255 255 255 / 0.09);
   }
 }
 
@@ -72,9 +74,11 @@
 :root[data-liquid-glass] :where(
   [data-slot="card"]:not([data-glass-surface="auth-card"]),
   [data-glass-surface="admin-banner"],
+  [data-glass-surface="admin-toolbar"],
   [data-glass-surface="composer"],
   [data-glass-surface="kanban-column"],
-  [data-glass-surface="calendar"]
+  [data-glass-surface="calendar"],
+  [data-glass-surface="planning-panel"]
 ) {
   background-color: var(--glass-surface, var(--card));
   -webkit-backdrop-filter: var(--glass-filter, none);
@@ -84,7 +88,56 @@
     0 3px 12px -8px var(--glass-shadow);
 }
 
-:root[data-liquid-glass] :is(button, a):is(:hover, :focus-visible) > [data-slot="card"] {
+:root[data-liquid-glass] [data-glass-surface="inspector-well"] {
+  background-color: color-mix(in srgb, var(--bg-active) 24%, transparent);
+  border-color: var(--glass-line, var(--border));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--glass-shadow) 60%, transparent);
+}
+
+:root[data-liquid-glass] [data-glass-surface="settings-nav"] {
+  border-color: var(--glass-line, var(--border));
+}
+
+@media (min-width: 48rem) {
+  :root[data-liquid-glass] [data-glass-surface="settings-nav"] {
+    align-self: start;
+    padding: 0.75rem 0.5rem;
+    border: 1px solid var(--glass-line, var(--border));
+    border-radius: 1rem;
+    background-color: var(--glass-surface, var(--card));
+    -webkit-backdrop-filter: var(--glass-filter, none);
+    backdrop-filter: var(--glass-filter, none);
+    box-shadow: inset 0 1px var(--glass-edge), inset 1px 0 var(--glass-edge),
+      0 3px 12px -8px var(--glass-shadow);
+  }
+}
+
+:root[data-liquid-glass] [data-glass-surface="settings-pane"] {
+  border-color: var(--glass-line, var(--border));
+}
+
+:root[data-liquid-glass] [data-glass-surface="settings-pane"] :where(label.bg-card, div.bg-card):not(:hover, :focus-within) {
+  background-color: var(--glass-surface, var(--card));
+  border-color: var(--glass-line, var(--border));
+  box-shadow: inset 0 1px var(--glass-edge);
+}
+
+:root[data-liquid-glass] [data-glass-surface="settings-pane"] label.bg-card:is(:hover, :focus-within) {
+  background-color: color-mix(in srgb, var(--glass-surface, var(--card)) 62%, var(--accent));
+  border-color: var(--input);
+  box-shadow: inset 0 1px var(--glass-edge);
+}
+
+:root[data-liquid-glass] [data-glass-surface="site-notice"] {
+  background-color: color-mix(in srgb, var(--glass-surface, var(--card)) 84%, var(--primary));
+  -webkit-backdrop-filter: var(--glass-filter, none);
+  backdrop-filter: var(--glass-filter, none);
+  border-color: color-mix(in srgb, var(--glass-line, var(--border)) 65%, var(--primary));
+  box-shadow: inset 0 -1px var(--glass-edge);
+}
+
+:root[data-liquid-glass] :is(button, a):is(:hover, :focus-visible) > [data-slot="card"],
+:root[data-liquid-glass] [data-glass-surface="admin-task-count"]:hover {
   border-color: color-mix(in srgb, var(--glass-line, var(--border)) 55%, var(--primary));
 }
 
@@ -112,6 +165,12 @@
 :root[data-liquid-glass] [data-glass-surface="kanban-column"][data-drop-over="true"] {
   border-color: var(--primary);
   background-color: var(--bg-active);
+}
+
+:root[data-liquid-glass] [data-glass-surface="planning-panel"][data-drop-over="true"] {
+  border-color: var(--primary);
+  background-color: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--ring);
 }
 
 :root.dark[data-liquid-glass] [data-glass-surface="kanban-card"]:not([data-selected], [data-drag-overlay], :hover) {
@@ -185,61 +244,68 @@
   box-shadow: inset 0 1px var(--glass-edge);
 }
 
-:root[data-liquid-glass] :where(
-  [data-slot="tabs-list"],
-  [data-glass-surface="segmented"],
-  [data-glass-surface="admin-pill-bar"]
-) {
-  background-color: color-mix(in srgb, var(--bg-active) 52%, transparent);
-  border-color: var(--glass-line, var(--border));
-  box-shadow: inset 0 1px 3px var(--glass-shadow);
-}
-
-:root[data-liquid-glass] :where(
-  [data-sidebar-surface] button[aria-current="page"],
-  [data-glass-surface="segmented"] button[aria-pressed="true"],
-  [data-glass-surface="admin-pill-bar"] [role="radio"][aria-checked="true"],
-  [data-slot="tabs-trigger"][data-state="active"]
-):not(:focus-visible) {
+:root[data-liquid-glass] :where([data-glass-surface="settings-nav"] button[aria-current="page"]):not(:focus-visible) {
   color: var(--foreground);
   background-color: var(--glass-panel, var(--card));
   box-shadow: inset 0 1px var(--glass-edge), 0 1px 4px var(--glass-shadow);
 }
 
-:root[data-liquid-glass] [data-sidebar-surface] button[aria-current="page"] {
+:root[data-liquid-glass] [data-glass-surface="settings-nav"] button[aria-current="page"] {
   background-color: color-mix(in srgb, var(--primary) 15%, var(--glass-panel, var(--card)));
 }
 
-/* Keep the two view options equally wide when translated. */
+/* Keep the moving selection below all labels, including across navigation groups. */
+:root[data-liquid-glass] [data-sidebar-nav] {
+  isolation: isolate;
+}
+
+:root[data-liquid-glass] [data-sidebar-nav] :is(nav button, [data-sidebar-nav-item]) {
+  border-radius: 12px;
+}
+
+:root[data-liquid-glass] [data-sidebar-nav] :is(nav button, [data-sidebar-nav-item]):not([aria-current]):hover {
+  background-color: color-mix(in srgb, var(--glass-selection, var(--accent)) 40%, transparent);
+}
+
+:root[data-liquid-glass] [data-sidebar-nav] button[aria-current="page"] {
+  background-color: transparent;
+  color: color-mix(in srgb, var(--primary) 44%, var(--foreground));
+}
+
+:root[data-liquid-glass] [data-sidebar-nav] button[aria-current="page"]::before {
+  inset: 0;
+  width: auto;
+  z-index: -1;
+  pointer-events: none;
+  transform-origin: left center;
+  border-radius: inherit;
+  background-color: var(--glass-selection, var(--card));
+  box-shadow: inset 0 0 0 1px var(--glass-edge), 0 1px 3px -1px var(--glass-shadow);
+}
+
+/* Only two equal-width options can share a sliding indicator. */
 @supports selector(:has(*)) {
-  :root[data-liquid-glass] [data-glass-surface="segmented"] {
+  :root[data-liquid-glass] [data-glass-surface="segmented"]:not([data-segmented-count="multi"]) {
     position: relative;
     isolation: isolate;
-    display: inline-grid;
-    grid-template-columns: repeat(2, 1fr);
   }
 
-  :root[data-liquid-glass] [data-glass-surface="segmented"]::before {
+  :root[data-liquid-glass] [data-glass-surface="segmented"]:not([data-segmented-count="multi"])::before {
     content: "";
     position: absolute;
     z-index: -1;
-    inset: 0.125rem auto 0.125rem 0.125rem;
-    width: calc(50% - 0.125rem);
-    border-radius: 0.375rem;
-    background-color: var(--glass-panel, var(--card));
-    box-shadow: inset 0 1px var(--glass-edge), 0 1px 4px var(--glass-shadow);
+    inset: 0 auto 0 0;
+    width: 50%;
+    border-radius: calc(var(--radius) - 2px);
+    background-color: var(--brand-soft);
   }
 
-  :root[data-liquid-glass] [data-glass-surface="segmented"]:has(> button:last-child[aria-pressed="true"])::before {
+  :root[data-liquid-glass] [data-glass-surface="segmented"]:not([data-segmented-count="multi"]):has(> button:last-child[aria-pressed="true"])::before {
     translate: 100% 0;
   }
 
-  :root[data-liquid-glass] [data-glass-surface="segmented"] > button[aria-pressed="true"] {
+  :root[data-liquid-glass] [data-glass-surface="segmented"]:not([data-segmented-count="multi"]) > button[aria-pressed="true"] {
     background-color: transparent;
-  }
-
-  :root[data-liquid-glass] [data-glass-surface="segmented"] > button[aria-pressed="true"]:not(:focus-visible) {
-    box-shadow: none;
   }
 }
 
@@ -282,12 +348,11 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-liquid-glass] [data-glass-surface="segmented"]::before {
+  :root[data-liquid-glass] [data-glass-surface="segmented"]:not([data-segmented-count="multi"])::before {
     transition: translate 190ms ease-out;
   }
 
   :root[data-liquid-glass] :where(
-    [data-glass-surface="segmented"] button,
     [data-glass-surface="composer"],
     [data-glass-button]
   ) {
@@ -324,14 +389,6 @@
     --glass-edge: transparent;
     --glass-line: var(--border);
     --glass-shadow: rgb(0 0 0 / 0.09);
-  }
-
-  :root[data-liquid-glass] :where(
-    [data-slot="tabs-list"],
-    [data-glass-surface="segmented"],
-    [data-glass-surface="admin-pill-bar"]
-  ) {
-    background-color: var(--bg-sidebar);
   }
 
   .glass-transparency-notice {

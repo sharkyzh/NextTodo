@@ -18,6 +18,7 @@ import {
   ConfirmDialog,
   Details,
   DetailSheet,
+  FilterToolbar,
   LimitField,
   PaginationBar,
   Panel,
@@ -133,91 +134,93 @@ export function TeamsView({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <SearchField
-          value={query}
-          onChange={(value) => {
-            setQuery(value);
-            setPage(1);
-          }}
-          placeholder={t("admin.searchTeams")}
-          ariaLabel={t("admin.searchTeams")}
-          className="min-w-[200px]"
-        />
-        <Select
-          value={statusFilter}
-          onValueChange={(value) => {
-            setStatusFilter(value as typeof statusFilter);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger aria-label={t("admin.status")} className="h-9 w-32 bg-card max-md:h-11">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("admin.all")}</SelectItem>
-            <SelectItem value="active">{t("admin.active")}</SelectItem>
-            <SelectItem value="disabled">{t("admin.disabled")}</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={inviteFilter}
-          onValueChange={(value) => {
-            setInviteFilter(value as typeof inviteFilter);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger
-            aria-label={t("admin.inviteStatusFilter")}
-            className="h-9 w-36 bg-card max-md:h-11"
+      <FilterToolbar>
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchField
+            value={query}
+            onChange={(value) => {
+              setQuery(value);
+              setPage(1);
+            }}
+            placeholder={t("admin.searchTeams")}
+            ariaLabel={t("admin.searchTeams")}
+            className="min-w-[200px]"
+          />
+          <Select
+            value={statusFilter}
+            onValueChange={(value) => {
+              setStatusFilter(value as typeof statusFilter);
+              setPage(1);
+            }}
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("admin.all")}</SelectItem>
-            {(["active", "team_disabled", "revoked", "expired", "exhausted"] as const).map((st) => (
-              <SelectItem key={st} value={st}>
-                {t(INVITE_STATUS_KEYS[st])}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={sort}
-          onValueChange={(value) => {
-            setSort(value as TeamSort);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger aria-label={t("admin.sortBy")} className="h-9 w-44 bg-card max-md:h-11">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="newest">{t("admin.sortNewest")}</SelectItem>
-            <SelectItem value="storage_desc">{t("admin.sortStorageDesc")}</SelectItem>
-            <SelectItem value="tasks_desc">{t("admin.sortTasksDesc")}</SelectItem>
-            <SelectItem value="members_desc">{t("admin.sortMembersDesc")}</SelectItem>
-          </SelectContent>
-        </Select>
-        {hasFilters && (
-          <Button variant="ghost" size="sm" onClick={resetFilters}>
-            <RotateCcw className="size-3.5" aria-hidden="true" />
-            {t("admin.resetFilters")}
-          </Button>
-        )}
-      </div>
+            <SelectTrigger aria-label={t("admin.status")} className="h-9 w-32 bg-card max-md:h-11">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("admin.all")}</SelectItem>
+              <SelectItem value="active">{t("admin.active")}</SelectItem>
+              <SelectItem value="disabled">{t("admin.disabled")}</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select
+            value={inviteFilter}
+            onValueChange={(value) => {
+              setInviteFilter(value as typeof inviteFilter);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger
+              aria-label={t("admin.inviteStatusFilter")}
+              className="h-9 w-36 bg-card max-md:h-11"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("admin.all")}</SelectItem>
+              {(["active", "team_disabled", "revoked", "expired", "exhausted"] as const).map((st) => (
+                <SelectItem key={st} value={st}>
+                  {t(INVITE_STATUS_KEYS[st])}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={sort}
+            onValueChange={(value) => {
+              setSort(value as TeamSort);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger aria-label={t("admin.sortBy")} className="h-9 w-44 bg-card max-md:h-11">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="newest">{t("admin.sortNewest")}</SelectItem>
+              <SelectItem value="storage_desc">{t("admin.sortStorageDesc")}</SelectItem>
+              <SelectItem value="tasks_desc">{t("admin.sortTasksDesc")}</SelectItem>
+              <SelectItem value="members_desc">{t("admin.sortMembersDesc")}</SelectItem>
+            </SelectContent>
+          </Select>
+          {hasFilters && (
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              {t("admin.resetFilters")}
+            </Button>
+          )}
+        </div>
 
-      <div className="flex justify-end text-xs text-text-secondary tabular-nums">
-        {t("admin.filteredCount", { filtered: filtered.length, total: teams.length })}
-      </div>
+        <div className="flex justify-end text-xs text-text-secondary tabular-nums">
+          {t("admin.filteredCount", { filtered: filtered.length, total: teams.length })}
+        </div>
+      </FilterToolbar>
 
       <Table
         headers={[
           t("admin.teamName"),
           t("admin.owner"),
-          t("admin.members"),
-          t("admin.tasks"),
-          t("admin.usage"),
+          { label: t("admin.members"), align: "right" },
+          { label: t("admin.tasks"), align: "right" },
+          { label: t("admin.usage"), align: "right" },
           t("admin.status"),
         ]}
         empty={
@@ -326,7 +329,7 @@ function TeamDetails({ team }: { team: AdminTeam }) {
         className={cn(
           "inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 py-0.5 pr-2.5 pl-1 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring",
           isOwner && "border-primary/35 bg-brand-soft/60",
-          isDisabled && "border-destructive/35 text-destructive line-through opacity-80",
+          isDisabled && "border-destructive/35 bg-danger-badge-bg text-danger-text line-through",
         )}
       >
         <Avatar
@@ -347,10 +350,54 @@ function TeamDetails({ team }: { team: AdminTeam }) {
 
   return (
     <>
+      <div
+        data-detail-hero="team"
+        className="space-y-3 rounded-xl border border-border bg-muted/45 p-4"
+      >
+        <div className="flex items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-soft text-primary"
+          >
+            <Building2 className="size-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-base font-semibold text-foreground">{team.name}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <StatusBadge tone={disabled ? "danger" : "success"}>
+                {t(disabled ? "admin.disabled" : "admin.active")}
+              </StatusBadge>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {date(team.createdAt)}
+              </span>
+            </div>
+          </div>
+        </div>
+        <dl className="grid grid-cols-3 gap-2 border-t border-border/70 pt-3 text-xs">
+          <div>
+            <dt className="text-muted-foreground">{t("admin.members")}</dt>
+            <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
+              {team.memberIds.length}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">{t("admin.tasks")}</dt>
+            <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
+              {team.taskCount}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">{t("admin.usage")}</dt>
+            <dd className="mt-0.5 font-semibold text-foreground tabular-nums">
+              {size(team.bytes)}
+            </dd>
+          </div>
+        </dl>
+      </div>
+
       <Details
         items={[
           [t("admin.owner"), <div className="flex justify-end">{renderUserChip(team.ownerId, true)}</div>],
-          [t("admin.created"), date(team.createdAt)],
           [
             t("admin.members"),
             team.memberIds.length > 0 ? (
@@ -361,7 +408,6 @@ function TeamDetails({ team }: { team: AdminTeam }) {
               "—"
             ),
           ],
-          [t("admin.usage"), size(team.bytes)],
         ]}
       />
 

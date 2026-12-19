@@ -35,7 +35,11 @@ interface AdminContextValue {
   byId: Map<string, AdminUser>;
   teamsById: Map<string, AdminTeam>;
   busy: boolean;
-  save: <K extends keyof AdminActions>(action: K, body: AdminActions[K]) => Promise<boolean>;
+  save: <K extends keyof AdminActions>(
+    action: K,
+    body: AdminActions[K],
+    options?: { onCommitted?: () => void },
+  ) => Promise<boolean>;
   reload: () => Promise<void>;
   testMail: (to: string) => Promise<boolean>;
   navigate: (section: Section, id?: string, options?: AdminNavigateOptions) => void;
@@ -107,8 +111,29 @@ export function Details({ items }: { items: [string, ReactNode][] }) {
   );
 }
 
+export function FilterToolbar({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      data-glass-surface="admin-toolbar"
+      className={cn(
+        "space-y-2.5 rounded-xl border border-border bg-card/85 p-3 shadow-[var(--shadow-sm)]",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 export interface TableHeaderConfig {
   label: string;
+  align?: "left" | "right";
   className?: string;
   cellClassName?: string;
   mobileFullWidth?: boolean;
@@ -155,13 +180,16 @@ export function Table({
                       : "none"
                     : undefined
                 }
-                className={cn("px-4 py-3 font-medium", col.className)}
+                className={cn("px-4 py-3 font-medium", col.align === "right" && "md:text-right", col.className)}
               >
                 {col.onSort ? (
                   <button
                     type="button"
                     onClick={col.onSort}
-                    className="inline-flex items-center gap-1 rounded text-left font-medium transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded text-left font-medium transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                      col.align === "right" && "md:justify-end",
+                    )}
                   >
                     <span>{col.label}</span>
                     {col.sortActive ? (
@@ -207,11 +235,12 @@ export function Table({
                   <td
                     key={i}
                     className={cn(
-                      "wrap-anywhere",
+                      "align-middle wrap-anywhere",
                       stack
                         ? "max-md:min-w-0 max-md:first:col-span-2 max-md:last:even:col-span-2 md:max-w-72 md:px-4 md:py-3"
                         : "px-4 py-3",
                       stack && col?.mobileFullWidth && "max-md:col-span-2",
+                      col?.align === "right" && "md:text-right",
                       col?.cellClassName,
                     )}
                   >
@@ -223,7 +252,11 @@ export function Table({
                         {col?.label}
                       </span>
                     )}
-                    {cell}
+                    {stack && col?.align === "right" ? (
+                      <div className="max-md:text-right">{cell}</div>
+                    ) : (
+                      cell
+                    )}
                   </td>
                 );
               })}

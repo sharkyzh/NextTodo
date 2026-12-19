@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Building2,
   CheckCircle2,
   ClipboardCheck,
@@ -45,6 +46,7 @@ import {
   AdminContext,
   ConfirmDialog,
   Details,
+  FilterToolbar,
   PaginationBar,
   SearchField,
   StatusBadge,
@@ -421,7 +423,11 @@ export default function AdminPage({
     [invalidateAdminAccess, loadSnapshot, pushToast, t],
   );
 
-  async function save<K extends keyof AdminActions>(action: K, body: AdminActions[K]) {
+  async function save<K extends keyof AdminActions>(
+    action: K,
+    body: AdminActions[K],
+    options?: { onCommitted?: () => void },
+  ) {
     if (busy || mutationBusyRef.current || accessRevokedRef.current) return false;
     const startedUserId = activeUserIdRef.current;
     const startedAccessEpoch = accessEpochRef.current;
@@ -440,8 +446,25 @@ export default function AdminPage({
       if (action === "settings") {
         const committed = { ...(body as AdminActions["settings"]) };
         setData((prev) => (prev ? { ...prev, settings: committed } : prev));
+      } else if (action === "smtp") {
+        const smtpBody = body as AdminActions["smtp"];
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                smtp: {
+                  host: smtpBody.host,
+                  port: smtpBody.port,
+                  from: smtpBody.from,
+                  user: smtpBody.user ?? null,
+                  passwordConfigured:
+                    Boolean(smtpBody.password) || prev.smtp.passwordConfigured,
+                },
+              }
+            : prev,
+        );
       }
-      handleSetDirty(false);
+      options?.onCommitted?.();
       const reloaded = await loadSnapshot({
         mode: "post-save",
         expectedUserId: startedUserId,
@@ -601,6 +624,7 @@ export default function AdminPage({
         data={allowed ? data : undefined}
         pending={allowed ? pending : 0}
         busy={busy}
+        isDirty={dirty}
         collapsed={collapsed}
         mobileOpen={mobileOpen}
         onCollapse={() => setCollapsed(true)}
@@ -608,15 +632,17 @@ export default function AdminPage({
         onNavigate={navigate}
         onExitAdmin={exitAdmin}
         onGuardAction={guardAction}
+        onUpdatePreferences={onUpdatePreferences}
       />
       <AppMain>
         <AppHeader
           title={t(`admin.${section}`)}
           count={count}
+          showMobileDescription={section === "overview"}
           description={
             <>
-              {t("admin.title")}
-              {current?.role === "auditor" && ` · ${t("admin.readOnly")}`}
+              {current?.role === "auditor" && `${t("admin.readOnly")} · `}
+              {t(`admin.${section}Description`)}
             </>
           }
           sidebarCollapsedDesktop={collapsed}
@@ -749,7 +775,7 @@ export default function AdminPage({
                 role="alert"
                 className="mx-auto my-8 max-w-md rounded-xl p-6 text-center shadow-[var(--shadow-sm)]"
               >
-                <div className="mx-auto mb-3 grid size-11 place-items-center rounded-full bg-destructive-soft text-destructive">
+                <div className="mx-auto mb-3 grid size-11 place-items-center rounded-full bg-destructive-soft text-danger-text">
                   <AlertTriangle className="size-5" aria-hidden="true" />
                 </div>
                 <h2 className="text-base font-semibold text-foreground">
@@ -871,7 +897,7 @@ function AdminDeniedCard({ onExitAdmin }: { onExitAdmin: () => void }) {
       role="alert"
       className="mx-auto my-8 max-w-md rounded-xl p-6 text-center shadow-[var(--shadow-sm)]"
     >
-      <div className="mx-auto mb-3 grid size-11 place-items-center rounded-full bg-destructive-soft text-destructive">
+      <div className="mx-auto mb-3 grid size-11 place-items-center rounded-full bg-destructive-soft text-danger-text">
         <ShieldAlert className="size-5" aria-hidden="true" />
       </div>
       <h2 className="text-base font-semibold text-foreground">{t("admin.deniedTitle")}</h2>
@@ -991,18 +1017,18 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
         onClick={review}
         data-glass-surface={pending > 0 ? "admin-warning-banner" : "admin-banner"}
         className={cn(
-          "flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2",
+          "flex w-full items-center gap-3 rounded-xl border px-4 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2",
           pending > 0
-            ? "border-warning/45 bg-warning/10 text-foreground hover:border-warning/75"
-            : "border-border bg-card/80 text-text-secondary hover:border-input hover:text-foreground",
+            ? "border-warning/45 bg-warning/10 py-3 text-foreground hover:border-warning/75"
+            : "border-border bg-card/70 py-2 text-text-secondary hover:border-input hover:text-foreground",
         )}
       >
         {pending > 0 ? (
           <ClipboardCheck className="size-5 shrink-0 text-warning" aria-hidden="true" />
         ) : (
-          <CheckCircle2 className="size-5 shrink-0 text-success" aria-hidden="true" />
+          <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden="true" />
         )}
-        <span className="font-medium">
+        <span className={cn(pending > 0 ? "font-medium" : "text-xs font-medium")}>
           {pending ? t("admin.reviewCount", { count: pending }) : t("admin.reviewClear")}
         </span>
         <span className={cn("ml-auto text-xs font-medium", pending > 0 ? "text-warning-text" : "text-primary")}>
@@ -1021,11 +1047,19 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
           className="group rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
         >
           <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors group-hover:border-primary/40">
-            <div className="flex items-center justify-between text-xs text-text-secondary">
-              <span>{t("admin.kpiActiveUsers")}</span>
-              <Users className="size-4 text-primary" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-primary">
+                  <Users className="size-3.5" />
+                </span>
+                <span className="font-medium">{t("admin.kpiActiveUsers")}</span>
+              </div>
+              <ArrowUpRight
+                className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
+                aria-hidden="true"
+              />
             </div>
-            <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
+            <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
               {activeUsersCount.toLocaleString()}
             </p>
             <p className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -1045,11 +1079,19 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
           className="group rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
         >
           <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors group-hover:border-primary/40">
-            <div className="flex items-center justify-between text-xs text-text-secondary">
-              <span>{t("admin.kpiActiveTeams")}</span>
-              <Building2 className="size-4 text-primary" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-primary">
+                  <Building2 className="size-3.5" />
+                </span>
+                <span className="font-medium">{t("admin.kpiActiveTeams")}</span>
+              </div>
+              <ArrowUpRight
+                className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
+                aria-hidden="true"
+              />
             </div>
-            <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
+            <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
               {activeTeamsCount.toLocaleString()}
             </p>
             <p className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -1061,12 +1103,19 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
           </Card>
         </button>
 
-        <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)]">
-          <div className="flex items-center justify-between text-xs text-text-secondary">
-            <span>{t("admin.kpiTotalTasks")}</span>
-            <ListChecks className="size-4 text-primary" aria-hidden="true" />
+        <Card
+          data-glass-surface="admin-task-count"
+          className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors hover:border-primary/40"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+            <div className="flex items-center gap-2">
+              <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-lg bg-info-soft text-info-text">
+                <ListChecks className="size-3.5" />
+              </span>
+              <span className="font-medium">{t("admin.kpiTotalTasks")}</span>
+            </div>
           </div>
-          <p className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">
+          <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
             {totalTasks.toLocaleString()}
           </p>
           <p className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -1080,21 +1129,31 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
           className="group rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2"
         >
           <Card className="h-full rounded-xl p-4 shadow-[var(--shadow-sm)] transition-colors group-hover:border-primary/40">
-            <div className="flex items-center justify-between text-xs text-text-secondary">
-              <span>{t("admin.health")}</span>
-              <Activity
-                className={cn(
-                  "size-4",
-                  diagnostics.healthy ? "text-success" : "text-destructive",
-                )}
+            <div className="flex items-center justify-between gap-2 text-xs text-text-secondary">
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "grid size-7 shrink-0 place-items-center rounded-lg",
+                    diagnostics.healthy
+                      ? "bg-success-soft text-success-text"
+                      : "bg-destructive-soft text-danger-text",
+                  )}
+                >
+                  <Activity className="size-3.5" />
+                </span>
+                <span className="font-medium">{t("admin.health")}</span>
+              </div>
+              <ArrowUpRight
+                className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
                 aria-hidden="true"
               />
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
               <span
                 className={cn(
                   "text-xl font-semibold tracking-tight",
-                  diagnostics.healthy ? "text-foreground" : "text-destructive",
+                  diagnostics.healthy ? "text-foreground" : "text-danger-text",
                 )}
               >
                 {t(diagnostics.healthy ? "admin.healthy" : "admin.unhealthy")}
@@ -1120,7 +1179,7 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
             role="radiogroup"
             aria-label={t("admin.trendRangeAria")}
             data-glass-surface="admin-pill-bar"
-            className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted p-1"
+            className="inline-grid grid-cols-3"
           >
             {(["7", "14", "30"] as const).map((days, index, list) => {
               const active = trendRange === days;
@@ -1130,6 +1189,7 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  tabIndex={active ? 0 : -1}
                   onClick={() => setTrendRange(days)}
                   onKeyDown={(event) => {
                     let nextIdx: number | null = null;
@@ -1146,12 +1206,7 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
                         [nextIdx]?.focus();
                     }
                   }}
-                  className={cn(
-                    "inline-flex h-7 items-center justify-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2",
-                    active
-                      ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                      : "text-text-secondary hover:text-foreground",
-                  )}
+                  className="h-7 rounded-md px-2.5 text-xs whitespace-nowrap forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2 max-md:h-11"
                 >
                   {t("admin.trendDays", { days })}
                 </button>
@@ -1301,7 +1356,7 @@ function Overview({ pending, review }: { pending: number; review: () => void }) 
         {isZeroQuota && used === 0 && (
           <p className="text-xs text-text-secondary">{t("admin.storageZeroNote")}</p>
         )}
-        {storageWarning && <p className="text-sm text-destructive">{t("admin.storageWarning")}</p>}
+        {storageWarning && <p className="text-sm text-danger-text">{t("admin.storageWarning")}</p>}
 
         {topStorageTeams.length > 0 && (
           <div className="space-y-2 border-t border-border pt-3">
@@ -1395,7 +1450,7 @@ function Diagnostics({ fetchedAt }: { fetchedAt: string }) {
   const walBytes = system.databaseWalBytes ?? 0;
 
   return (
-    <div className="grid max-w-4xl gap-5 md:grid-cols-2">
+    <div className="mx-auto grid max-w-4xl gap-5 md:grid-cols-2">
       <Card className="space-y-4 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6">
         <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
@@ -1643,97 +1698,99 @@ function ActivityLog({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <SearchField
-          value={query}
-          onChange={(value) => {
-            setQuery(value);
-            setPage(1);
-          }}
-          placeholder={t("admin.searchLogs")}
-          ariaLabel={t("admin.searchLogs")}
-          className="min-w-[200px]"
-        />
-        <Select
-          value={category}
-          onValueChange={(value) => {
-            setCategory(value as typeof category);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger aria-label={t("admin.logCategoryFilter")} className="h-9 w-36 bg-card max-md:h-11">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("admin.all")}</SelectItem>
-            {(["settings", "review", "user", "team", "mail"] as const).map((cat) => (
-              <SelectItem key={cat} value={cat}>
-                {t(`admin.logCategory.${cat}`)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={actor}
-          onValueChange={(value) => {
-            setActor(value);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger aria-label={t("admin.logActorFilter")} className="h-9 w-40 bg-card max-md:h-11">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("admin.all")}</SelectItem>
-            {actors.map((item) => (
-              <SelectItem key={item.id} value={item.id}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {hasFilters && (
-          <Button variant="ghost" size="sm" onClick={resetFilters}>
-            <RotateCcw className="size-3.5" aria-hidden="true" />
-            {t("admin.resetFilters")}
-          </Button>
-        )}
-        <div className="ml-auto flex items-center gap-1.5">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={filtered.length === 0}
-            onClick={handleExportCsv}
+      <FilterToolbar>
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchField
+            value={query}
+            onChange={(value) => {
+              setQuery(value);
+              setPage(1);
+            }}
+            placeholder={t("admin.searchLogs")}
+            ariaLabel={t("admin.searchLogs")}
+            className="min-w-[200px]"
+          />
+          <Select
+            value={category}
+            onValueChange={(value) => {
+              setCategory(value as typeof category);
+              setPage(1);
+            }}
           >
-            <Download className="size-3.5" aria-hidden="true" />
-            {t("admin.exportCsv")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={filtered.length === 0}
-            onClick={handleExportJson}
+            <SelectTrigger aria-label={t("admin.logCategoryFilter")} className="h-9 w-36 bg-card max-md:h-11">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("admin.all")}</SelectItem>
+              {(["settings", "review", "user", "team", "mail"] as const).map((cat) => (
+                <SelectItem key={cat} value={cat}>
+                  {t(`admin.logCategory.${cat}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={actor}
+            onValueChange={(value) => {
+              setActor(value);
+              setPage(1);
+            }}
           >
-            <Download className="size-3.5" aria-hidden="true" />
-            {t("admin.exportJson")}
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
-        <span className="tabular-nums">
-          {t("admin.filteredCount", { filtered: filtered.length, total: logs.length })}
-        </span>
-        {typeof diagnostics.totalLogsCount === "number" &&
-          diagnostics.totalLogsCount > logs.length && (
-            <span className="tabular-nums">
-              {t("admin.logsTruncated", {
-                shown: logs.length,
-                total: diagnostics.totalLogsCount,
-              })}
-            </span>
+            <SelectTrigger aria-label={t("admin.logActorFilter")} className="h-9 w-40 bg-card max-md:h-11">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("admin.all")}</SelectItem>
+              {actors.map((item) => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {hasFilters && (
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
+              <RotateCcw className="size-3.5" aria-hidden="true" />
+              {t("admin.resetFilters")}
+            </Button>
           )}
-      </div>
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={filtered.length === 0}
+              onClick={handleExportCsv}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              {t("admin.exportCsv")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={filtered.length === 0}
+              onClick={handleExportJson}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              {t("admin.exportJson")}
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
+          <span className="tabular-nums">
+            {t("admin.filteredCount", { filtered: filtered.length, total: logs.length })}
+          </span>
+          {typeof diagnostics.totalLogsCount === "number" &&
+            diagnostics.totalLogsCount > logs.length && (
+              <span className="tabular-nums">
+                {t("admin.logsTruncated", {
+                  shown: logs.length,
+                  total: diagnostics.totalLogsCount,
+                })}
+              </span>
+            )}
+        </div>
+      </FilterToolbar>
 
       <Table
         headers={[

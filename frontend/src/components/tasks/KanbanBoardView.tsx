@@ -173,6 +173,7 @@ function KanbanCardContent({
     <div
       onClick={onSelect}
       data-glass-surface="kanban-card"
+      data-task-id={isOverlay ? undefined : task.id}
       data-selected={selected ? "true" : undefined}
       data-drag-overlay={isOverlay ? "true" : undefined}
       className={cn(
@@ -291,7 +292,7 @@ function KanbanCardContent({
             <span
               className={cn(
                 "tabular-nums inline-flex items-center gap-1 text-xs font-medium",
-                overdue ? "text-red-700 dark:text-red-300" : "text-text-secondary",
+                overdue ? "text-danger-text" : "text-text-secondary",
               )}
             >
               <Calendar className="size-3 shrink-0" aria-hidden="true" />
@@ -353,7 +354,7 @@ function KanbanCardContent({
 
           {totalSubtasks > 0 && (
             <span className={cn("inline-flex items-center gap-1 tabular-nums",
-              completedSubtasks === totalSubtasks ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground")}>
+              completedSubtasks === totalSubtasks ? "text-success-text" : "text-muted-foreground")}>
               <ListChecks className="h-3 w-3" />
               {completedSubtasks}/{totalSubtasks}
             </span>
@@ -528,7 +529,7 @@ function KanbanColumn({
         !visibleOnMobile && "max-lg:hidden",
         isOver
           ? "border-primary bg-brand-soft/35"
-          : "border-border bg-sidebar/70",
+          : "border-border bg-muted/65",
       )}
     >
       <div className={cn("mb-3 flex items-center justify-between px-1", canAddTask && "max-lg:-mt-2 max-lg:mb-1")}>
@@ -904,7 +905,7 @@ export function KanbanBoardView({
           <div
             key={col}
             className={cn(
-              "h-80 motion-safe:animate-pulse rounded-2xl border border-border bg-sidebar",
+              "h-80 motion-safe:animate-pulse rounded-2xl border border-border bg-muted/65",
               col > 0 && "max-lg:hidden",
             )}
           />
@@ -923,16 +924,26 @@ export function KanbanBoardView({
       onDragEnd={handleDragEnd}
     >
       {onPatchTask && (
-        <div role="group" aria-label={locale === "zh-CN" ? "看板分组" : "Group board by"}
-          className="mb-3 inline-flex rounded-lg border border-border bg-sidebar p-0.5">
+        <div
+          role="group"
+          aria-label={t("kanban.groupByAria")}
+          data-glass-surface="segmented"
+          data-segmented-count="multi"
+          className="mb-3 inline-flex flex-wrap"
+        >
           {(["status", "assignee", "priority"] as const).map(key => (
             <Button key={key} type="button" size="sm" aria-pressed={key === groupBy}
               disabled={composingStatus !== null && groupBy !== key}
-              variant={key === groupBy ? "secondary" : "ghost"}
-              className="max-lg:min-h-11 max-[360px]:px-2"
+              variant="ghost"
+              className="rounded-md max-lg:min-h-11 max-[360px]:px-2"
               onClick={() => { if (groupBy !== key) { setGroupBy(key); setMobileStatus(""); } }}>
-              {(locale === "zh-CN" ? { status: "按状态", assignee: "按负责人", priority: "按优先级" }
-                : { status: "Status", assignee: "Assignee", priority: "Priority" })[key]}
+              {t(
+                key === "status"
+                  ? "kanban.groupByStatus"
+                  : key === "assignee"
+                    ? "kanban.groupByAssignee"
+                    : "kanban.groupByPriority",
+              )}
             </Button>
           ))}
         </div>
@@ -941,7 +952,9 @@ export function KanbanBoardView({
         <div
           role="group"
           aria-label={t("kanban.columnsAria")}
-          className="mb-3 grid auto-cols-[minmax(6rem,1fr)] grid-flow-col gap-1 overflow-x-auto rounded-xl border border-border bg-sidebar p-1 lg:hidden"
+          data-glass-surface="segmented"
+          data-segmented-count="multi"
+          className="mb-3 grid auto-cols-[minmax(6rem,1fr)] grid-flow-col gap-1 overflow-x-auto lg:hidden"
         >
           {columns.map(({ value, label }) => (
             <button
@@ -949,12 +962,7 @@ export function KanbanBoardView({
               type="button"
               aria-pressed={value === visibleStatus}
               onClick={() => setMobileStatus(value)}
-              className={cn(
-                "flex min-h-11 flex-wrap items-center justify-center gap-x-1 rounded-lg px-1.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                value === visibleStatus
-                  ? "bg-card text-primary shadow-[var(--shadow-sm)]"
-                  : "text-text-secondary hover:bg-accent",
-              )}
+              className="flex min-h-11 flex-wrap items-center justify-center gap-x-1 rounded-md px-1.5 text-xs"
             >
               <span className="max-w-full truncate" title={label}>{label}</span>
               <span className="tabular-nums text-[11px] text-muted-foreground">

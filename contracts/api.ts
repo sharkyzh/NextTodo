@@ -281,9 +281,10 @@ export type UpdateChannel = "master" | "Dev";
 
 export type UpdateCommand =
   | { action: "check" | "enable" | "disable" | "channel"; channel: UpdateChannel }
-  | { action: "install"; channel: UpdateChannel; commit: string };
+  | { action: "install"; channel: UpdateChannel; commit: string; sha256: string };
 
-export type UpdateResult = "success" | "checkFailed" | "buildFailed" | "deployFailed" | "interrupted" | "notForward";
+export type UpdateResult = "success" | "checkFailed" | "buildFailed" | "downloadFailed" | "verifyFailed"
+  | "deployFailed" | "interrupted" | "notForward";
 
 export interface AdminUpdatesStatus {
   currentVersion: string;
@@ -291,7 +292,9 @@ export interface AdminUpdatesStatus {
   queued: boolean;
   state: {
     channel: UpdateChannel;
-    phase: UpdateResult | "idle" | "checking" | "building" | "deploying" | "current"
+    source: string | null;
+    release: { publishedAt: number; size: number; sha256: string; notes: string } | null;
+    phase: UpdateResult | "idle" | "checking" | "downloading" | "verifying" | "deploying" | "current" | "noRelease"
       | "available" | "changed" | "unknown" | "expired";
     current: string | null;
     latest: string | null;

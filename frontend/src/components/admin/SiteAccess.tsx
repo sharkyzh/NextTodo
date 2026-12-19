@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { Megaphone } from "lucide-react";
 import type { AuthResponse } from "@contracts/api";
 import { useI18n } from "@/lib/i18n";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -62,9 +63,16 @@ export function SiteNotice({ userId }: { userId: string }) {
   return (
     <>
       {announcement && (
-        <p role="status" className="max-h-28 shrink-0 overflow-auto bg-accent px-4 py-2 text-sm whitespace-pre-wrap wrap-anywhere">
-          {announcement}
-        </p>
+        <div
+          role="status"
+          data-glass-surface="site-notice"
+          className="flex max-h-28 shrink-0 items-start gap-2.5 overflow-auto border-b border-primary/20 bg-brand-soft/80 px-4 py-2 text-sm text-foreground sm:px-6"
+        >
+          <Megaphone className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+          <p className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere leading-snug">
+            {announcement}
+          </p>
+        </div>
       )}
       {popup && open && (
         <Dialog open onOpenChange={dismiss}>

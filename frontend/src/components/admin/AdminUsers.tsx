@@ -4,6 +4,7 @@ import { Building2, ChevronRight, Info, RotateCcw } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -19,6 +20,7 @@ import {
   Confirm,
   Details,
   DetailSheet,
+  FilterToolbar,
   LimitField,
   PaginationBar,
   Panel,
@@ -113,21 +115,22 @@ export function Applications() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <FilterToolbar className="flex flex-wrap items-center justify-between gap-3 space-y-0">
         <div
           role="radiogroup"
           aria-label={t("admin.reviewTab")}
-          data-glass-surface="admin-pill-bar"
-          className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted p-1"
+          className="underline-tabs max-w-full border-b border-border"
         >
           {(["pending", "active", "rejected"] as const).map((status, index, list) => {
             const active = filter === status;
+            const count = tabBuckets[status].length;
             return (
               <button
                 key={status}
                 type="button"
                 role="radio"
                 aria-checked={active}
+                tabIndex={active ? 0 : -1}
                 onClick={() => {
                   setFilter(status);
                   setSelected([]);
@@ -148,35 +151,29 @@ export function Applications() {
                       [nextIdx]?.focus();
                   }
                 }}
-                className={cn(
-                  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2 max-md:h-9",
-                  active
-                    ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                    : "text-text-secondary hover:text-foreground",
-                )}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 px-1 whitespace-nowrap forced-colors:focus-visible:outline-2 min-[360px]:px-2 sm:px-3"
               >
                 <span>{t(status === "active" ? "admin.approved" : `admin.${status}`)}</span>
-                <Badge
-                  variant={status === "pending" && tabBuckets[status].length > 0 ? "brand" : "secondary"}
-                  className="px-1.5 py-0 text-[10px] tabular-nums"
-                >
-                  {tabBuckets[status].length}
-                </Badge>
+                {status === "pending" && count > 0 ? (
+                  <Badge variant="brand" className="px-1.5 py-0 text-[11px] tabular-nums">{count}</Badge>
+                ) : (
+                  <span className="text-[11px] font-normal text-muted-foreground tabular-nums">{count}</span>
+                )}
               </button>
             );
           })}
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+        <div className="flex min-w-0 flex-[1_1_21rem] flex-wrap items-center justify-end gap-2">
           <SearchField
             value={query}
             onChange={setQuery}
-            placeholder={t("admin.searchApplications")}
+            placeholder={t("admin.searchApplicationsHint")}
             ariaLabel={t("admin.searchApplications")}
-            className="min-w-[180px] sm:max-w-xs"
+            className="min-w-[min(100%,9rem)] max-sm:[&_input]:text-xs max-sm:[&_input:placeholder-shown]:pr-1 sm:min-w-[180px] sm:max-w-xs"
           />
           <Select value={source} onValueChange={(value) => setSource(value as typeof source)}>
-            <SelectTrigger aria-label={t("admin.sourceFilter")} className="h-9 w-36 bg-card max-md:h-11">
+            <SelectTrigger aria-label={t("admin.sourceFilter")} className="h-9 w-22 bg-card max-sm:px-1.5 sm:w-36 max-md:h-11">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -199,11 +196,18 @@ export function Applications() {
             </Button>
           )}
         </div>
-      </div>
+      </FilterToolbar>
 
       {editable && rows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <label className="flex items-center gap-2">
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-3 rounded-xl border px-3.5 text-sm transition-colors",
+            marked.length > 0
+              ? "border-primary/30 bg-brand-soft/60 py-2.5"
+              : "border-border bg-card/60 py-2",
+          )}
+        >
+          <label className="flex items-center gap-2 font-medium text-foreground">
             <input
               ref={selectAllRef}
               type="checkbox"
@@ -213,7 +217,12 @@ export function Applications() {
             />
             {t("admin.selectAll")}
           </label>
-          <span className="mr-auto text-text-secondary">
+          <span
+            className={cn(
+              "mr-auto tabular-nums",
+              marked.length > 0 ? "font-medium text-foreground" : "text-text-secondary",
+            )}
+          >
             {t("admin.selected", { count: marked.length })}
           </span>
           <Button
@@ -232,7 +241,7 @@ export function Applications() {
             {t("admin.reject")}
           </Button>
           {marked.length > 100 && (
-            <p role="alert" className="w-full text-destructive">
+            <p role="alert" className="w-full text-danger-text">
               {t("admin.maxReview")}
             </p>
           )}
@@ -526,7 +535,7 @@ export function UsersView({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-2">
+      <FilterToolbar>
         <div className="flex flex-wrap items-center gap-2">
           <SearchField
             value={query}
@@ -594,32 +603,40 @@ export function UsersView({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary">
-          <label className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5">
             <span className="whitespace-nowrap">{t("admin.startDate")}</span>
-            <Input
-              className="h-8 w-36 bg-card text-xs max-md:h-10"
-              type="date"
-              max={end}
-              value={start}
-              onChange={(e) => {
-                setStart(e.target.value);
+            <DatePicker
+              value={start || null}
+              onChange={(next) => {
+                const nextStart = next ?? "";
+                setStart(nextStart);
+                if (nextStart && end && nextStart > end) {
+                  setEnd("");
+                }
                 setPage(1);
               }}
+              placeholder={t("admin.startDate")}
+              ariaLabel={t("admin.startDate")}
+              className="h-8 w-36 bg-card text-xs max-md:h-10"
             />
-          </label>
-          <label className="flex items-center gap-1.5">
+          </div>
+          <div className="flex items-center gap-1.5">
             <span className="whitespace-nowrap">{t("admin.endDate")}</span>
-            <Input
-              className="h-8 w-36 bg-card text-xs max-md:h-10"
-              type="date"
-              min={start}
-              value={end}
-              onChange={(e) => {
-                setEnd(e.target.value);
+            <DatePicker
+              value={end || null}
+              onChange={(next) => {
+                const nextEnd = next ?? "";
+                setEnd(nextEnd);
+                if (nextEnd && start && nextEnd < start) {
+                  setStart("");
+                }
                 setPage(1);
               }}
+              placeholder={t("admin.endDate")}
+              ariaLabel={t("admin.endDate")}
+              className="h-8 w-36 bg-card text-xs max-md:h-10"
             />
-          </label>
+          </div>
           {hasFilters && (
             <Button variant="ghost" size="sm" onClick={resetFilters}>
               <RotateCcw className="size-3.5" aria-hidden="true" />
@@ -630,21 +647,16 @@ export function UsersView({
             {t("admin.filteredCount", { filtered: filtered.length, total: users.length })}
           </span>
         </div>
-      </div>
+      </FilterToolbar>
 
       <Table
         headers={[
           t("admin.users"),
           t("admin.status"),
           t("admin.role"),
-          t("admin.owned"),
-          t("admin.usage"),
+          { label: t("admin.owned"), align: "right" },
+          { label: t("admin.usage"), align: "right" },
           t("admin.registered"),
-          {
-            label: t("admin.action"),
-            cellClassName: "text-right",
-            mobileFullWidth: true,
-          },
         ]}
         empty={
           hasFilters ? (
@@ -677,15 +689,6 @@ export function UsersView({
             (ownedCounts.get(item.id) ?? 0) + " / " + limit(item.createLimit ?? settings.createLimit),
             size(item.bytes),
             date(item.createdAt),
-            <Button
-              key={`${item.id}-view`}
-              variant="outline"
-              size="sm"
-              className="whitespace-nowrap"
-              onClick={() => onSelect(item.id)}
-            >
-              {t("admin.view")}
-            </Button>,
           ],
         }))}
       />
@@ -755,7 +758,7 @@ function UserDetails({ user }: { user: AdminUser }) {
             onClick={() => navigate("teams", team.id)}
             className={cn(
               "inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring",
-              team.disabled && "border-destructive/30 text-destructive",
+              team.disabled && "border-destructive/30 bg-danger-badge-bg text-danger-text",
             )}
           >
             <Building2 className="size-3 shrink-0" aria-hidden="true" />
@@ -769,11 +772,32 @@ function UserDetails({ user }: { user: AdminUser }) {
 
   return (
     <>
+      <div
+        data-detail-hero="user"
+        className="flex items-center gap-3.5 rounded-xl border border-border bg-muted/45 p-4"
+      >
+        <Avatar
+          name={user.displayName}
+          color={user.avatarColor || "var(--primary)"}
+          className={user.avatarColor ? undefined : "text-primary-foreground"}
+          size="lg"
+          singleInitial
+          aria-hidden="true"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-base font-semibold text-foreground">{user.displayName}</p>
+          <p className="break-all text-xs text-text-secondary">{email}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <UserStatus status={status} />
+            <Badge variant="outline" className="text-xs font-normal text-text-secondary">
+              {t(`admin.role.${user.role}`)}
+            </Badge>
+          </div>
+        </div>
+      </div>
+
       <Details
         items={[
-          [t("auth.email"), email],
-          [t("admin.status"), <UserStatus status={status} />],
-          [t("admin.role"), t(`admin.role.${user.role}`)],
           [t("admin.registered"), date(user.createdAt)],
           [t("admin.lastLogin"), date(user.lastLoginAt)],
           [t("admin.owned"), renderTeamChips(ownedTeams)],

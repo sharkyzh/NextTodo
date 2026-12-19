@@ -142,10 +142,12 @@ function Discussion({ task, members }: DiscussionProps) {
   return (
     <div className="space-y-2 text-sm">
       <div className="flex flex-wrap items-center gap-1">
-        {[zh ? "评论" : "Comments", zh ? "动态" : "Activity"].map((label, index) => (
-          <Button type="button" key={label} size="sm" variant={activity === !!index ? "secondary" : "ghost"}
-            aria-pressed={activity === !!index} onClick={() => setActivity(!!index)}>{label}</Button>
-        ))}
+        <div data-glass-surface="segmented" className="inline-grid grid-cols-2">
+          {[zh ? "评论" : "Comments", zh ? "动态" : "Activity"].map((label, index) => (
+            <Button type="button" key={label} size="sm" variant="ghost" className="rounded-md max-md:h-11"
+              aria-pressed={activity === !!index} onClick={() => setActivity(!!index)}>{label}</Button>
+          ))}
+        </div>
         {mode && <select aria-label={zh ? "评论通知" : "Comment notifications"}
           className="ml-auto h-8 max-w-full rounded-md border bg-background px-1 text-xs"
           value={mode} disabled={sending || loading} onChange={event => changeMode(event.target.value as NotificationMode)}>
@@ -158,7 +160,7 @@ function Discussion({ task, members }: DiscussionProps) {
           <RefreshCw className="size-3.5" />
         </Button>
       </div>
-      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-danger-text">{error}</p>}
       {!activity && (
         <fieldset disabled={sending} className="min-w-0 space-y-2">
           <div className="flex flex-wrap gap-1">

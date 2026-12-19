@@ -4,11 +4,14 @@ import {
   replaceHistoryState,
 } from "@/components/admin/adminRoutes";
 import {
+  memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 import type {
@@ -42,6 +45,11 @@ import { ApiError, apiRequest, getErrorMessage, isAbortError } from "@/api/clien
 import { filterTasks, hasRules } from "@/lib/taskRules";
 import type { ViewStorage } from "@/components/tasks/SavedTaskViewDialog";
 import { WorkspaceTools } from "@/components/tasks/WorkspaceTools";
+import {
+  WorkDashboard,
+  type DashboardTaskSync,
+  type DashboardTaskSyncEntry,
+} from "@/components/tasks/WorkDashboard";
 import { fromDateInputEndOfDay, toDateInputValue } from "@/lib/dates";
 import { formatNotificationContent, useI18n } from "@/lib/i18n";
 import {
@@ -276,6 +284,14 @@ interface WorkspaceShellProps {
   onUserUpdated?: (updatedUser: UserDto) => void;
   onLogout: () => void;
 }
+
+// Keep the mounted header and body together until the destination is ready.
+const PageSection = memo(
+  function PageSection({ children }: { hold: boolean; children: ReactNode }) {
+    return <>{children}</>;
+  },
+  (_, next) => next.hold,
+);
 
 export function WorkspaceShell({
   user,
@@ -543,7 +559,6 @@ export function WorkspaceShell({
   const [tags, setTags] = useState<TagDto[]>([]);
   const [members, setMembers] = useState<WorkspaceMemberDto[]>([]);
   const [tasks, setTasks] = useState<TaskDto[]>([]);
-  const visibleTasks = filterTasks(tasks, filters.advanced, user.id);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tasksError, setTasksError] = useState<string | null>(null);
 
@@ -551,6 +566,1167 @@ export function WorkspaceShell({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [detachedSelectedTask, setDetachedSelectedTask] =
     useState<TaskDto | null>(null);
+  const [dashboardRefreshSeq, setDashboardRefreshSeq] = useState(0);
+  const bumpDashboardRefresh = useCallback(
+    () => setDashboardRefreshSeq((v) => v + 1),
+    [],
+  );
+  const selectionSeqRef = useRef(0);
+  const taskInFlightSeqsRef = useRef<
+    Map<string, Map<number, "full" | "subtask">>
+  >(new Map());
+  const taskConfirmedSeqRef = useRef<Map<string, number>>(new Map());
+  const taskConfirmedSettledAtRef = useRef<Map<string, number>>(new Map());
+  const taskVersionRef = useRef<Map<string, number>>(new Map());
+  const taskDeletedSeqRef = useRef<Map<string, number>>(new Map());
+  const taskDeletedClockRef = useRef<
+    Map<string, { settledAt: number; readOrder: number }>
+  >(new Map());
+  const subtaskConfirmedSeqRef = useRef<Map<string, number>>(new Map());
+  const subtaskConfirmedSettledAtRef = useRef<Map<string, number>>(new Map());
+  const subtaskCreatedSettledAtRef = useRef<Map<string, number>>(new Map());
+  const subtaskConfirmedFieldsRef = useRef<
+    Map<string, { title?: string; isCompleted?: boolean }>
+  >(new Map());
+  const subtaskDeletedSeqRef = useRef<Map<string, number>>(new Map());
+  const subtaskRemoteDeletedRef = useRef<Set<string>>(new Set());
+  const subtaskPendingRemoteDeletesRef = useRef<Set<string>>(new Set());
+  const readOrderRef = useRef(0);
+  const tasksListReadOrderRef = useRef<number | undefined>(undefined);
+  const getNextReadOrder = useCallback(() => ++readOrderRef.current, []);
+  const taskLatestReadRef = useRef<
+    Map<string, { task: TaskDto; readOrder: number }>
+  >(new Map());
+  const subtaskObservedReadOrderRef = useRef<Map<string, number>>(new Map());
+  const subtaskRemoteFieldReadOrderRef = useRef<Map<string, number>>(new Map());
+  const subtaskFieldSupersededOrderRef = useRef<Map<string, number>>(new Map());
+  const taskReorderSupersededOrderRef = useRef<Map<string, number>>(new Map());
+  const taskMutationStartClockRef = useRef<
+    Map<string, { readOrder: number; settledSeq: number }>
+  >(new Map());
+  const subtaskPendingPatchesRef = useRef<
+    Map<string, Map<number, { title?: string; isCompleted?: boolean }>>
+  >(new Map());
+  const subtaskPendingDeletesRef = useRef<Map<string, Set<number>>>(new Map());
+  const taskPendingReordersRef = useRef<Map<string, Map<number, string[]>>>(
+    new Map(),
+  );
+  const taskReorderConfirmedSeqRef = useRef<Map<string, number>>(new Map());
+  const taskReorderConfirmedSettledAtRef = useRef<Map<string, number>>(
+    new Map(),
+  );
+  const taskNeedsListRefreshRef = useRef<Set<string>>(new Set());
+  const taskSubtaskDeltasRef = useRef<
+    Map<
+      string,
+      Array<{
+        confirmedOrder: number;
+        apply: (subtasks: TaskDto["subtasks"]) => TaskDto["subtasks"];
+      }>
+    >
+  >(new Map());
+  const detachedRefreshReqIdRef = useRef<Map<string, number>>(new Map());
+  const taskBaselineRef = useRef<
+    Map<string, { task: TaskDto | null; settledEntry?: DashboardTaskSyncEntry }>
+  >(new Map());
+  const settledSeqRef = useRef(0);
+  const getSettledSeq = useCallback(() => settledSeqRef.current, []);
+  const [taskSync, setTaskSync] = useState<DashboardTaskSync>(() => ({
+    updated: new Map(),
+    deleted: new Map(),
+    settledSeq: 0,
+  }));
+  const taskSyncRef = useRef<DashboardTaskSync>(taskSync);
+  taskSyncRef.current = taskSync;
+
+  const bumpTaskVersion = useCallback((taskId: string) => {
+    taskVersionRef.current.set(
+      taskId,
+      (taskVersionRef.current.get(taskId) ?? 0) + 1,
+    );
+  }, []);
+
+  const recordAuthoritativeReadObservation = useCallback(
+    (task: TaskDto, fetchReadOrder: number) => {
+      const prevTaskRead = taskLatestReadRef.current.get(task.id);
+      if (prevTaskRead && fetchReadOrder > prevTaskRead.readOrder) {
+        const nextIds = new Set(task.subtasks.map((s) => s.id));
+        for (const prevSub of prevTaskRead.task.subtasks) {
+          if (nextIds.has(prevSub.id)) continue;
+          const subKey = `${task.id}:${prevSub.id}`;
+          const hasPendingPatch =
+            (subtaskPendingPatchesRef.current.get(subKey)?.size ?? 0) > 0;
+          const observedAfter =
+            (subtaskObservedReadOrderRef.current.get(subKey) ?? 0) >
+            fetchReadOrder;
+          if (!hasPendingPatch && !observedAfter) {
+            subtaskRemoteDeletedRef.current.add(subKey);
+            subtaskPendingRemoteDeletesRef.current.delete(subKey);
+            subtaskConfirmedFieldsRef.current.delete(subKey);
+          }
+        }
+      }
+      if (!prevTaskRead || fetchReadOrder >= prevTaskRead.readOrder) {
+        taskLatestReadRef.current.set(task.id, {
+          task: reconcileTaskWithCurrentUser(task, userRef.current),
+          readOrder: fetchReadOrder,
+        });
+      }
+      for (const sub of task.subtasks) {
+        const subKey = `${task.id}:${sub.id}`;
+        const prevSubRead = subtaskObservedReadOrderRef.current.get(subKey) ?? 0;
+        if (fetchReadOrder > prevSubRead) {
+          subtaskObservedReadOrderRef.current.set(subKey, fetchReadOrder);
+        }
+      }
+    },
+    [],
+  );
+
+  const isStaleAgainstTaskDeletion = useCallback(
+    (
+      taskId: string,
+      opts?: { fetchedAtSettledSeq?: number; fetchReadOrder?: number },
+    ) => {
+      const delSync = taskSyncRef.current.deleted.get(taskId);
+      if (
+        delSync &&
+        (delSync.settledAt === null ||
+          opts?.fetchedAtSettledSeq === undefined ||
+          delSync.settledAt > opts.fetchedAtSettledSeq)
+      ) {
+        return true;
+      }
+      const delClock = taskDeletedClockRef.current.get(taskId);
+      if (!delClock) return false;
+      if (
+        opts?.fetchedAtSettledSeq !== undefined &&
+        delClock.settledAt > opts.fetchedAtSettledSeq
+      ) {
+        return true;
+      }
+      if (
+        opts?.fetchReadOrder !== undefined &&
+        delClock.readOrder > opts.fetchReadOrder
+      ) {
+        return true;
+      }
+      if (
+        opts?.fetchedAtSettledSeq === undefined &&
+        opts?.fetchReadOrder === undefined
+      ) {
+        return true;
+      }
+      return false;
+    },
+    [],
+  );
+
+  const reconcileFetchedDashboardItems = useCallback(
+    (fetchedItems: TaskDto[], fetchReadOrder?: number): TaskDto[] => {
+      if (fetchReadOrder === undefined) return fetchedItems;
+      let changed = false;
+      const next: TaskDto[] = [];
+      for (const item of fetchedItems) {
+        if (isStaleAgainstTaskDeletion(item.id, { fetchReadOrder })) {
+          changed = true;
+          continue;
+        }
+        const latest = taskLatestReadRef.current.get(item.id);
+        if (latest && fetchReadOrder < latest.readOrder) {
+          changed = true;
+          next.push(reconcileTaskWithCurrentUser(latest.task, userRef.current));
+        } else {
+          next.push(item);
+        }
+      }
+      return changed ? next : fetchedItems;
+    },
+    [isStaleAgainstTaskDeletion],
+  );
+
+  const mergePendingSubtaskDeltas = useCallback(
+    (task: TaskDto, startedOrder: number): TaskDto => {
+      const deltas = taskSubtaskDeltasRef.current.get(task.id);
+      const filteredSubtasks = task.subtasks.filter((sub) => {
+        const subKey = `${task.id}:${sub.id}`;
+        return (
+          !subtaskDeletedSeqRef.current.has(subKey) &&
+          !subtaskRemoteDeletedRef.current.has(subKey)
+        );
+      });
+      let subtasks = filteredSubtasks;
+      let changed = filteredSubtasks.length !== task.subtasks.length;
+      if (deltas && deltas.length > 0) {
+        for (const delta of deltas) {
+          if (delta.confirmedOrder > startedOrder) {
+            subtasks = delta.apply(subtasks);
+            changed = true;
+          }
+        }
+      }
+      return changed ? { ...task, subtasks } : task;
+    },
+    [],
+  );
+
+  const applyPendingSubtaskOptimism = useCallback(
+    (taskId: string, list: TaskDto["subtasks"]) => {
+      let changed = false;
+      const next: TaskDto["subtasks"] = [];
+      for (const item of list) {
+        const subKey = `${taskId}:${item.id}`;
+        if (
+          subtaskDeletedSeqRef.current.has(subKey) ||
+          subtaskRemoteDeletedRef.current.has(subKey)
+        ) {
+          changed = true;
+          continue;
+        }
+        const deletedSeq = subtaskDeletedSeqRef.current.get(subKey) ?? 0;
+        const baseConfirmedSeq = subtaskConfirmedSeqRef.current.get(subKey) ?? 0;
+        const titleConfirmedSeq = Math.max(
+          deletedSeq,
+          baseConfirmedSeq,
+          subtaskConfirmedSeqRef.current.get(`${subKey}:title`) ?? 0,
+        );
+        const completedConfirmedSeq = Math.max(
+          deletedSeq,
+          baseConfirmedSeq,
+          subtaskConfirmedSeqRef.current.get(`${subKey}:isCompleted`) ?? 0,
+        );
+        const minDeleteSeq = Math.max(
+          deletedSeq,
+          baseConfirmedSeq,
+          titleConfirmedSeq,
+          completedConfirmedSeq,
+        );
+        const pendingDeletes = subtaskPendingDeletesRef.current.get(subKey);
+        let deletedOptimistically = false;
+        if (pendingDeletes) {
+          for (const delSeq of pendingDeletes) {
+            if (delSeq > minDeleteSeq) {
+              deletedOptimistically = true;
+              break;
+            }
+          }
+        }
+        if (deletedOptimistically) {
+          changed = true;
+          continue;
+        }
+        const pendingPatches = subtaskPendingPatchesRef.current.get(subKey);
+        if (pendingPatches && pendingPatches.size > 0) {
+          const sortedPatches = Array.from(pendingPatches.entries()).sort(
+            (a, b) => a[0] - b[0],
+          );
+          let patchedItem = item;
+          let itemChanged = false;
+          for (const [patchSeq, patch] of sortedPatches) {
+            if (patch.title !== undefined && patchSeq > titleConfirmedSeq) {
+              patchedItem = { ...patchedItem, title: patch.title };
+              itemChanged = true;
+            }
+            if (
+              patch.isCompleted !== undefined &&
+              patchSeq > completedConfirmedSeq
+            ) {
+              patchedItem = { ...patchedItem, isCompleted: patch.isCompleted };
+              itemChanged = true;
+            }
+          }
+          if (itemChanged) {
+            next.push(patchedItem);
+            changed = true;
+            continue;
+          }
+        }
+        next.push(item);
+      }
+      const pendingReorders = taskPendingReordersRef.current.get(taskId);
+      if (pendingReorders && pendingReorders.size > 0) {
+        const confirmedReorderSeq =
+          taskReorderConfirmedSeqRef.current.get(taskId) ?? 0;
+        let latestReorderSeq = confirmedReorderSeq;
+        let latestOrderedIds: string[] | null = null;
+        for (const [reorderSeq, orderedIds] of pendingReorders) {
+          if (reorderSeq > latestReorderSeq) {
+            latestReorderSeq = reorderSeq;
+            latestOrderedIds = orderedIds;
+          }
+        }
+        if (latestOrderedIds) {
+          const byId = new Map(next.map((s) => [s.id, s]));
+          const reordered: TaskDto["subtasks"] = [];
+          const seen = new Set<string>();
+          for (const id of latestOrderedIds) {
+            const found = byId.get(id);
+            if (found) {
+              seen.add(id);
+              reordered.push({ ...found, position: reordered.length });
+            }
+          }
+          const maxOrderedPos = reordered.length - 1;
+          const usedPositions = new Set(reordered.map((s) => s.position));
+          const unseen: TaskDto["subtasks"] = [];
+          for (const item of next) {
+            if (!seen.has(item.id)) {
+              let nextPos = item.position;
+              if (nextPos <= maxOrderedPos || usedPositions.has(nextPos)) {
+                let maxPos = maxOrderedPos;
+                for (const p of usedPositions) {
+                  if (p > maxPos) maxPos = p;
+                }
+                nextPos = maxPos + 1;
+              }
+              usedPositions.add(nextPos);
+              unseen.push({ ...item, position: nextPos });
+            }
+          }
+          unseen.sort((a, b) => a.position - b.position);
+          return [...reordered, ...unseen];
+        }
+      }
+      return changed ? next : list;
+    },
+    [],
+  );
+
+  const updateTaskSync = useCallback(
+    (updater: (current: DashboardTaskSync) => DashboardTaskSync) => {
+      const next = updater(taskSyncRef.current);
+      if (next === taskSyncRef.current) return;
+      taskSyncRef.current = next;
+      setTaskSync(next);
+    },
+    [],
+  );
+
+  const absorbDiscoveredSubtasksIntoBaseline = useCallback(
+    (
+      taskId: string,
+      sources: Array<TaskDto | null | undefined>,
+      opts?: { authoritativeFetchSettledSeq?: number; fetchReadOrder?: number },
+    ) => {
+      const existingBaseline = taskBaselineRef.current.get(taskId);
+      if (!existingBaseline?.task) return;
+      const fetchSeq = opts?.authoritativeFetchSettledSeq;
+      const fetchReadOrder = opts?.fetchReadOrder;
+      if (
+        fetchSeq !== undefined &&
+        fetchReadOrder !== undefined &&
+        fetchReadOrder <
+          (taskLatestReadRef.current.get(taskId)?.readOrder ?? 0)
+      ) {
+        return;
+      }
+      const inFlight = taskInFlightSeqsRef.current.get(taskId);
+      let hasFullInFlight = false;
+      if (inFlight) {
+        for (const kind of inFlight.values()) {
+          if (kind === "full") {
+            hasFullInFlight = true;
+            break;
+          }
+        }
+      }
+      // A fresh GET can advance the rollback baseline without replacing a pending edit.
+      const canUpdateBaselineParent =
+        fetchSeq !== undefined &&
+        (taskConfirmedSettledAtRef.current.get(taskId) ?? 0) <= fetchSeq;
+      const canUpdateParent = canUpdateBaselineParent && !hasFullInFlight;
+
+      const mergedById = new Map(
+        existingBaseline.task.subtasks.map((s) => [s.id, s]),
+      );
+      let changed = false;
+      let removedRemoteSubtask = false;
+      let parentSource: TaskDto = existingBaseline.task;
+
+      for (const src of sources) {
+        if (!src || src.id !== taskId) continue;
+
+        if (canUpdateBaselineParent) {
+          parentSource = src;
+          changed = true;
+        }
+
+        if (fetchSeq !== undefined) {
+          const srcIds = new Set(src.subtasks.map((s) => s.id));
+          for (const existingId of Array.from(mergedById.keys())) {
+            const subKey = `${taskId}:${existingId}`;
+            if (srcIds.has(existingId)) {
+              subtaskPendingRemoteDeletesRef.current.delete(subKey);
+              continue;
+            }
+            const createdAfterFetch =
+              (subtaskCreatedSettledAtRef.current.get(subKey) ?? 0) > fetchSeq;
+            const observedAfterFetch =
+              fetchReadOrder !== undefined &&
+              (subtaskObservedReadOrderRef.current.get(subKey) ?? 0) >
+                fetchReadOrder;
+            const hasPendingPatch =
+              (subtaskPendingPatchesRef.current.get(subKey)?.size ?? 0) > 0;
+            const confirmedAfterFetch =
+              (subtaskConfirmedSettledAtRef.current.get(`${subKey}:title`) ?? 0) >
+                fetchSeq ||
+              (subtaskConfirmedSettledAtRef.current.get(
+                `${subKey}:isCompleted`,
+              ) ?? 0) > fetchSeq;
+            if (
+              !createdAfterFetch &&
+              !observedAfterFetch &&
+              !hasPendingPatch &&
+              !confirmedAfterFetch
+            ) {
+              mergedById.delete(existingId);
+              subtaskConfirmedFieldsRef.current.delete(subKey);
+              subtaskPendingRemoteDeletesRef.current.delete(subKey);
+              subtaskRemoteDeletedRef.current.add(subKey);
+              removedRemoteSubtask = true;
+              changed = true;
+            } else if (
+              hasPendingPatch &&
+              !createdAfterFetch &&
+              !observedAfterFetch
+            ) {
+              subtaskPendingRemoteDeletesRef.current.add(subKey);
+            }
+          }
+        }
+
+        const canUpdatePos =
+          fetchSeq !== undefined &&
+          (taskPendingReordersRef.current.get(taskId)?.size ?? 0) === 0 &&
+          (taskReorderConfirmedSettledAtRef.current.get(taskId) ?? 0) <= fetchSeq;
+        if (canUpdatePos) {
+          const prevSup =
+            taskReorderSupersededOrderRef.current.get(taskId) ?? 0;
+          if (mutationSeqRef.current > prevSup) {
+            taskReorderSupersededOrderRef.current.set(
+              taskId,
+              mutationSeqRef.current,
+            );
+          }
+          if (fetchReadOrder !== undefined) {
+            const prevOrd =
+              subtaskRemoteFieldReadOrderRef.current.get(`${taskId}:reorder`) ??
+              0;
+            if (fetchReadOrder > prevOrd) {
+              subtaskRemoteFieldReadOrderRef.current.set(
+                `${taskId}:reorder`,
+                fetchReadOrder,
+              );
+            }
+          }
+        }
+
+        for (const sub of src.subtasks) {
+          const subKey = `${taskId}:${sub.id}`;
+          if (
+            subtaskDeletedSeqRef.current.has(subKey) ||
+            subtaskRemoteDeletedRef.current.has(subKey)
+          ) {
+            continue;
+          }
+          if (fetchSeq !== undefined && fetchReadOrder !== undefined) {
+            const prevSubRead =
+              subtaskObservedReadOrderRef.current.get(subKey) ?? 0;
+            if (fetchReadOrder > prevSubRead) {
+              subtaskObservedReadOrderRef.current.set(subKey, fetchReadOrder);
+            }
+          }
+          const existing = mergedById.get(sub.id);
+          if (!existing) {
+            if (fetchSeq !== undefined && fetchReadOrder !== undefined) {
+              const prevTitleOrd =
+                subtaskRemoteFieldReadOrderRef.current.get(`${subKey}:title`) ??
+                0;
+              if (fetchReadOrder > prevTitleOrd) {
+                subtaskRemoteFieldReadOrderRef.current.set(
+                  `${subKey}:title`,
+                  fetchReadOrder,
+                );
+              }
+              const prevCompletedOrd =
+                subtaskRemoteFieldReadOrderRef.current.get(
+                  `${subKey}:isCompleted`,
+                ) ?? 0;
+              if (fetchReadOrder > prevCompletedOrd) {
+                subtaskRemoteFieldReadOrderRef.current.set(
+                  `${subKey}:isCompleted`,
+                  fetchReadOrder,
+                );
+              }
+            }
+            mergedById.set(sub.id, sub);
+            changed = true;
+            continue;
+          }
+          if (fetchSeq !== undefined) {
+            const hasPendingDelete =
+              (subtaskPendingDeletesRef.current.get(subKey)?.size ?? 0) > 0;
+            if (hasPendingDelete) continue;
+            let hasPendingTitle = false;
+            let hasPendingCompleted = false;
+            const pendingPatches = subtaskPendingPatchesRef.current.get(subKey);
+            if (pendingPatches) {
+              for (const patch of pendingPatches.values()) {
+                if (patch.title !== undefined) hasPendingTitle = true;
+                if (patch.isCompleted !== undefined) hasPendingCompleted = true;
+              }
+            }
+            const canUpdateTitle =
+              !hasPendingTitle &&
+              (subtaskConfirmedSettledAtRef.current.get(`${subKey}:title`) ??
+                0) <= fetchSeq;
+            const canUpdateCompleted =
+              !hasPendingCompleted &&
+              (subtaskConfirmedSettledAtRef.current.get(
+                `${subKey}:isCompleted`,
+              ) ?? 0) <= fetchSeq;
+            if (canUpdateTitle) {
+              const prevSup =
+                subtaskFieldSupersededOrderRef.current.get(`${subKey}:title`) ??
+                0;
+              if (mutationSeqRef.current > prevSup) {
+                subtaskFieldSupersededOrderRef.current.set(
+                  `${subKey}:title`,
+                  mutationSeqRef.current,
+                );
+              }
+              if (fetchReadOrder !== undefined) {
+                const prevOrd =
+                  subtaskRemoteFieldReadOrderRef.current.get(
+                    `${subKey}:title`,
+                  ) ?? 0;
+                if (fetchReadOrder > prevOrd) {
+                  subtaskRemoteFieldReadOrderRef.current.set(
+                    `${subKey}:title`,
+                    fetchReadOrder,
+                  );
+                }
+              }
+            }
+            if (canUpdateCompleted) {
+              const prevSup =
+                subtaskFieldSupersededOrderRef.current.get(
+                  `${subKey}:isCompleted`,
+                ) ?? 0;
+              if (mutationSeqRef.current > prevSup) {
+                subtaskFieldSupersededOrderRef.current.set(
+                  `${subKey}:isCompleted`,
+                  mutationSeqRef.current,
+                );
+              }
+              if (fetchReadOrder !== undefined) {
+                const prevOrd =
+                  subtaskRemoteFieldReadOrderRef.current.get(
+                    `${subKey}:isCompleted`,
+                  ) ?? 0;
+                if (fetchReadOrder > prevOrd) {
+                  subtaskRemoteFieldReadOrderRef.current.set(
+                    `${subKey}:isCompleted`,
+                    fetchReadOrder,
+                  );
+                }
+              }
+            }
+            const nextTitle = canUpdateTitle ? sub.title : existing.title;
+            const nextCompleted = canUpdateCompleted
+              ? sub.isCompleted
+              : existing.isCompleted;
+            const nextPosition = canUpdatePos
+              ? sub.position
+              : existing.position;
+            if (
+              nextTitle !== existing.title ||
+              nextCompleted !== existing.isCompleted ||
+              nextPosition !== existing.position
+            ) {
+              mergedById.set(sub.id, {
+                ...existing,
+                title: nextTitle,
+                isCompleted: nextCompleted,
+                position: nextPosition,
+              });
+              const prevConfirmedFields =
+                subtaskConfirmedFieldsRef.current.get(subKey);
+              if (prevConfirmedFields) {
+                subtaskConfirmedFieldsRef.current.set(subKey, {
+                  ...prevConfirmedFields,
+                  ...(canUpdateTitle ? { title: nextTitle } : {}),
+                  ...(canUpdateCompleted ? { isCompleted: nextCompleted } : {}),
+                });
+              }
+              changed = true;
+            }
+          }
+        }
+      }
+      if (removedRemoteSubtask) {
+        bumpTaskVersion(taskId);
+      }
+      if (!changed) return;
+      const mergedSubtasks = Array.from(mergedById.values()).sort(
+        (a, b) => a.position - b.position,
+      );
+      const nextTask = reconcileTaskWithCurrentUser(
+        { ...parentSource, subtasks: mergedSubtasks },
+        userRef.current,
+      );
+      taskBaselineRef.current.set(taskId, {
+        task: nextTask,
+        settledEntry: existingBaseline.settledEntry
+          ? { ...existingBaseline.settledEntry, task: nextTask }
+          : undefined,
+      });
+      if (fetchSeq !== undefined && !taskSyncRef.current.deleted.has(taskId)) {
+        const liveSubtasks = applyPendingSubtaskOptimism(taskId, mergedSubtasks);
+        const liveOverlay = taskSyncRef.current.updated.get(taskId);
+        if (liveOverlay && liveOverlay.settledAt === null) {
+          const updatedLive = reconcileTaskWithCurrentUser(
+            {
+              ...(canUpdateParent ? parentSource : liveOverlay.task),
+              subtasks: liveSubtasks,
+            },
+            userRef.current,
+          );
+          updateTaskSync((current) => {
+            const entry = current.updated.get(taskId);
+            if (!entry || entry.settledAt !== null) return current;
+            const updated = new Map(current.updated);
+            updated.set(taskId, { ...entry, task: updatedLive });
+            return { ...current, updated };
+          });
+        }
+        if (detachedSelectedTaskRef.current?.id === taskId) {
+          setDetachedSelectedTask((prev) =>
+            prev && prev.id === taskId
+              ? reconcileTaskWithCurrentUser(
+                  {
+                    ...(canUpdateParent ? parentSource : prev),
+                    subtasks: liveSubtasks,
+                  },
+                  userRef.current,
+                )
+              : prev,
+          );
+        }
+        if (tasksRef.current.some((t) => t.id === taskId)) {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === taskId
+                ? reconcileTaskWithCurrentUser(
+                    {
+                      ...(canUpdateParent ? parentSource : t),
+                      subtasks: liveSubtasks,
+                    },
+                    userRef.current,
+                  )
+                : t,
+            ),
+          );
+        }
+      }
+    },
+    [applyPendingSubtaskOptimism, bumpTaskVersion, updateTaskSync],
+  );
+
+  const beginTaskMutation = useCallback(
+    (
+      taskId: string,
+      seq: number,
+      baselineTask: TaskDto | null,
+      kind: "full" | "subtask" = "full",
+    ) => {
+      const inFlight =
+        taskInFlightSeqsRef.current.get(taskId) ??
+        new Map<number, "full" | "subtask">();
+      if (inFlight.size === 0) {
+        const currentOverlay = taskSyncRef.current.updated.get(taskId);
+        const settledEntry =
+          currentOverlay && currentOverlay.settledAt !== null
+            ? currentOverlay
+            : undefined;
+        taskBaselineRef.current.set(taskId, {
+          task: settledEntry?.task ?? baselineTask,
+          settledEntry,
+        });
+      } else {
+        absorbDiscoveredSubtasksIntoBaseline(taskId, [
+          baselineTask,
+          detachedSelectedTaskRef.current,
+          tasksRef.current.find((t) => t.id === taskId),
+        ]);
+      }
+      if (kind === "full") {
+        taskMutationStartClockRef.current.set(`${taskId}:${seq}`, {
+          readOrder: readOrderRef.current,
+          settledSeq: settledSeqRef.current,
+        });
+      }
+      inFlight.set(seq, kind);
+      taskInFlightSeqsRef.current.set(taskId, inFlight);
+    },
+    [absorbDiscoveredSubtasksIntoBaseline],
+  );
+
+  const completeTaskMutationSuccess = useCallback(
+    (taskId: string, seq: number, confirmedTask?: TaskDto) => {
+      const inFlight = taskInFlightSeqsRef.current.get(taskId);
+      inFlight?.delete(seq);
+      const remainingInFlight = inFlight?.size ?? 0;
+
+      const prevBaseline = taskBaselineRef.current.get(taskId);
+      const mutKey = `${taskId}:${seq}`;
+      const parentStartClock = taskMutationStartClockRef.current.get(mutKey) ?? {
+        readOrder: 0,
+        settledSeq: 0,
+      };
+      taskMutationStartClockRef.current.delete(mutKey);
+      const parentStartReadOrder = parentStartClock.readOrder;
+      const parentStartSettledSeq = parentStartClock.settledSeq;
+
+      const prevConfirmed = taskConfirmedSeqRef.current.get(taskId) ?? 0;
+      const isNewerThanConfirmed = seq > prevConfirmed;
+
+      let reconciledConfirmed = confirmedTask;
+      if (confirmedTask && prevBaseline?.task && isNewerThanConfirmed) {
+        const baseById = new Map(
+          prevBaseline.task.subtasks.map((s) => [s.id, s]),
+        );
+        const confirmedIds = new Set(confirmedTask.subtasks.map((s) => s.id));
+        let changed = false;
+        const nextSubtasks: TaskDto["subtasks"] = [];
+        for (const sub of confirmedTask.subtasks) {
+          const subKey = `${taskId}:${sub.id}`;
+          if (
+            subtaskDeletedSeqRef.current.has(subKey) ||
+            subtaskRemoteDeletedRef.current.has(subKey)
+          ) {
+            changed = true;
+            continue;
+          }
+          const baseSub = baseById.get(sub.id);
+          if (baseSub) {
+            const titleReadOrder =
+              subtaskRemoteFieldReadOrderRef.current.get(`${subKey}:title`) ??
+              0;
+            const completedReadOrder =
+              subtaskRemoteFieldReadOrderRef.current.get(
+                `${subKey}:isCompleted`,
+              ) ?? 0;
+            const posReadOrder =
+              subtaskRemoteFieldReadOrderRef.current.get(`${taskId}:reorder`) ??
+              0;
+            const nextTitle =
+              titleReadOrder > parentStartReadOrder ? baseSub.title : sub.title;
+            const nextCompleted =
+              completedReadOrder > parentStartReadOrder
+                ? baseSub.isCompleted
+                : sub.isCompleted;
+            const nextPosition =
+              posReadOrder > parentStartReadOrder
+                ? baseSub.position
+                : sub.position;
+            if (
+              nextTitle !== sub.title ||
+              nextCompleted !== sub.isCompleted ||
+              nextPosition !== sub.position
+            ) {
+              nextSubtasks.push({
+                ...sub,
+                title: nextTitle,
+                isCompleted: nextCompleted,
+                position: nextPosition,
+              });
+              changed = true;
+              continue;
+            }
+          }
+          nextSubtasks.push(sub);
+        }
+        for (const baseSub of prevBaseline.task.subtasks) {
+          if (confirmedIds.has(baseSub.id)) continue;
+          const subKey = `${taskId}:${baseSub.id}`;
+          if (
+            subtaskDeletedSeqRef.current.has(subKey) ||
+            subtaskRemoteDeletedRef.current.has(subKey)
+          ) {
+            continue;
+          }
+          const observedOrder =
+            subtaskObservedReadOrderRef.current.get(subKey) ?? 0;
+          const createdSettledAt =
+            subtaskCreatedSettledAtRef.current.get(subKey) ?? 0;
+          if (
+            observedOrder > parentStartReadOrder ||
+            createdSettledAt > parentStartSettledSeq
+          ) {
+            nextSubtasks.push(baseSub);
+            changed = true;
+          } else if (observedOrder > 0 || createdSettledAt > 0) {
+            if ((subtaskPendingPatchesRef.current.get(subKey)?.size ?? 0) === 0) {
+              subtaskRemoteDeletedRef.current.add(subKey);
+              subtaskPendingRemoteDeletesRef.current.delete(subKey);
+              subtaskConfirmedFieldsRef.current.delete(subKey);
+            } else {
+              subtaskPendingRemoteDeletesRef.current.add(subKey);
+            }
+          }
+        }
+        if (changed) {
+          nextSubtasks.sort((a, b) => a.position - b.position);
+          reconciledConfirmed = { ...confirmedTask, subtasks: nextSubtasks };
+        }
+      }
+
+      const mergedConfirmed = reconciledConfirmed
+        ? mergePendingSubtaskDeltas(reconciledConfirmed, seq)
+        : undefined;
+
+      if (remainingInFlight === 0) {
+        taskInFlightSeqsRef.current.delete(taskId);
+        taskBaselineRef.current.delete(taskId);
+        taskSubtaskDeltasRef.current.delete(taskId);
+      }
+
+      let hasNewerFullInFlight = false;
+      if (inFlight) {
+        for (const [pendingSeq, pendingKind] of inFlight) {
+          if (pendingKind === "full" && pendingSeq > seq) {
+            hasNewerFullInFlight = true;
+            break;
+          }
+        }
+      }
+
+      if (isNewerThanConfirmed) {
+        taskConfirmedSeqRef.current.set(taskId, seq);
+        taskConfirmedSettledAtRef.current.set(taskId, settledSeqRef.current + 1);
+        bumpTaskVersion(taskId);
+        if (mergedConfirmed && remainingInFlight > 0) {
+          const reconciled = reconcileTaskWithCurrentUser(
+            mergedConfirmed,
+            userRef.current,
+          );
+          const settledAt = ++settledSeqRef.current;
+          taskBaselineRef.current.set(taskId, {
+            task: reconciled,
+            settledEntry: { task: reconciled, seq, settledAt },
+          });
+        }
+      }
+
+      return {
+        shouldApply: isNewerThanConfirmed && !hasNewerFullInFlight,
+        remainingInFlight,
+        mergedTask: mergedConfirmed,
+        baseline: prevBaseline,
+      };
+    },
+    [bumpTaskVersion, mergePendingSubtaskDeltas],
+  );
+
+  const completeTaskMutationFailure = useCallback(
+    (taskId: string, seq: number, kind: "full" | "subtask" = "full") => {
+      taskMutationStartClockRef.current.delete(`${taskId}:${seq}`);
+      const inFlight = taskInFlightSeqsRef.current.get(taskId);
+      inFlight?.delete(seq);
+      const remainingInFlight = inFlight?.size ?? 0;
+      const baseline = taskBaselineRef.current.get(taskId);
+      let hasFullInFlight = false;
+      let hasNewerFullInFlight = false;
+      if (inFlight) {
+        for (const [pendingSeq, pendingKind] of inFlight) {
+          if (pendingKind === "full") {
+            hasFullInFlight = true;
+            if (pendingSeq > seq) {
+              hasNewerFullInFlight = true;
+            }
+          }
+        }
+      }
+      if (remainingInFlight === 0) {
+        taskInFlightSeqsRef.current.delete(taskId);
+        taskBaselineRef.current.delete(taskId);
+        taskSubtaskDeltasRef.current.delete(taskId);
+      }
+
+      if (kind === "subtask") {
+        return {
+          baseline,
+          shouldRevertToBaseline: true,
+          remainingInFlight,
+          hasFullInFlight,
+        };
+      }
+
+      const confirmedSeq = taskConfirmedSeqRef.current.get(taskId) ?? 0;
+      if (seq < confirmedSeq) {
+        return {
+          baseline,
+          shouldRevertToBaseline: false,
+          remainingInFlight,
+          hasFullInFlight,
+        };
+      }
+
+      return {
+        baseline,
+        shouldRevertToBaseline: !hasNewerFullInFlight,
+        remainingInFlight,
+        hasFullInFlight,
+      };
+    },
+    [],
+  );
+
+  const restoreTaskBaseline = useCallback(
+    (
+      taskId: string,
+      baseline?: { task: TaskDto | null; settledEntry?: DashboardTaskSyncEntry },
+      opts?: { remainingInFlight?: number; preserveLiveParentFields?: boolean },
+    ): TaskDto | null => {
+      if (taskSyncRef.current.deleted.has(taskId)) return null;
+      const currentUser = userRef.current;
+      const remainingInFlight = opts?.remainingInFlight ?? 0;
+      let restoredTask = baseline?.task
+        ? reconcileTaskWithCurrentUser(baseline.task, currentUser)
+        : null;
+      if (restoredTask && opts?.preserveLiveParentFields) {
+        const liveParent =
+          taskSyncRef.current.updated.get(taskId)?.task ??
+          (detachedSelectedTaskRef.current?.id === taskId
+            ? detachedSelectedTaskRef.current
+            : null) ??
+          tasksRef.current.find((t) => t.id === taskId) ??
+          null;
+        if (liveParent) {
+          restoredTask = reconcileTaskWithCurrentUser(
+            { ...liveParent, subtasks: restoredTask.subtasks },
+            currentUser,
+          );
+        }
+      }
+      if (restoredTask && remainingInFlight > 0) {
+        restoredTask = reconcileTaskWithCurrentUser(
+          {
+            ...restoredTask,
+            subtasks: applyPendingSubtaskOptimism(taskId, restoredTask.subtasks),
+          },
+          currentUser,
+        );
+      }
+      updateTaskSync((current) => {
+        const updated = new Map(current.updated);
+        if (remainingInFlight > 0 && restoredTask) {
+          const prevEntry = updated.get(taskId);
+          updated.set(taskId, {
+            task: restoredTask,
+            seq: prevEntry?.seq ?? baseline?.settledEntry?.seq ?? mutationSeqRef.current,
+            settledAt: null,
+            created: prevEntry?.created ?? baseline?.settledEntry?.created,
+          });
+          return { ...current, updated };
+        }
+        if (baseline?.settledEntry) {
+          updated.set(taskId, {
+            ...baseline.settledEntry,
+            task: reconcileTaskWithCurrentUser(
+              baseline.settledEntry.task,
+              currentUser,
+            ),
+          });
+        } else {
+          updated.delete(taskId);
+        }
+        const nextSettledSeq = Math.max(
+          current.settledSeq,
+          settledSeqRef.current,
+          baseline?.settledEntry?.settledAt ?? 0,
+        );
+        return { ...current, updated, settledSeq: nextSettledSeq };
+      });
+      if (restoredTask) {
+        setTasks((prev) =>
+          prev.map((t) => (t.id === taskId ? restoredTask : t)),
+        );
+        setDetachedSelectedTask((prev) =>
+          prev && prev.id === taskId ? restoredTask : prev,
+        );
+      }
+      return restoredTask;
+    },
+    [applyPendingSubtaskOptimism, updateTaskSync],
+  );
+
+  const recordOptimisticTaskUpdate = useCallback(
+    (task: TaskDto, seq: number) => {
+      const reconciled = reconcileTaskWithCurrentUser(task, userRef.current);
+      updateTaskSync((current) => {
+        const updated = new Map(current.updated);
+        const prevEntry = updated.get(reconciled.id);
+        updated.set(reconciled.id, {
+          task: reconciled,
+          seq,
+          settledAt: null,
+          created: prevEntry?.created,
+        });
+        const deleted = current.deleted.has(reconciled.id)
+          ? (() => {
+              const next = new Map(current.deleted);
+              next.delete(reconciled.id);
+              return next;
+            })()
+          : current.deleted;
+        return { ...current, updated, deleted };
+      });
+    },
+    [updateTaskSync],
+  );
+
+  const recordSettledTaskUpdates = useCallback(
+    (items: TaskDto[], opts?: { seq?: number; created?: boolean }) => {
+      if (items.length === 0) return;
+      const settledAt = ++settledSeqRef.current;
+      const settledReadOrder = ++readOrderRef.current;
+      updateTaskSync((current) => {
+        const updated = new Map(current.updated);
+        let nextDeleted: Map<string, { seq: number; settledAt: number | null }> | null = null;
+        for (const item of items) {
+          const reconciled = reconcileTaskWithCurrentUser(item, userRef.current);
+          const prevEntry = updated.get(reconciled.id);
+          updated.set(reconciled.id, {
+            task: reconciled,
+            seq: opts?.seq ?? prevEntry?.seq ?? mutationSeqRef.current,
+            settledAt,
+            readOrder: settledReadOrder,
+            created: opts?.created ?? prevEntry?.created,
+          });
+          taskLatestReadRef.current.set(reconciled.id, {
+            task: reconciled,
+            readOrder: settledReadOrder,
+          });
+          if (current.deleted.has(reconciled.id)) {
+            if (!nextDeleted) nextDeleted = new Map(current.deleted);
+            nextDeleted.delete(reconciled.id);
+          }
+        }
+        return { updated, deleted: nextDeleted ?? current.deleted, settledSeq: settledAt };
+      });
+    },
+    [updateTaskSync],
+  );
+
+  const recordTaskDeletion = useCallback(
+    (taskId: string, seq: number, settled: boolean) => {
+      const settledAt = settled ? ++settledSeqRef.current : null;
+      updateTaskSync((current) => {
+        const deleted = new Map(current.deleted);
+        deleted.set(taskId, { seq, settledAt });
+        const updated = current.updated.has(taskId)
+          ? (() => {
+              const next = new Map(current.updated);
+              next.delete(taskId);
+              return next;
+            })()
+          : current.updated;
+        return {
+          updated,
+          deleted,
+          settledSeq: settledAt ?? current.settledSeq,
+        };
+      });
+    },
+    [updateTaskSync],
+  );
+
+  const clearTaskDeletion = useCallback(
+    (taskId: string, onlyIfSeq?: number) => {
+      updateTaskSync((current) => {
+        const entry = current.deleted.get(taskId);
+        if (!entry) return current;
+        if (onlyIfSeq !== undefined && entry.seq !== onlyIfSeq) return current;
+        const deleted = new Map(current.deleted);
+        deleted.delete(taskId);
+        return { ...current, deleted };
+      });
+    },
+    [updateTaskSync],
+  );
+
+  const pruneSettledTaskSync = useCallback(
+    (
+      fetchedAtSettledSeq: number,
+      fetchedItems?: TaskDto[],
+      fetchReadOrder?: number,
+    ) => {
+      if (fetchedItems) {
+        for (const item of fetchedItems) {
+          if (
+            isStaleAgainstTaskDeletion(item.id, {
+              fetchedAtSettledSeq,
+              fetchReadOrder,
+            })
+          ) {
+            continue;
+          }
+          const isStaleRead =
+            fetchReadOrder !== undefined &&
+            fetchReadOrder <
+              (taskLatestReadRef.current.get(item.id)?.readOrder ?? 0);
+          if (isStaleRead) continue;
+          if (taskBaselineRef.current.has(item.id)) {
+            absorbDiscoveredSubtasksIntoBaseline(item.id, [item], {
+              authoritativeFetchSettledSeq: fetchedAtSettledSeq,
+              fetchReadOrder,
+            });
+          }
+          if (fetchReadOrder !== undefined) {
+            const activeSync = taskSyncRef.current;
+            const upd = activeSync.updated.get(item.id);
+            const observedTask =
+              upd && upd.settledAt !== null && upd.settledAt > fetchedAtSettledSeq
+                ? upd.task
+                : taskBaselineRef.current.get(item.id)?.task ?? item;
+            recordAuthoritativeReadObservation(observedTask, fetchReadOrder);
+          }
+        }
+      }
+      updateTaskSync((current) => {
+        let nextUpdated: Map<string, DashboardTaskSyncEntry> | null = null;
+        let nextDeleted: Map<string, { seq: number; settledAt: number | null }> | null = null;
+        for (const [id, entry] of current.updated) {
+          if (entry.settledAt !== null && entry.settledAt <= fetchedAtSettledSeq) {
+            if (!nextUpdated) nextUpdated = new Map(current.updated);
+            nextUpdated.delete(id);
+          }
+        }
+        for (const [id, entry] of current.deleted) {
+          if (entry.settledAt !== null && entry.settledAt <= fetchedAtSettledSeq) {
+            if (!nextDeleted) nextDeleted = new Map(current.deleted);
+            nextDeleted.delete(id);
+          }
+        }
+        if (!nextUpdated && !nextDeleted) {
+          return current;
+        }
+        return {
+          ...current,
+          updated: nextUpdated ?? current.updated,
+          deleted: nextDeleted ?? current.deleted,
+        };
+      });
+    },
+    [
+      absorbDiscoveredSubtasksIntoBaseline,
+      isStaleAgainstTaskDeletion,
+      recordAuthoritativeReadObservation,
+      updateTaskSync,
+    ],
+  );
 
   // Notifications state
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
@@ -663,17 +1839,27 @@ export function WorkspaceShell({
       ? (projectsById.get(navigation.projectId) ?? null)
       : null;
 
+  const isDashboardView = !isPersonalView && navigation.kind === "dashboard";
+  const isDashboardViewRef = useRef(isDashboardView);
+  isDashboardViewRef.current = isDashboardView;
+
   const selectedTask = useMemo(() => {
     if (!selectedTaskId) return null;
+    if (
+      isDashboardView &&
+      detachedSelectedTask &&
+      detachedSelectedTask.id === selectedTaskId
+    ) {
+      return detachedSelectedTask;
+    }
     const fromList = tasks.find((t) => t.id === selectedTaskId);
     if (fromList) return fromList;
     if (detachedSelectedTask && detachedSelectedTask.id === selectedTaskId) {
       return detachedSelectedTask;
     }
     return null;
-  }, [selectedTaskId, tasks, detachedSelectedTask]);
+  }, [isDashboardView, selectedTaskId, tasks, detachedSelectedTask]);
   const taskDetailsOpen = !settingsPageOpen && selectedTask !== null;
-
   const isArchivedView =
     navigation.kind === "view" && navigation.view === "archived";
   const isCalendarView = navigation.kind === "calendar" || (isPersonalView && personalPresentation === "calendar");
@@ -698,6 +1884,7 @@ export function WorkspaceShell({
   );
 
   const handleSelectNavigation = useCallback((nextNav: NavigationSelection) => {
+    selectionSeqRef.current++;
     setBoardAddRequested(false);
     setCalendarComposerDay(null);
     setPersonalViewId(null);
@@ -749,6 +1936,7 @@ export function WorkspaceShell({
       const nextSection = section ?? "profile";
       const targetHash = getSettingsHash(section);
       if (!current.open) {
+        selectionSeqRef.current++;
         const active =
           typeof document !== "undefined" ? document.activeElement : null;
         const capturedOpener =
@@ -809,6 +1997,7 @@ export function WorkspaceShell({
   const selectPersonalView = (id: string) => {
     const saved = savedViews.find((view) => view.id === id);
     if (!saved && id !== MY_TASKS_VIEW_ID) return;
+    selectionSeqRef.current++;
     showTaskPage();
     setBoardAddRequested(false);
     setCalendarComposerDay(null);
@@ -845,7 +2034,7 @@ export function WorkspaceShell({
     const saved: SavedTaskView = {
       id: editableView?.id ?? crypto.getRandomValues(new Uint32Array(2)).join("-"),
       name,
-      scope: navigation.kind === "calendar" ? ALL_TASKS_SCOPE : navigation,
+      scope: navigation.kind === "calendar" || navigation.kind === "dashboard" ? ALL_TASKS_SCOPE : navigation,
       filters: effectiveDisplayMode === "board" && !isCalendarView ? { ...filters, status: "" } : filters,
       presentation: isCalendarView ? "calendar" : "list",
       includeCompleted,
@@ -982,8 +2171,27 @@ export function WorkspaceShell({
       setDetachedSelectedTask((prev) =>
         prev ? reconcileTaskWithCurrentUser(prev, updatedUser) : prev,
       );
+      for (const [id, entry] of taskLatestReadRef.current) {
+        const reconciled = reconcileTaskWithCurrentUser(entry.task, updatedUser);
+        if (reconciled !== entry.task) {
+          taskLatestReadRef.current.set(id, { ...entry, task: reconciled });
+        }
+      }
+      updateTaskSync((current) => {
+        if (current.updated.size === 0) return current;
+        let changed = false;
+        const updated = new Map(current.updated);
+        for (const [id, entry] of current.updated) {
+          const reconciled = reconcileTaskWithCurrentUser(entry.task, updatedUser);
+          if (reconciled !== entry.task) {
+            changed = true;
+            updated.set(id, { ...entry, task: reconciled });
+          }
+        }
+        return changed ? { ...current, updated } : current;
+      });
     },
-    [],
+    [updateTaskSync],
   );
 
   useEffect(() => {
@@ -1084,6 +2292,45 @@ export function WorkspaceShell({
     setPersonalViewId(null);
     setArchiveSearch("");
     setArchiveSearchTerm("");
+    selectionSeqRef.current++;
+    taskInFlightSeqsRef.current.clear();
+    taskConfirmedSeqRef.current.clear();
+    taskConfirmedSettledAtRef.current.clear();
+    taskVersionRef.current.clear();
+    taskDeletedSeqRef.current.clear();
+    taskDeletedClockRef.current.clear();
+    subtaskConfirmedSeqRef.current.clear();
+    subtaskConfirmedSettledAtRef.current.clear();
+    subtaskCreatedSettledAtRef.current.clear();
+    subtaskConfirmedFieldsRef.current.clear();
+    subtaskDeletedSeqRef.current.clear();
+    subtaskRemoteDeletedRef.current.clear();
+    subtaskPendingRemoteDeletesRef.current.clear();
+    readOrderRef.current = 0;
+    tasksListReadOrderRef.current = undefined;
+    taskLatestReadRef.current.clear();
+    subtaskObservedReadOrderRef.current.clear();
+    subtaskRemoteFieldReadOrderRef.current.clear();
+    subtaskFieldSupersededOrderRef.current.clear();
+    taskReorderSupersededOrderRef.current.clear();
+    taskMutationStartClockRef.current.clear();
+    subtaskPendingPatchesRef.current.clear();
+    subtaskPendingDeletesRef.current.clear();
+    taskPendingReordersRef.current.clear();
+    taskReorderConfirmedSeqRef.current.clear();
+    taskReorderConfirmedSettledAtRef.current.clear();
+    taskNeedsListRefreshRef.current.clear();
+    taskSubtaskDeltasRef.current.clear();
+    detachedRefreshReqIdRef.current.clear();
+    taskBaselineRef.current.clear();
+    settledSeqRef.current = 0;
+    const emptySync: DashboardTaskSync = {
+      updated: new Map(),
+      deleted: new Map(),
+      settledSeq: 0,
+    };
+    taskSyncRef.current = emptySync;
+    setTaskSync(emptySync);
     setSelectedTaskId(null);
     setDetachedSelectedTask(null);
     seenReminderIdsRef.current = new Set();
@@ -1163,7 +2410,7 @@ export function WorkspaceShell({
     }
   }, [workspaceId]);
 
-  const taskQuery = useMemo((): TaskQueryParams => {
+  const taskView = useMemo(() => {
     const isBoard = !isCalendarView && effectiveDisplayMode === "board";
     const query: TaskQueryParams = {
       assigneeId: filters.assigneeId || undefined,
@@ -1183,21 +2430,86 @@ export function WorkspaceShell({
       query.dueFrom = dueFrom;
       query.dueBefore = dueBefore;
     }
-    return query;
-  }, [activeArchiveSearch, calendarMode, dueBefore, dueFrom, effectiveDisplayMode, filters, includeCompleted, isCalendarView, isDoneView, navigation]);
-  const taskQueryRef = useRef(taskQuery);
-  taskQueryRef.current = taskQuery;
-  const [loadedTaskQuery, setLoadedTaskQuery] = useState<TaskQueryParams | null>(null);
+    return { query, navigation, filters, workspaceId, isCalendarView, personalViewId, effectiveDisplayMode };
+  }, [activeArchiveSearch, calendarMode, dueBefore, dueFrom, effectiveDisplayMode, filters, includeCompleted, isCalendarView, isDoneView, navigation, personalViewId, workspaceId]);
+  const taskQuery = taskView.query;
+  const taskViewRef = useRef(taskView);
+  taskViewRef.current = taskView;
+  const [loadedView, setLoadedView] = useState<typeof taskView | null>(null);
+  const loadedTaskQuery = loadedView?.query;
+  const [dashboardReadyFor, setDashboardReadyFor] = useState<string | null>(null);
+  const dashboardReady = dashboardReadyFor === workspaceId;
+  const handleDashboardLoad = useCallback(() => {
+    setDashboardReadyFor(workspaceId);
+    setLoadedView(null);
+  }, [workspaceId]);
+  const pending = isDashboardView
+    ? !dashboardReady
+    : !tasksError && (tasksLoading || loadedTaskQuery !== taskQuery);
+  const canHoldResults = pending && (dashboardReady || loadedView?.workspaceId === workspaceId);
+  const [delayElapsed, setDelayElapsed] = useState(false);
+  useEffect(() => {
+    if (!canHoldResults) {
+      setDelayElapsed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setDelayElapsed(true), 150);
+    return () => window.clearTimeout(timer);
+  }, [canHoldResults]);
+
+  const holdResults = canHoldResults && !delayElapsed;
+  // Same-page list filters keep their controls live, including the archive search input.
+  const holdPage = holdResults && (dashboardReady || isDashboardView || isCalendarView ||
+    loadedView?.isCalendarView || loadedView?.navigation !== navigation ||
+    loadedView.personalViewId !== personalViewId || loadedView.effectiveDisplayMode !== effectiveDisplayMode);
+  const renderDashboard = isDashboardView || (holdPage && dashboardReady);
+  useLayoutEffect(() => {
+    if (!renderDashboard) setDashboardReadyFor(null);
+  }, [renderDashboard]);
+
+  const renderPageSection = (content: ReactNode) => (
+    <div className="contents" inert={holdPage} aria-busy={holdPage}>
+      <PageSection hold={holdPage}>{content}</PageSection>
+    </div>
+  );
+  const displayedView = holdResults && loadedView ? loadedView : taskView;
+  const visibleTasks = loadedTaskQuery === displayedView.query
+    ? filterTasks(tasks, displayedView.filters.advanced, user.id)
+    : [];
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const resultsProps = {
+    ref: resultsRef,
+    inert: holdResults,
+    "aria-busy": pending,
+    hidden: !!tasksError && loadedTaskQuery !== taskQuery,
+  };
+  const createdTaskId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = createdTaskId.current;
+    createdTaskId.current = null;
+    if (!id || pending || !resultsRef.current ||
+      !window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+    for (const row of resultsRef.current.querySelectorAll<HTMLElement>("[data-task-id]")) {
+      if (row.dataset.taskId !== id) continue;
+      row.animate?.([{ opacity: 0, translate: "0 6px" }, { opacity: 1, translate: "0 0" }],
+        { duration: 180, easing: "ease-out" });
+      break;
+    }
+  }, [tasks, pending]);
   const [archivingCompleted, setArchivingCompleted] = useState(false);
   const archiveAllDisabled = tasksLoading || loadedTaskQuery !== taskQuery;
 
   const refreshTasks = useCallback(
     async (opts?: { silent?: boolean }) => {
+      if (isDashboardViewRef.current) return;
       tasksAbortRef.current?.abort();
       const controller = new AbortController();
       tasksAbortRef.current = controller;
       const reqId = ++tasksReqIdRef.current;
-      const query = taskQueryRef.current;
+      const view = taskViewRef.current;
+      const query = view.query;
+      const fetchStartSettledSeq = settledSeqRef.current;
+      const fetchReadOrder = ++readOrderRef.current;
 
       if (!opts?.silent) {
         setTasksLoading(true);
@@ -1211,28 +2523,68 @@ export function WorkspaceShell({
         );
         if (
           !isMountedRef.current ||
-          query !== taskQueryRef.current ||
+          query !== taskViewRef.current.query ||
           reqId !== tasksReqIdRef.current ||
           controller.signal.aborted
         ) {
           return;
         }
-        setTasks(
-          res.items.map((item) =>
-            reconcileTaskWithCurrentUser(item, userRef.current),
-          ),
-        );
-        setLoadedTaskQuery(query);
+        const nextItems: TaskDto[] = [];
+        for (const item of res.items) {
+          if (
+            isStaleAgainstTaskDeletion(item.id, {
+              fetchedAtSettledSeq: fetchStartSettledSeq,
+              fetchReadOrder,
+            })
+          ) {
+            continue;
+          }
+          const latestRead = taskLatestReadRef.current.get(item.id);
+          const isStaleRead = Boolean(
+            latestRead && fetchReadOrder < latestRead.readOrder,
+          );
+          if (!isStaleRead) {
+            if (taskBaselineRef.current.has(item.id)) {
+              absorbDiscoveredSubtasksIntoBaseline(item.id, [item], {
+                authoritativeFetchSettledSeq: fetchStartSettledSeq,
+                fetchReadOrder,
+              });
+            }
+            const syncNow = taskSyncRef.current;
+            const updNow = syncNow.updated.get(item.id);
+            const observedTask =
+              updNow &&
+              updNow.settledAt !== null &&
+              updNow.settledAt > fetchStartSettledSeq
+                ? updNow.task
+                : taskBaselineRef.current.get(item.id)?.task ?? item;
+            recordAuthoritativeReadObservation(observedTask, fetchReadOrder);
+          }
+          const activeSync = taskSyncRef.current;
+          const upd = activeSync.updated.get(item.id);
+          const authoritativeItem =
+            isStaleRead && latestRead ? latestRead.task : item;
+          const resolved =
+            upd && (upd.settledAt === null || upd.settledAt > fetchStartSettledSeq)
+              ? upd.task
+              : authoritativeItem;
+          nextItems.push(reconcileTaskWithCurrentUser(resolved, userRef.current));
+        }
+        tasksListReadOrderRef.current = fetchReadOrder;
+        setTasks(nextItems);
+        setLoadedView(view);
+        pruneSettledTaskSync(fetchStartSettledSeq);
       } catch (err) {
         if (
           !isMountedRef.current ||
-          query !== taskQueryRef.current ||
+          query !== taskViewRef.current.query ||
           reqId !== tasksReqIdRef.current ||
           controller.signal.aborted ||
           isAbortError(err)
         ) {
           return;
         }
+        setLoadedView(previous => previous?.query === query ? previous : null);
         setTasksError(
           getErrorMessage(err, tRef.current("workspace.loadTasksError")),
         );
@@ -1242,7 +2594,13 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId],
+    [
+      workspaceId,
+      absorbDiscoveredSubtasksIntoBaseline,
+      isStaleAgainstTaskDeletion,
+      pruneSettledTaskSync,
+      recordAuthoritativeReadObservation,
+    ],
   );
 
   const pollNotifications = useCallback(async () => {
@@ -1314,12 +2672,16 @@ export function WorkspaceShell({
   }, [refreshMetadata]);
 
   useEffect(() => {
+    if (isDashboardView) {
+      tasksAbortRef.current?.abort();
+      return;
+    }
     mutationSeqRef.current++;
     void refreshTasks();
     return () => {
       tasksAbortRef.current?.abort();
     };
-  }, [refreshTasks, taskQuery]);
+  }, [refreshTasks, taskQuery, isDashboardView]);
 
   useEffect(() => {
     if (isDoneView) void refreshCountsAndProjects();
@@ -1431,7 +2793,7 @@ export function WorkspaceShell({
       openCalendarComposer(calendarDate);
       return;
     }
-    if (isDoneView) {
+    if (isDoneView || isDashboardView) {
       handleSelectNavigation({ kind: "view", view: "inbox" });
     }
     if (effectiveDisplayMode === "board") {
@@ -1445,6 +2807,7 @@ export function WorkspaceShell({
     showTaskPage,
     isArchivedView,
     isDoneView,
+    isDashboardView,
     isCalendarView,
     calendarDate,
     openCalendarComposer,
@@ -1462,7 +2825,8 @@ export function WorkspaceShell({
       commandPaletteOpen ||
       settingsPageOpen ||
       effectiveDisplayMode !== "list" ||
-      isDoneView
+      isDoneView ||
+      isDashboardView
     ) {
       return;
     }
@@ -1475,6 +2839,7 @@ export function WorkspaceShell({
     settingsPageOpen,
     effectiveDisplayMode,
     isDoneView,
+    isDashboardView,
     focusQuickAddInput,
   ]);
 
@@ -1587,7 +2952,7 @@ export function WorkspaceShell({
         return;
       }
 
-      if (key === "v" && !isCalendarView && !isPersonalView) {
+      if (key === "v" && !isCalendarView && !isPersonalView && !isDashboardView) {
         e.preventDefault();
         handleChangeDisplayMode(displayMode === "list" ? "board" : "list");
         return;
@@ -1620,12 +2985,256 @@ export function WorkspaceShell({
     taskDetailsOpen,
     isCalendarView,
     isPersonalView,
+    isDashboardView,
     displayMode,
     focusNewTask,
     handleChangeDisplayMode,
     handleSelectNavigation,
     openCommandPalette,
   ]);
+
+  const updateSelectedListRow = useCallback(
+    (task: TaskDto) => {
+      const previous = tasksRef.current.find((item) => item.id === task.id);
+      if (!previous) return false;
+      setTasks((prev) => prev.map((item) => item.id === task.id ? task : item));
+      if (isDashboardViewRef.current) return false;
+
+      const query = taskViewRef.current.query;
+      const membershipMayChange =
+        previous.projectId !== task.projectId ||
+        previous.status !== task.status ||
+        Boolean(previous.isArchived) !== Boolean(task.isArchived) ||
+        previous.dueAt !== task.dueAt ||
+        (query.assigneeId && previous.assigneeId !== task.assigneeId) ||
+        (query.priority && previous.priority !== task.priority) ||
+        (query.tagId && !task.tags.some((tag) => tag.id === query.tagId)) ||
+        (query.q && (previous.title !== task.title || previous.description !== task.description));
+      if (!membershipMayChange) return false;
+
+      // Let the server re-evaluate the active view while the inspector stays open.
+      void refreshTasks({ silent: true });
+      void refreshCountsAndProjects();
+      return true;
+    },
+    [refreshTasks, refreshCountsAndProjects],
+  );
+
+  const handleSelectListTask = useCallback(
+    (id: string) => {
+      if (
+        isStaleAgainstTaskDeletion(id, {
+          fetchReadOrder: tasksListReadOrderRef.current,
+        })
+      ) {
+        return;
+      }
+      const latestRead = taskLatestReadRef.current.get(id);
+      const listReadOrder = tasksListReadOrderRef.current;
+      let detached: TaskDto | null = null;
+      if (
+        latestRead &&
+        (listReadOrder === undefined || listReadOrder < latestRead.readOrder)
+      ) {
+        const syncedEntry = taskSyncRef.current.updated.get(id);
+        const shouldUseSynced =
+          Boolean(syncedEntry) &&
+          (syncedEntry?.settledAt === null ||
+            syncedEntry?.readOrder === undefined ||
+            syncedEntry.readOrder >= latestRead.readOrder);
+        const baselineTask = taskBaselineRef.current.get(id)?.task;
+        const fresher =
+          shouldUseSynced && syncedEntry
+            ? syncedEntry.task
+            : baselineTask
+              ? {
+                  ...baselineTask,
+                  subtasks: applyPendingSubtaskOptimism(
+                    id,
+                    baselineTask.subtasks,
+                  ),
+                }
+              : latestRead.task;
+        const reconciled = reconcileTaskWithCurrentUser(
+          fresher,
+          userRef.current,
+        );
+        if (updateSelectedListRow(reconciled)) detached = reconciled;
+      }
+      selectionSeqRef.current++;
+      setDetachedSelectedTask(detached);
+      setSelectedTaskId(id);
+    },
+    [applyPendingSubtaskOptimism, isStaleAgainstTaskDeletion, updateSelectedListRow],
+  );
+
+  const handleCloseTaskInspector = useCallback(() => {
+    selectionSeqRef.current++;
+    setSelectedTaskId(null);
+    setDetachedSelectedTask(null);
+  }, []);
+
+  const showTask = useCallback(
+    (
+      task: TaskDto,
+      opts?: { authoritative?: boolean; readOrder?: number },
+    ) => {
+      if (task.workspaceId !== prevWorkspaceIdRef.current) return;
+      if (
+        isStaleAgainstTaskDeletion(task.id, { fetchReadOrder: opts?.readOrder })
+      ) {
+        return;
+      }
+      const latestRead = taskLatestReadRef.current.get(task.id);
+      const isCachedOrStaleIncoming = Boolean(
+        latestRead &&
+          opts?.readOrder !== undefined &&
+          opts.readOrder <= latestRead.readOrder,
+      );
+      const syncedEntry = taskSyncRef.current.updated.get(task.id);
+      const isSettledSuperseded = Boolean(
+        syncedEntry &&
+          syncedEntry.settledAt !== null &&
+          latestRead &&
+          syncedEntry.readOrder !== undefined &&
+          latestRead.readOrder > syncedEntry.readOrder,
+      );
+      const shouldUseSynced =
+        Boolean(syncedEntry) &&
+        !isSettledSuperseded &&
+        (!opts?.authoritative || syncedEntry?.settledAt === null);
+      const baselineTask = !opts?.authoritative
+        ? taskBaselineRef.current.get(task.id)?.task
+        : undefined;
+      const trustedIncoming =
+        isCachedOrStaleIncoming && latestRead ? latestRead.task : task;
+      const candidate =
+        shouldUseSynced && syncedEntry
+          ? syncedEntry.task
+          : baselineTask
+            ? {
+                ...baselineTask,
+                subtasks: applyPendingSubtaskOptimism(
+                  task.id,
+                  baselineTask.subtasks,
+                ),
+              }
+            : trustedIncoming;
+      const reconciled = reconcileTaskWithCurrentUser(candidate, userRef.current);
+      selectionSeqRef.current++;
+      setDetachedSelectedTask(reconciled);
+      updateSelectedListRow(reconciled);
+      setSelectedTaskId(reconciled.id);
+    },
+    [applyPendingSubtaskOptimism, isStaleAgainstTaskDeletion, updateSelectedListRow],
+  );
+
+  const handleSelectCachedTask = useCallback(
+    (task: TaskDto, readOrder?: number) => {
+      showTask(task, { readOrder });
+    },
+    [showTask],
+  );
+
+  const handleSelectListSourceTask = useCallback(
+    (task: TaskDto) => {
+      showTask(task, { readOrder: tasksListReadOrderRef.current });
+    },
+    [showTask],
+  );
+
+  const handleCommandPaletteSearchResults = useCallback(
+    (
+      fetchedAtSettledSeq: number,
+      fetchedItems: TaskDto[],
+      fetchReadOrder?: number,
+    ): TaskDto[] => {
+      const reconciled: TaskDto[] = [];
+      const settledIds: string[] = [];
+      for (const item of fetchedItems) {
+        if (
+          isStaleAgainstTaskDeletion(item.id, {
+            fetchedAtSettledSeq,
+            fetchReadOrder,
+          })
+        ) {
+          continue;
+        }
+        const latestRead = taskLatestReadRef.current.get(item.id);
+        const isStaleRead = Boolean(
+          fetchReadOrder !== undefined &&
+            latestRead &&
+            fetchReadOrder < latestRead.readOrder,
+        );
+        if (!isStaleRead) {
+          if (taskBaselineRef.current.has(item.id)) {
+            absorbDiscoveredSubtasksIntoBaseline(item.id, [item], {
+              authoritativeFetchSettledSeq: fetchedAtSettledSeq,
+              fetchReadOrder,
+            });
+          }
+          const syncNow = taskSyncRef.current;
+          const updNow = syncNow.updated.get(item.id);
+          if (
+            updNow &&
+            updNow.settledAt !== null &&
+            updNow.settledAt <= fetchedAtSettledSeq
+          ) {
+            settledIds.push(item.id);
+          }
+          if (fetchReadOrder !== undefined) {
+            const observedTask =
+              updNow &&
+              updNow.settledAt !== null &&
+              updNow.settledAt > fetchedAtSettledSeq
+                ? updNow.task
+                : taskBaselineRef.current.get(item.id)?.task ?? item;
+            recordAuthoritativeReadObservation(observedTask, fetchReadOrder);
+          }
+        }
+        const activeSync = taskSyncRef.current;
+        const upd = activeSync.updated.get(item.id);
+        const authoritativeItem =
+          isStaleRead && latestRead ? latestRead.task : item;
+        const resolved =
+          upd && (upd.settledAt === null || upd.settledAt > fetchedAtSettledSeq)
+            ? upd.task
+            : authoritativeItem;
+        reconciled.push(reconcileTaskWithCurrentUser(resolved, userRef.current));
+      }
+      if (settledIds.length > 0) {
+        updateTaskSync((current) => {
+          let nextUpdated: Map<string, DashboardTaskSyncEntry> | null = null;
+          for (const id of settledIds) {
+            const entry = current.updated.get(id);
+            if (
+              entry &&
+              entry.settledAt !== null &&
+              entry.settledAt <= fetchedAtSettledSeq
+            ) {
+              if (!nextUpdated) nextUpdated = new Map(current.updated);
+              // Search does not replace the Dashboard's own snapshot. Keep the
+              // newest confirmed card until its full refresh can retire the entry.
+              if (isDashboardViewRef.current) {
+                const latest = taskLatestReadRef.current.get(id);
+                if (latest) nextUpdated.set(id, { ...entry, ...latest });
+              } else {
+                nextUpdated.delete(id);
+              }
+            }
+          }
+          return nextUpdated ? { ...current, updated: nextUpdated } : current;
+        });
+      }
+      return reconciled;
+    },
+    [
+      absorbDiscoveredSubtasksIntoBaseline,
+      isStaleAgainstTaskDeletion,
+      recordAuthoritativeReadObservation,
+      updateTaskSync,
+    ],
+  );
 
   const notifyRecurringSpawn = useCallback(
     (spawned: TaskDto | null) => {
@@ -1644,35 +3253,117 @@ export function WorkspaceShell({
           label: tRef.current("workspace.viewNext"),
           onClick: () => {
             showTaskPage();
-            setDetachedSelectedTask(
-              reconcileTaskWithCurrentUser(spawned, userRef.current),
-            );
-            setSelectedTaskId(spawned.id);
+            showTask(spawned);
           },
         },
       });
     },
-    [pushToast, showTaskPage],
+    [pushToast, showTaskPage, showTask],
   );
 
-  const syncUpdatedTaskLocally = useCallback((updated: TaskDto) => {
-    const reconciled = reconcileTaskWithCurrentUser(updated, userRef.current);
-    setTasks((prev) =>
-      prev.map((t) => (t.id === reconciled.id ? reconciled : t)),
-    );
-    setDetachedSelectedTask((prev) =>
-      prev && prev.id === reconciled.id ? reconciled : prev,
-    );
-  }, []);
+  const syncUpdatedTaskLocally = useCallback(
+    (updated: TaskDto, seq?: number, opts?: { settled?: boolean }) => {
+      const settled = opts?.settled ?? true;
+      const effectiveTask = !settled
+        ? {
+            ...updated,
+            subtasks: applyPendingSubtaskOptimism(updated.id, updated.subtasks),
+          }
+        : updated;
+      const reconciled = reconcileTaskWithCurrentUser(
+        effectiveTask,
+        userRef.current,
+      );
+      setTasks((prev) =>
+        prev.map((t) => (t.id === reconciled.id ? reconciled : t)),
+      );
+      setDetachedSelectedTask((prev) =>
+        prev && prev.id === reconciled.id ? reconciled : prev,
+      );
+      if (settled) {
+        recordSettledTaskUpdates([reconciled], { seq });
+      } else {
+        recordOptimisticTaskUpdate(reconciled, seq ?? mutationSeqRef.current);
+      }
+    },
+    [
+      applyPendingSubtaskOptimism,
+      recordOptimisticTaskUpdate,
+      recordSettledTaskUpdates,
+    ],
+  );
+
+  const flushDeferredTaskRefresh = useCallback(
+    (taskId: string) => {
+      if (!taskNeedsListRefreshRef.current.delete(taskId)) return;
+      bumpDashboardRefresh();
+      void refreshTasks({ silent: true });
+      void refreshCountsAndProjects();
+    },
+    [bumpDashboardRefresh, refreshTasks, refreshCountsAndProjects],
+  );
+
+  const settleRemainingTaskOverlay = useCallback(
+    (
+      taskId: string,
+      baseline?: { task: TaskDto | null; settledEntry?: DashboardTaskSyncEntry },
+    ) => {
+      if (taskSyncRef.current.deleted.has(taskId)) return;
+      const currentOverlay = taskSyncRef.current.updated.get(taskId);
+      if (baseline?.settledEntry) {
+        syncUpdatedTaskLocally(
+          baseline.settledEntry.task,
+          baseline.settledEntry.seq,
+        );
+        bumpDashboardRefresh();
+      } else if (currentOverlay && currentOverlay.settledAt === null) {
+        syncUpdatedTaskLocally(currentOverlay.task, currentOverlay.seq);
+        bumpDashboardRefresh();
+      }
+      flushDeferredTaskRefresh(taskId);
+    },
+    [syncUpdatedTaskLocally, bumpDashboardRefresh, flushDeferredTaskRefresh],
+  );
 
   const refreshDetachedTask = useCallback(
     async (taskId: string) => {
+      const expectedWorkspaceId = workspaceId;
+      const reqId = (detachedRefreshReqIdRef.current.get(taskId) ?? 0) + 1;
+      detachedRefreshReqIdRef.current.set(taskId, reqId);
+      const startedConfirmedSeq = taskConfirmedSeqRef.current.get(taskId) ?? 0;
+      const startedVersion = taskVersionRef.current.get(taskId) ?? 0;
+      const startedSettledSeq = settledSeqRef.current;
+      const fetchReadOrder = ++readOrderRef.current;
       try {
         const fresh = reconcileTaskWithCurrentUser(
-          await api.tasks.get(workspaceId, taskId),
+          await api.tasks.get(expectedWorkspaceId, taskId),
           userRef.current,
         );
-        if (!isMountedRef.current) return;
+        if (
+          !isMountedRef.current ||
+          prevWorkspaceIdRef.current !== expectedWorkspaceId ||
+          detachedRefreshReqIdRef.current.get(taskId) !== reqId
+        ) {
+          return;
+        }
+        if (
+          (taskInFlightSeqsRef.current.get(taskId)?.size ?? 0) > 0 ||
+          (taskConfirmedSeqRef.current.get(taskId) ?? 0) > startedConfirmedSeq ||
+          (taskVersionRef.current.get(taskId) ?? 0) !== startedVersion ||
+          taskSyncRef.current.deleted.has(taskId) ||
+          fetchReadOrder <
+            (taskLatestReadRef.current.get(taskId)?.readOrder ?? 0)
+        ) {
+          return;
+        }
+        const activeEntry = taskSyncRef.current.updated.get(taskId);
+        if (
+          activeEntry &&
+          (activeEntry.settledAt === null || activeEntry.settledAt > startedSettledSeq)
+        ) {
+          return;
+        }
+        recordAuthoritativeReadObservation(fresh, fetchReadOrder);
         setDetachedSelectedTask((prev) =>
           prev && prev.id === taskId ? fresh : prev,
         );
@@ -1681,7 +3372,56 @@ export function WorkspaceShell({
         // ignore if task no longer exists or network failed
       }
     },
-    [workspaceId],
+    [workspaceId, recordAuthoritativeReadObservation],
+  );
+
+  const handleTaskMutationFailureRollback = useCallback(
+    (taskId: string, seq: number, kind: "full" | "subtask" = "full") => {
+      absorbDiscoveredSubtasksIntoBaseline(taskId, [
+        detachedSelectedTaskRef.current,
+        tasksRef.current.find((t) => t.id === taskId),
+      ]);
+      const {
+        baseline,
+        shouldRevertToBaseline,
+        remainingInFlight,
+        hasFullInFlight,
+      } = completeTaskMutationFailure(taskId, seq, kind);
+      if (!shouldRevertToBaseline) {
+        if (remainingInFlight === 0) {
+          settleRemainingTaskOverlay(taskId, baseline);
+        }
+        return;
+      }
+      restoreTaskBaseline(taskId, baseline, {
+        remainingInFlight,
+        preserveLiveParentFields: kind === "subtask" && hasFullInFlight,
+      });
+      if (remainingInFlight > 0 && (!baseline?.task || baseline.settledEntry)) {
+        taskNeedsListRefreshRef.current.add(taskId);
+      }
+      if (remainingInFlight === 0) {
+        const hadDeferredRefresh = taskNeedsListRefreshRef.current.delete(taskId);
+        if (hadDeferredRefresh || !baseline?.task || baseline.settledEntry) {
+          bumpDashboardRefresh();
+          void refreshTasks({ silent: true });
+          void refreshCountsAndProjects();
+          if (detachedSelectedTaskRef.current?.id === taskId) {
+            void refreshDetachedTask(taskId);
+          }
+        }
+      }
+    },
+    [
+      absorbDiscoveredSubtasksIntoBaseline,
+      completeTaskMutationFailure,
+      restoreTaskBaseline,
+      settleRemainingTaskOverlay,
+      bumpDashboardRefresh,
+      refreshTasks,
+      refreshCountsAndProjects,
+      refreshDetachedTask,
+    ],
   );
 
   const rollbackOrRefetch = useCallback(
@@ -1689,47 +3429,95 @@ export function WorkspaceShell({
       mutationSeq: number,
       previousTasks: TaskDto[],
       previousDetached: TaskDto | null,
-      restoreSelection?: { selectedTaskId: string | null },
+      options?: {
+        affectedTaskId?: string;
+        restoreSelection?: {
+          taskId: string;
+          selectionSeq: number;
+          detached: TaskDto | null;
+        };
+      },
     ) => {
       if (!isMountedRef.current) return;
-      if (mutationSeqRef.current === mutationSeq) {
+      const affectedTaskId = options?.affectedTaskId;
+      const restoreSelection = options?.restoreSelection;
+      const isLatestOverall = mutationSeqRef.current === mutationSeq;
+      const isLatestForTask = affectedTaskId
+        ? (taskInFlightSeqsRef.current.get(affectedTaskId)?.size ?? 0) === 0 &&
+          (taskConfirmedSeqRef.current.get(affectedTaskId) ?? 0) <= mutationSeq
+        : isLatestOverall;
+
+      if (isLatestOverall) {
         const currentUser = userRef.current;
         setTasks(
           previousTasks.map((t) =>
             reconcileTaskWithCurrentUser(t, currentUser),
           ),
         );
-        setDetachedSelectedTask(
-          previousDetached
-            ? reconcileTaskWithCurrentUser(previousDetached, currentUser)
-            : null,
-        );
         if (restoreSelection) {
-          setSelectedTaskId(restoreSelection.selectedTaskId);
+          if (
+            selectionSeqRef.current === restoreSelection.selectionSeq &&
+            selectedTaskIdRef.current === null
+          ) {
+            selectionSeqRef.current++;
+            setDetachedSelectedTask(
+              restoreSelection.detached
+                ? reconcileTaskWithCurrentUser(
+                    restoreSelection.detached,
+                    currentUser,
+                  )
+                : null,
+            );
+            setSelectedTaskId(restoreSelection.taskId);
+          }
+        } else {
+          setDetachedSelectedTask((prev) => {
+            if (!prev) return null;
+            if (affectedTaskId && prev.id !== affectedTaskId) return prev;
+            if (previousDetached && prev.id === previousDetached.id) {
+              return reconcileTaskWithCurrentUser(previousDetached, currentUser);
+            }
+            return prev;
+          });
         }
       } else {
-        // Concurrent/newer mutations happened: reconcile cleanly from server instead of clobbering
+        // Concurrent/newer mutations happened: reconcile cleanly from server without clobbering user's selection
         void refreshTasks({ silent: true });
         void refreshCountsAndProjects();
+        bumpDashboardRefresh();
         const currentDetached = detachedSelectedTaskRef.current;
-        if (currentDetached) {
+        if (
+          currentDetached &&
+          (!affectedTaskId || currentDetached.id === affectedTaskId) &&
+          (!affectedTaskId || isLatestForTask)
+        ) {
           void refreshDetachedTask(currentDetached.id);
         }
       }
     },
-    [refreshTasks, refreshCountsAndProjects, refreshDetachedTask],
+    [
+      refreshTasks,
+      refreshCountsAndProjects,
+      bumpDashboardRefresh,
+      refreshDetachedTask,
+    ],
   );
 
   const handleCreateTask = useCallback(
     async (req: CreateTaskRequest) => {
-      mutationSeqRef.current++;
+      const seq = ++mutationSeqRef.current;
       try {
         const created = reconcileTaskWithCurrentUser(
           await api.tasks.create(workspaceId, req),
           userRef.current,
         );
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+        taskConfirmedSeqRef.current.set(created.id, seq);
+        bumpTaskVersion(created.id);
+        createdTaskId.current = created.id;
         setTasks((prev) => [...prev, created]);
+        recordSettledTaskUpdates([created], { seq, created: true });
+        bumpDashboardRefresh();
         void refreshCountsAndProjects();
         void refreshTasks({ silent: true });
       } catch (err) {
@@ -1743,7 +3531,15 @@ export function WorkspaceShell({
         throw err;
       }
     },
-    [workspaceId, refreshCountsAndProjects, refreshTasks, pushToast],
+    [
+      workspaceId,
+      bumpTaskVersion,
+      recordSettledTaskUpdates,
+      bumpDashboardRefresh,
+      refreshCountsAndProjects,
+      refreshTasks,
+      pushToast,
+    ],
   );
 
   const notifyCompletion = useCallback((previous: TaskDto, undo: () => void) => {
@@ -1768,9 +3564,15 @@ export function WorkspaceShell({
       const mutationSeq = ++mutationSeqRef.current;
       const previousTasks = tasksRef.current;
       const previousDetached = detachedSelectedTaskRef.current;
+      const previousOverlay = taskSyncRef.current.updated.get(taskId);
       const previousTask =
+        previousOverlay?.task ??
+        (isDashboardViewRef.current && previousDetached?.id === taskId
+          ? previousDetached
+          : null) ??
         previousTasks.find((task) => task.id === taskId) ??
         (previousDetached?.id === taskId ? previousDetached : null);
+      beginTaskMutation(taskId, mutationSeq, previousTask);
       const playCompletionSound =
         patch.status === "done" && previousTask && previousTask.status !== "done"
           ? prepareTaskCompletionSound(completionSoundEnabledRef)
@@ -1839,24 +3641,47 @@ export function WorkspaceShell({
       setDetachedSelectedTask((prev) =>
         prev && prev.id === taskId ? applyOptimistic(prev) : prev,
       );
+      if (previousTask) {
+        recordOptimisticTaskUpdate(applyOptimistic(previousTask), mutationSeq);
+      }
 
       try {
         const result = await api.tasks.update(workspaceId, taskId, patch);
-        if (!isMountedRef.current) return false;
-        syncUpdatedTaskLocally(result.task);
-        if (result.task.status === "done") playCompletionSound?.();
-        if (result.spawnedRecurringTask) {
-          notifyRecurringSpawn(result.spawnedRecurringTask);
-        } else if (patch.status === "done" && result.task.status === "done" && previousTask && previousTask.status !== "done") {
-          notifyCompletion(previousTask, () => void handlePatchTask(taskId, { status: previousTask.status }));
+        if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return false;
+        const { shouldApply, remainingInFlight, mergedTask, baseline } =
+          completeTaskMutationSuccess(taskId, mutationSeq, result.task);
+        const appliedTask = mergedTask ?? result.task;
+        if (shouldApply) {
+          syncUpdatedTaskLocally(appliedTask, mutationSeq, {
+            settled: remainingInFlight === 0,
+          });
+          if (appliedTask.status === "done") playCompletionSound?.();
+          if (result.spawnedRecurringTask) {
+            notifyRecurringSpawn(result.spawnedRecurringTask);
+          } else if (patch.status === "done" && appliedTask.status === "done" && previousTask && previousTask.status !== "done") {
+            notifyCompletion(previousTask, () => void handlePatchTask(taskId, { status: previousTask.status }));
+          }
+        } else {
+          if (remainingInFlight === 0) {
+            settleRemainingTaskOverlay(taskId, baseline);
+          }
+          if (result.spawnedRecurringTask) {
+            notifyRecurringSpawn(result.spawnedRecurringTask);
+          }
         }
         onSaved?.();
-        void refreshCountsAndProjects();
-        void refreshTasks({ silent: true });
+        if (shouldApply) {
+          if (remainingInFlight === 0) {
+            taskNeedsListRefreshRef.current.delete(taskId);
+          }
+          bumpDashboardRefresh();
+          void refreshCountsAndProjects();
+          void refreshTasks({ silent: true });
+        }
         return true;
       } catch (err) {
-        rollbackOrRefetch(mutationSeq, previousTasks, previousDetached);
-        if (isMountedRef.current) {
+        if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+          handleTaskMutationFailureRollback(taskId, mutationSeq, "full");
           pushToast({
             title: tRef.current("workspace.updateTaskError"),
             description: getErrorMessage(err),
@@ -1870,12 +3695,17 @@ export function WorkspaceShell({
       members,
       tags,
       workspaceId,
+      beginTaskMutation,
+      completeTaskMutationSuccess,
+      handleTaskMutationFailureRollback,
+      recordOptimisticTaskUpdate,
       syncUpdatedTaskLocally,
+      settleRemainingTaskOverlay,
       notifyRecurringSpawn,
       notifyCompletion,
+      bumpDashboardRefresh,
       refreshCountsAndProjects,
       refreshTasks,
-      rollbackOrRefetch,
       pushToast,
     ],
   );
@@ -1932,6 +3762,8 @@ export function WorkspaceShell({
           }
         }
         notifyRecurringSpawn(res.spawnedRecurringTask);
+        recordSettledTaskUpdates(res.items, { seq: mutationSeq });
+        bumpDashboardRefresh();
         void refreshCountsAndProjects();
         void refreshTasks({ silent: true });
       } catch (err) {
@@ -1958,6 +3790,8 @@ export function WorkspaceShell({
       notifyRecurringSpawn,
       notifyCompletion,
       handlePatchTask,
+      recordSettledTaskUpdates,
+      bumpDashboardRefresh,
       refreshCountsAndProjects,
       refreshTasks,
       rollbackOrRefetch,
@@ -1970,19 +3804,53 @@ export function WorkspaceShell({
 
   const handleArchiveTask = useCallback(
     async (taskId: string) => {
-      mutationSeqRef.current++;
+      const seq = ++mutationSeqRef.current;
+      const baselineTask =
+        taskSyncRef.current.updated.get(taskId)?.task ??
+        (detachedSelectedTaskRef.current?.id === taskId
+          ? detachedSelectedTaskRef.current
+          : null) ??
+        tasksRef.current.find((t) => t.id === taskId) ??
+        null;
+      beginTaskMutation(taskId, seq, baselineTask);
       try {
         const updated = await api.tasks.archive(workspaceId, taskId);
         if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
-        syncUpdatedTaskLocally(updated);
-        if (selectedTaskIdRef.current === taskId) {
-          setDetachedSelectedTask(reconcileTaskWithCurrentUser(updated, userRef.current));
+        const { shouldApply, remainingInFlight, mergedTask, baseline } =
+          completeTaskMutationSuccess(taskId, seq, updated);
+        const appliedTask = mergedTask ?? updated;
+        if (shouldApply) {
+          const effectiveTask =
+            remainingInFlight > 0
+              ? {
+                  ...appliedTask,
+                  subtasks: applyPendingSubtaskOptimism(
+                    taskId,
+                    appliedTask.subtasks,
+                  ),
+                }
+              : appliedTask;
+          syncUpdatedTaskLocally(appliedTask, seq, {
+            settled: remainingInFlight === 0,
+          });
+          if (selectedTaskIdRef.current === taskId) {
+            setDetachedSelectedTask(
+              reconcileTaskWithCurrentUser(effectiveTask, userRef.current),
+            );
+          }
+          if (remainingInFlight === 0) {
+            taskNeedsListRefreshRef.current.delete(taskId);
+          }
+          bumpDashboardRefresh();
+          void refreshTasksRef.current({ silent: true });
+          void refreshCountsAndProjects();
+        } else if (remainingInFlight === 0) {
+          settleRemainingTaskOverlay(taskId, baseline);
         }
-        void refreshTasksRef.current({ silent: true });
-        void refreshCountsAndProjects();
         pushToast({ title: tRef.current("workspace.taskArchived"), tone: "success" });
       } catch (err) {
         if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+          handleTaskMutationFailureRollback(taskId, seq, "full");
           pushToast({
             title: tRef.current("workspace.archiveTaskError"),
             description: getErrorMessage(err),
@@ -1991,14 +3859,25 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, syncUpdatedTaskLocally, refreshCountsAndProjects, pushToast],
+    [
+      workspaceId,
+      beginTaskMutation,
+      completeTaskMutationSuccess,
+      handleTaskMutationFailureRollback,
+      applyPendingSubtaskOptimism,
+      syncUpdatedTaskLocally,
+      settleRemainingTaskOverlay,
+      bumpDashboardRefresh,
+      refreshCountsAndProjects,
+      pushToast,
+    ],
   );
 
   const handleArchiveCompleted = async (taskIds: string[]) => {
     if (
       archiveCompletedInFlightRef.current ||
       archiveAllDisabled ||
-      loadedTaskQuery !== taskQueryRef.current ||
+      loadedTaskQuery !== taskViewRef.current.query ||
       prevWorkspaceIdRef.current !== workspaceId
     ) return;
 
@@ -2018,7 +3897,7 @@ export function WorkspaceShell({
 
       if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
 
-      if (taskQueryRef.current.view !== "archived") {
+      if (taskViewRef.current.query.view !== "archived") {
         setTasks((previous) => previous.filter((task) => !archivedTasks.has(task.id)));
       }
       const selectedId = selectedTaskIdRef.current;
@@ -2027,6 +3906,10 @@ export function WorkspaceShell({
         setDetachedSelectedTask(reconcileTaskWithCurrentUser(selectedArchived, userRef.current));
       }
 
+      if (archivedTasks.size > 0) {
+        recordSettledTaskUpdates(Array.from(archivedTasks.values()));
+        bumpDashboardRefresh();
+      }
       void refreshTasksRef.current({ silent: true });
       void refreshCountsAndProjects();
       const count = archivedTasks.size;
@@ -2045,13 +3928,33 @@ export function WorkspaceShell({
 
   const handleSnoozeTask = useCallback(
     async (taskId: string, minutes: number) => {
-      mutationSeqRef.current++;
+      const seq = ++mutationSeqRef.current;
+      const baselineTask =
+        taskSyncRef.current.updated.get(taskId)?.task ??
+        (detachedSelectedTaskRef.current?.id === taskId
+          ? detachedSelectedTaskRef.current
+          : null) ??
+        tasksRef.current.find((t) => t.id === taskId) ??
+        null;
+      beginTaskMutation(taskId, seq, baselineTask);
       try {
         const updated = await api.tasks.snooze(workspaceId, taskId, {
           minutes,
         });
-        if (!isMountedRef.current) return;
-        syncUpdatedTaskLocally(updated);
+        if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+        const { shouldApply, remainingInFlight, mergedTask, baseline } =
+          completeTaskMutationSuccess(taskId, seq, updated);
+        if (shouldApply) {
+          syncUpdatedTaskLocally(mergedTask ?? updated, seq, {
+            settled: remainingInFlight === 0,
+          });
+          bumpDashboardRefresh();
+          if (remainingInFlight === 0) {
+            flushDeferredTaskRefresh(taskId);
+          }
+        } else if (remainingInFlight === 0) {
+          settleRemainingTaskOverlay(taskId, baseline);
+        }
         pushToast({
           title: tRef.current("workspace.snoozeTitle"),
           description:
@@ -2065,6 +3968,9 @@ export function WorkspaceShell({
         void pollNotifications();
       } catch (err) {
         if (isMountedRef.current) {
+          if (prevWorkspaceIdRef.current === workspaceId) {
+            handleTaskMutationFailureRollback(taskId, seq, "full");
+          }
           pushToast({
             title: tRef.current("workspace.snoozeError"),
             description: getErrorMessage(err),
@@ -2073,27 +3979,68 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, syncUpdatedTaskLocally, pushToast, pollNotifications],
+    [
+      workspaceId,
+      beginTaskMutation,
+      completeTaskMutationSuccess,
+      handleTaskMutationFailureRollback,
+      syncUpdatedTaskLocally,
+      settleRemainingTaskOverlay,
+      flushDeferredTaskRefresh,
+      bumpDashboardRefresh,
+      pushToast,
+      pollNotifications,
+    ],
   );
 
   const handleDeleteTask = useCallback(
     async (taskId: string) => {
       const mutationSeq = ++mutationSeqRef.current;
       const previousTasks = tasksRef.current;
+      const previousIndex = previousTasks.findIndex((t) => t.id === taskId);
       const previousDetached = detachedSelectedTaskRef.current;
       const previousSelectedTaskId = selectedTaskIdRef.current;
+      const deleteTaskQuery = taskViewRef.current.query;
+      const wasDashboardAtDelete = isDashboardViewRef.current;
+      const baselineTask =
+        taskSyncRef.current.updated.get(taskId)?.task ??
+        (previousDetached?.id === taskId ? previousDetached : null) ??
+        (previousIndex >= 0 ? previousTasks[previousIndex] : null);
+      beginTaskMutation(taskId, mutationSeq, baselineTask, "full");
+      const wasSelected = previousSelectedTaskId === taskId;
+      const wasDetached = previousDetached?.id === taskId;
 
+      recordTaskDeletion(taskId, mutationSeq, false);
       setTasks((prev) => prev.filter((t) => t.id !== taskId));
-      if (previousSelectedTaskId === taskId) {
+      let selectionSeqAfterDelete = selectionSeqRef.current;
+      if (wasSelected) {
+        selectionSeqAfterDelete = ++selectionSeqRef.current;
         setSelectedTaskId(null);
         setDetachedSelectedTask(null);
-      } else if (previousDetached?.id === taskId) {
+      } else if (wasDetached) {
         setDetachedSelectedTask(null);
       }
 
       try {
         await api.tasks.delete(workspaceId, taskId);
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+        const { shouldApply, remainingInFlight } = completeTaskMutationSuccess(
+          taskId,
+          mutationSeq,
+        );
+        if (shouldApply) {
+          if (remainingInFlight === 0) {
+            taskNeedsListRefreshRef.current.delete(taskId);
+          }
+          taskDeletedSeqRef.current.set(taskId, mutationSeq);
+          taskLatestReadRef.current.delete(taskId);
+          recordTaskDeletion(taskId, mutationSeq, true);
+          taskDeletedClockRef.current.set(taskId, {
+            settledAt: settledSeqRef.current,
+            readOrder: ++readOrderRef.current,
+          });
+          bumpDashboardRefresh();
+        }
         pushToast({
           title: tRef.current("workspace.taskDeleted"), tone: "info",
           action: {
@@ -2103,6 +4050,23 @@ export function WorkspaceShell({
               try {
                 await apiRequest(`/workspaces/${workspaceId}/tasks/${taskId}/restore`, { method: "POST" });
                 if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+                  taskConfirmedSeqRef.current.set(taskId, ++mutationSeqRef.current);
+                  taskDeletedSeqRef.current.delete(taskId);
+                  taskDeletedClockRef.current.delete(taskId);
+                  const prefix = `${taskId}:`;
+                  for (const key of Array.from(subtaskRemoteDeletedRef.current)) {
+                    if (key.startsWith(prefix)) {
+                      subtaskRemoteDeletedRef.current.delete(key);
+                    }
+                  }
+                  for (const key of Array.from(subtaskPendingRemoteDeletesRef.current)) {
+                    if (key.startsWith(prefix)) {
+                      subtaskPendingRemoteDeletesRef.current.delete(key);
+                    }
+                  }
+                  bumpTaskVersion(taskId);
+                  clearTaskDeletion(taskId);
+                  bumpDashboardRefresh();
                   void refreshTasks({ silent: true });
                   void refreshCountsAndProjects();
                 }
@@ -2112,10 +4076,62 @@ export function WorkspaceShell({
         });
         void refreshCountsAndProjects();
       } catch (err) {
-        rollbackOrRefetch(mutationSeq, previousTasks, previousDetached, {
-          selectedTaskId: previousSelectedTaskId,
-        });
-        if (isMountedRef.current) {
+        if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+          clearTaskDeletion(taskId, mutationSeq);
+          const { baseline, shouldRevertToBaseline, remainingInFlight } =
+            completeTaskMutationFailure(taskId, mutationSeq, "full");
+          if (shouldRevertToBaseline) {
+            const restoredTask = restoreTaskBaseline(taskId, baseline, {
+              remainingInFlight,
+            });
+            const sameListContext =
+              !wasDashboardAtDelete &&
+              !isDashboardViewRef.current &&
+              taskViewRef.current.query === deleteTaskQuery;
+            if (sameListContext && previousIndex >= 0 && restoredTask) {
+              setTasks((prev) => {
+                if (prev.some((t) => t.id === taskId)) {
+                  return prev.map((t) => (t.id === taskId ? restoredTask : t));
+                }
+                const next = prev.slice();
+                next.splice(Math.min(previousIndex, next.length), 0, restoredTask);
+                return next;
+              });
+            }
+            if (
+              wasSelected &&
+              selectionSeqRef.current === selectionSeqAfterDelete &&
+              selectedTaskIdRef.current === null
+            ) {
+              selectionSeqRef.current++;
+              setDetachedSelectedTask(
+                wasDetached && restoredTask ? restoredTask : null,
+              );
+              setSelectedTaskId(taskId);
+            }
+            const needsRefresh =
+              !restoredTask ||
+              !sameListContext ||
+              Boolean(baseline?.settledEntry) ||
+              mutationSeqRef.current !== mutationSeq;
+            if (remainingInFlight === 0) {
+              const hadDeferredRefresh = taskNeedsListRefreshRef.current.delete(taskId);
+              if (hadDeferredRefresh || needsRefresh) {
+                bumpDashboardRefresh();
+                void refreshTasks({ silent: true });
+                void refreshCountsAndProjects();
+              }
+            } else if (needsRefresh) {
+              taskNeedsListRefreshRef.current.add(taskId);
+              if (!sameListContext) {
+                bumpDashboardRefresh();
+                void refreshTasks({ silent: true });
+                void refreshCountsAndProjects();
+              }
+            }
+          } else if (remainingInFlight === 0) {
+            settleRemainingTaskOverlay(taskId, baseline);
+          }
           pushToast({
             title: tRef.current("workspace.deleteTaskError"),
             description: getErrorMessage(err),
@@ -2124,7 +4140,21 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, pushToast, refreshCountsAndProjects, refreshTasks, rollbackOrRefetch],
+    [
+      workspaceId,
+      beginTaskMutation,
+      completeTaskMutationSuccess,
+      completeTaskMutationFailure,
+      bumpTaskVersion,
+      restoreTaskBaseline,
+      settleRemainingTaskOverlay,
+      recordTaskDeletion,
+      clearTaskDeletion,
+      bumpDashboardRefresh,
+      pushToast,
+      refreshCountsAndProjects,
+      refreshTasks,
+    ],
   );
 
   // Subtask mutations
@@ -2132,6 +4162,7 @@ export function WorkspaceShell({
     (
       taskId: string,
       updater: (subtasks: TaskDto["subtasks"]) => TaskDto["subtasks"],
+      syncOpts?: { seq: number; settled: boolean },
     ) => {
       setTasks((prev) =>
         prev.map((t) =>
@@ -2143,21 +4174,239 @@ export function WorkspaceShell({
           ? { ...prev, subtasks: updater(prev.subtasks) }
           : prev,
       );
+      if (syncOpts) {
+        const base =
+          taskSyncRef.current.updated.get(taskId)?.task ??
+          (detachedSelectedTaskRef.current?.id === taskId
+            ? detachedSelectedTaskRef.current
+            : null) ??
+          tasksRef.current.find((t) => t.id === taskId) ??
+          null;
+        if (base) {
+          const nextTask = { ...base, subtasks: updater(base.subtasks) };
+          if (syncOpts.settled) {
+            recordSettledTaskUpdates([nextTask], { seq: syncOpts.seq });
+          } else {
+            recordOptimisticTaskUpdate(nextTask, syncOpts.seq);
+          }
+        }
+      } else {
+        const existingOverlay = taskSyncRef.current.updated.get(taskId);
+        if (existingOverlay) {
+          const nextTask = {
+            ...existingOverlay.task,
+            subtasks: updater(existingOverlay.task.subtasks),
+          };
+          updateTaskSync((current) => {
+            const entry = current.updated.get(taskId);
+            if (!entry) return current;
+            const updated = new Map(current.updated);
+            updated.set(taskId, { ...entry, task: nextTask });
+            return { ...current, updated };
+          });
+        }
+      }
     },
-    [],
+    [recordOptimisticTaskUpdate, recordSettledTaskUpdates, updateTaskSync],
+  );
+
+  const dropStaleSubtaskMutation = useCallback(
+    (taskId: string, seq: number) => {
+      const inFlight = taskInFlightSeqsRef.current.get(taskId);
+      inFlight?.delete(seq);
+      if ((inFlight?.size ?? 0) === 0) {
+        const baseline = taskBaselineRef.current.get(taskId);
+        taskInFlightSeqsRef.current.delete(taskId);
+        taskBaselineRef.current.delete(taskId);
+        taskSubtaskDeltasRef.current.delete(taskId);
+        settleRemainingTaskOverlay(taskId, baseline);
+      }
+    },
+    [settleRemainingTaskOverlay],
+  );
+
+  const completeSubtaskMutationSuccess = useCallback(
+    (
+      taskId: string,
+      seq: number,
+      updater: (subtasks: TaskDto["subtasks"]) => TaskDto["subtasks"],
+    ) => {
+      const inFlight = taskInFlightSeqsRef.current.get(taskId);
+      inFlight?.delete(seq);
+      const remainingInFlight = inFlight?.size ?? 0;
+
+      const deletedSeq = taskDeletedSeqRef.current.get(taskId) ?? 0;
+      const deleteEntry = taskSyncRef.current.deleted.get(taskId);
+      const isConfirmedDeleted =
+        seq < deletedSeq || Boolean(deleteEntry && deleteEntry.settledAt !== null);
+      if (isConfirmedDeleted) {
+        if (remainingInFlight === 0) {
+          taskInFlightSeqsRef.current.delete(taskId);
+          taskBaselineRef.current.delete(taskId);
+          taskSubtaskDeltasRef.current.delete(taskId);
+        }
+        return;
+      }
+
+      bumpTaskVersion(taskId);
+      const confirmedOrder = ++mutationSeqRef.current;
+      absorbDiscoveredSubtasksIntoBaseline(taskId, [
+        detachedSelectedTaskRef.current,
+        tasksRef.current.find((t) => t.id === taskId),
+      ]);
+      const baseline = taskBaselineRef.current.get(taskId);
+      const currentUser = userRef.current;
+
+      const baseTask =
+        baseline?.task ??
+        (detachedSelectedTaskRef.current?.id === taskId
+          ? detachedSelectedTaskRef.current
+          : null) ??
+        tasksRef.current.find((t) => t.id === taskId) ??
+        null;
+      const nextConfirmed = baseTask
+        ? reconcileTaskWithCurrentUser(
+            { ...baseTask, subtasks: updater(baseTask.subtasks) },
+            currentUser,
+          )
+        : null;
+
+      // Optimistic (unconfirmed) delete is still in flight: keep parent hidden while updating rollback baseline
+      if (deleteEntry && deleteEntry.settledAt === null) {
+        const deltas = taskSubtaskDeltasRef.current.get(taskId) ?? [];
+        deltas.push({ confirmedOrder, apply: updater });
+        taskSubtaskDeltasRef.current.set(taskId, deltas);
+        if (nextConfirmed) {
+          const settledAt = ++settledSeqRef.current;
+          taskBaselineRef.current.set(taskId, {
+            task: nextConfirmed,
+            settledEntry: { task: nextConfirmed, seq, settledAt },
+          });
+        }
+        if (remainingInFlight === 0) {
+          taskInFlightSeqsRef.current.delete(taskId);
+          taskBaselineRef.current.delete(taskId);
+          taskSubtaskDeltasRef.current.delete(taskId);
+        }
+        return;
+      }
+
+      if (remainingInFlight === 0) {
+        taskInFlightSeqsRef.current.delete(taskId);
+        taskBaselineRef.current.delete(taskId);
+        taskSubtaskDeltasRef.current.delete(taskId);
+        if (nextConfirmed) {
+          syncUpdatedTaskLocally(nextConfirmed, seq);
+        } else {
+          updateTaskSubtasksLocally(taskId, updater, { seq, settled: true });
+        }
+        bumpDashboardRefresh();
+        flushDeferredTaskRefresh(taskId);
+        return;
+      }
+
+      const deltas = taskSubtaskDeltasRef.current.get(taskId) ?? [];
+      deltas.push({ confirmedOrder, apply: updater });
+      taskSubtaskDeltasRef.current.set(taskId, deltas);
+
+      if (nextConfirmed) {
+        const settledAt = ++settledSeqRef.current;
+        taskBaselineRef.current.set(taskId, {
+          task: nextConfirmed,
+          settledEntry: { task: nextConfirmed, seq, settledAt },
+        });
+        const nextDisplaySubtasks = applyPendingSubtaskOptimism(
+          taskId,
+          nextConfirmed.subtasks,
+        );
+        updateTaskSubtasksLocally(taskId, () => nextDisplaySubtasks);
+        const existingOverlay = taskSyncRef.current.updated.get(taskId);
+        if (!existingOverlay || existingOverlay.settledAt !== null) {
+          recordOptimisticTaskUpdate(
+            { ...nextConfirmed, subtasks: nextDisplaySubtasks },
+            seq,
+          );
+        }
+      } else {
+        updateTaskSubtasksLocally(taskId, (list) =>
+          applyPendingSubtaskOptimism(taskId, updater(list)),
+        );
+      }
+    },
+    [
+      bumpTaskVersion,
+      absorbDiscoveredSubtasksIntoBaseline,
+      applyPendingSubtaskOptimism,
+      recordOptimisticTaskUpdate,
+      syncUpdatedTaskLocally,
+      updateTaskSubtasksLocally,
+      bumpDashboardRefresh,
+      flushDeferredTaskRefresh,
+    ],
   );
 
   const handleCreateSubtask = useCallback(
     async (taskId: string, title: string) => {
-      mutationSeqRef.current++;
+      const seq = ++mutationSeqRef.current;
+      const baselineTask =
+        taskSyncRef.current.updated.get(taskId)?.task ??
+        (detachedSelectedTaskRef.current?.id === taskId
+          ? detachedSelectedTaskRef.current
+          : null) ??
+        tasksRef.current.find((t) => t.id === taskId) ??
+        null;
+      beginTaskMutation(taskId, seq, baselineTask, "subtask");
       try {
         const created = await api.subtasks.create(workspaceId, taskId, {
           title,
         });
-        if (!isMountedRef.current) return;
-        updateTaskSubtasksLocally(taskId, (list) => [...list, created]);
+        if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+        const subKey = `${taskId}:${created.id}`;
+        if (
+          subtaskDeletedSeqRef.current.has(subKey) ||
+          subtaskRemoteDeletedRef.current.has(subKey)
+        ) {
+          dropStaleSubtaskMutation(taskId, seq);
+          return;
+        }
+        if ((subtaskObservedReadOrderRef.current.get(subKey) ?? 0) === 0) {
+          subtaskCreatedSettledAtRef.current.set(
+            subKey,
+            settledSeqRef.current + 1,
+          );
+        }
+        completeSubtaskMutationSuccess(taskId, seq, (list) => {
+          if (
+            subtaskDeletedSeqRef.current.has(subKey) ||
+            subtaskRemoteDeletedRef.current.has(subKey)
+          ) {
+            return list;
+          }
+          if (list.some((s) => s.id === created.id)) {
+            return list;
+          }
+          const confirmed = subtaskConfirmedFieldsRef.current.get(subKey);
+          const hasPositionCollision = list.some(
+            (item) => item.position === created.position,
+          );
+          const nextPosition = hasPositionCollision
+            ? list.reduce((max, item) => Math.max(max, item.position), -1) + 1
+            : created.position;
+          const inserted = {
+            ...created,
+            ...(confirmed?.title !== undefined ? { title: confirmed.title } : {}),
+            ...(confirmed?.isCompleted !== undefined
+              ? { isCompleted: confirmed.isCompleted }
+              : {}),
+            position: nextPosition,
+          };
+          return [...list, inserted].sort((a, b) => a.position - b.position);
+        });
       } catch (err) {
         if (isMountedRef.current) {
+          if (prevWorkspaceIdRef.current === workspaceId) {
+            handleTaskMutationFailureRollback(taskId, seq, "subtask");
+          }
           pushToast({
             title: tRef.current("workspace.createSubtaskError"),
             description: getErrorMessage(err),
@@ -2166,7 +4415,14 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, updateTaskSubtasksLocally, pushToast],
+    [
+      workspaceId,
+      beginTaskMutation,
+      dropStaleSubtaskMutation,
+      completeSubtaskMutationSuccess,
+      handleTaskMutationFailureRollback,
+      pushToast,
+    ],
   );
 
   const handleUpdateSubtask = useCallback(
@@ -2176,10 +4432,31 @@ export function WorkspaceShell({
       patch: { title?: string; isCompleted?: boolean },
     ) => {
       const mutationSeq = ++mutationSeqRef.current;
-      const prevTasks = tasksRef.current;
-      const prevDetached = detachedSelectedTaskRef.current;
-      updateTaskSubtasksLocally(taskId, (list) =>
-        list.map((s) => (s.id === subtaskId ? { ...s, ...patch } : s)),
+      const baselineTask =
+        taskSyncRef.current.updated.get(taskId)?.task ??
+        (detachedSelectedTaskRef.current?.id === taskId
+          ? detachedSelectedTaskRef.current
+          : null) ??
+        tasksRef.current.find((t) => t.id === taskId) ??
+        null;
+      beginTaskMutation(taskId, mutationSeq, baselineTask, "subtask");
+      const subKey = `${taskId}:${subtaskId}`;
+      const pendingPatches =
+        subtaskPendingPatchesRef.current.get(subKey) ??
+        new Map<number, { title?: string; isCompleted?: boolean }>();
+      pendingPatches.set(mutationSeq, patch);
+      subtaskPendingPatchesRef.current.set(subKey, pendingPatches);
+      const clearPendingPatch = () => {
+        const map = subtaskPendingPatchesRef.current.get(subKey);
+        map?.delete(mutationSeq);
+        if (map && map.size === 0) {
+          subtaskPendingPatchesRef.current.delete(subKey);
+        }
+      };
+      updateTaskSubtasksLocally(
+        taskId,
+        (list) => list.map((s) => (s.id === subtaskId ? { ...s, ...patch } : s)),
+        { seq: mutationSeq, settled: false },
       );
       try {
         const updated = await api.subtasks.update(
@@ -2188,13 +4465,166 @@ export function WorkspaceShell({
           subtaskId,
           patch,
         );
-        if (!isMountedRef.current) return;
-        updateTaskSubtasksLocally(taskId, (list) =>
-          list.map((s) => (s.id === subtaskId ? updated : s)),
-        );
+        clearPendingPatch();
+        if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+        const hasMorePendingPatches =
+          (subtaskPendingPatchesRef.current.get(subKey)?.size ?? 0) > 0;
+        const observedAbsent =
+          !hasMorePendingPatches &&
+          subtaskPendingRemoteDeletesRef.current.has(subKey);
+        if (
+          subtaskDeletedSeqRef.current.has(subKey) ||
+          subtaskRemoteDeletedRef.current.has(subKey) ||
+          observedAbsent
+        ) {
+          if (observedAbsent) {
+            subtaskRemoteDeletedRef.current.add(subKey);
+            subtaskPendingRemoteDeletesRef.current.delete(subKey);
+            subtaskConfirmedFieldsRef.current.delete(subKey);
+            bumpTaskVersion(taskId);
+            const existingBaseline = taskBaselineRef.current.get(taskId);
+            if (existingBaseline?.task) {
+              const cleanedTask = reconcileTaskWithCurrentUser(
+                {
+                  ...existingBaseline.task,
+                  subtasks: existingBaseline.task.subtasks.filter(
+                    (s) => s.id !== subtaskId,
+                  ),
+                },
+                userRef.current,
+              );
+              const settledAt = ++settledSeqRef.current;
+              taskBaselineRef.current.set(taskId, {
+                task: cleanedTask,
+                settledEntry: {
+                  task: cleanedTask,
+                  seq: mutationSeq,
+                  settledAt,
+                },
+              });
+              const nextDisplaySubtasks = applyPendingSubtaskOptimism(
+                taskId,
+                cleanedTask.subtasks,
+              );
+              updateTaskSubtasksLocally(taskId, () => nextDisplaySubtasks);
+            }
+          }
+          dropStaleSubtaskMutation(taskId, mutationSeq);
+          return;
+        }
+        const applyTitle =
+          patch.title !== undefined &&
+          mutationSeq > (subtaskConfirmedSeqRef.current.get(`${subKey}:title`) ?? 0);
+        const applyCompleted =
+          patch.isCompleted !== undefined &&
+          mutationSeq >
+            (subtaskConfirmedSeqRef.current.get(`${subKey}:isCompleted`) ?? 0);
+        if (!applyTitle && !applyCompleted) {
+          dropStaleSubtaskMutation(taskId, mutationSeq);
+          return;
+        }
+        const confirmedSettledAt = settledSeqRef.current + 1;
+        if (applyTitle) {
+          subtaskConfirmedSeqRef.current.set(`${subKey}:title`, mutationSeq);
+          subtaskConfirmedSettledAtRef.current.set(
+            `${subKey}:title`,
+            confirmedSettledAt,
+          );
+        }
+        if (applyCompleted) {
+          subtaskConfirmedSeqRef.current.set(`${subKey}:isCompleted`, mutationSeq);
+          subtaskConfirmedSettledAtRef.current.set(
+            `${subKey}:isCompleted`,
+            confirmedSettledAt,
+          );
+        }
+        const prevFields = subtaskConfirmedFieldsRef.current.get(subKey);
+        subtaskConfirmedFieldsRef.current.set(subKey, {
+          ...prevFields,
+          ...(applyTitle ? { title: updated.title } : {}),
+          ...(applyCompleted ? { isCompleted: updated.isCompleted } : {}),
+        });
+        completeSubtaskMutationSuccess(taskId, mutationSeq, (list) => {
+          if (
+            subtaskDeletedSeqRef.current.has(subKey) ||
+            subtaskRemoteDeletedRef.current.has(subKey)
+          ) {
+            return list;
+          }
+          const effectiveApplyTitle =
+            applyTitle &&
+            (subtaskFieldSupersededOrderRef.current.get(`${subKey}:title`) ??
+              0) < mutationSeq;
+          const effectiveApplyCompleted =
+            applyCompleted &&
+            (subtaskFieldSupersededOrderRef.current.get(
+              `${subKey}:isCompleted`,
+            ) ?? 0) < mutationSeq;
+          if (!effectiveApplyTitle && !effectiveApplyCompleted) {
+            return list;
+          }
+          if (list.some((s) => s.id === subtaskId)) {
+            return list.map((s) =>
+              s.id === subtaskId
+                ? {
+                    ...s,
+                    ...(effectiveApplyTitle ? { title: updated.title } : {}),
+                    ...(effectiveApplyCompleted
+                      ? { isCompleted: updated.isCompleted }
+                      : {}),
+                  }
+                : s,
+            );
+          }
+          const confirmed = subtaskConfirmedFieldsRef.current.get(subKey);
+          const inserted: TaskDto["subtasks"][number] = {
+            ...updated,
+            ...(confirmed?.title !== undefined ? { title: confirmed.title } : {}),
+            ...(confirmed?.isCompleted !== undefined
+              ? { isCompleted: confirmed.isCompleted }
+              : {}),
+          };
+          return [...list, inserted].sort((a, b) => a.position - b.position);
+        });
       } catch (err) {
-        rollbackOrRefetch(mutationSeq, prevTasks, prevDetached);
-        if (isMountedRef.current) {
+        clearPendingPatch();
+        if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+          const isNotFound =
+            err instanceof ApiError && err.code === "SUBTASK_NOT_FOUND";
+          const hasMorePendingPatches =
+            (subtaskPendingPatchesRef.current.get(subKey)?.size ?? 0) > 0;
+          if (
+            isNotFound ||
+            (!hasMorePendingPatches &&
+              subtaskPendingRemoteDeletesRef.current.has(subKey))
+          ) {
+            subtaskRemoteDeletedRef.current.add(subKey);
+            subtaskPendingRemoteDeletesRef.current.delete(subKey);
+            subtaskConfirmedFieldsRef.current.delete(subKey);
+            bumpTaskVersion(taskId);
+            const existingBaseline = taskBaselineRef.current.get(taskId);
+            if (existingBaseline?.task) {
+              const cleanedTask = reconcileTaskWithCurrentUser(
+                {
+                  ...existingBaseline.task,
+                  subtasks: existingBaseline.task.subtasks.filter(
+                    (s) => s.id !== subtaskId,
+                  ),
+                },
+                userRef.current,
+              );
+              const settledAt = ++settledSeqRef.current;
+              taskBaselineRef.current.set(taskId, {
+                task: cleanedTask,
+                settledEntry: {
+                  task: cleanedTask,
+                  seq: mutationSeq,
+                  settledAt,
+                },
+              });
+            }
+          }
+          handleTaskMutationFailureRollback(taskId, mutationSeq, "subtask");
           pushToast({
             title: tRef.current("workspace.updateSubtaskError"),
             description: getErrorMessage(err),
@@ -2203,32 +4633,126 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, updateTaskSubtasksLocally, rollbackOrRefetch, pushToast],
+    [
+      workspaceId,
+      beginTaskMutation,
+      applyPendingSubtaskOptimism,
+      bumpTaskVersion,
+      dropStaleSubtaskMutation,
+      completeSubtaskMutationSuccess,
+      handleTaskMutationFailureRollback,
+      updateTaskSubtasksLocally,
+      pushToast,
+    ],
   );
 
   const handleReorderSubtasks = useCallback(
     async (taskId: string, orderedSubtaskIds: string[]) => {
       const mutationSeq = ++mutationSeqRef.current;
-      const prevTasks = tasksRef.current;
-      const prevDetached = detachedSelectedTaskRef.current;
-      updateTaskSubtasksLocally(taskId, (list) => {
-        const byId = new Map(list.map((s) => [s.id, s]));
-        return orderedSubtaskIds
-          .map((id, idx) => {
-            const found = byId.get(id);
-            return found ? { ...found, position: idx } : null;
-          })
-          .filter((s): s is NonNullable<typeof s> => s !== null);
-      });
+      const baselineTask =
+        taskSyncRef.current.updated.get(taskId)?.task ??
+        (detachedSelectedTaskRef.current?.id === taskId
+          ? detachedSelectedTaskRef.current
+          : null) ??
+        tasksRef.current.find((t) => t.id === taskId) ??
+        null;
+      beginTaskMutation(taskId, mutationSeq, baselineTask, "subtask");
+      const pendingReorders =
+        taskPendingReordersRef.current.get(taskId) ?? new Map<number, string[]>();
+      pendingReorders.set(mutationSeq, orderedSubtaskIds);
+      taskPendingReordersRef.current.set(taskId, pendingReorders);
+      const clearPendingReorder = () => {
+        const map = taskPendingReordersRef.current.get(taskId);
+        map?.delete(mutationSeq);
+        if (map && map.size === 0) {
+          taskPendingReordersRef.current.delete(taskId);
+        }
+      };
+      updateTaskSubtasksLocally(
+        taskId,
+        (list) => {
+          const byId = new Map(list.map((s) => [s.id, s]));
+          return orderedSubtaskIds
+            .map((id, idx) => {
+              const found = byId.get(id);
+              return found ? { ...found, position: idx } : null;
+            })
+            .filter((s): s is NonNullable<typeof s> => s !== null);
+        },
+        { seq: mutationSeq, settled: false },
+      );
       try {
         const res = await api.subtasks.reorder(workspaceId, taskId, {
           orderedSubtaskIds,
         });
-        if (!isMountedRef.current) return;
-        updateTaskSubtasksLocally(taskId, () => res.items);
+        clearPendingReorder();
+        if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+        if (mutationSeq <= (taskReorderConfirmedSeqRef.current.get(taskId) ?? 0)) {
+          dropStaleSubtaskMutation(taskId, mutationSeq);
+          return;
+        }
+        taskReorderConfirmedSeqRef.current.set(taskId, mutationSeq);
+        taskReorderConfirmedSettledAtRef.current.set(
+          taskId,
+          settledSeqRef.current + 1,
+        );
+        completeSubtaskMutationSuccess(taskId, mutationSeq, (list) => {
+          if (
+            (taskReorderSupersededOrderRef.current.get(taskId) ?? 0) >=
+            mutationSeq
+          ) {
+            return list;
+          }
+          const byId = new Map(list.map((s) => [s.id, s]));
+          const ordered: TaskDto["subtasks"] = [];
+          const seen = new Set<string>();
+          for (const serverItem of res.items) {
+            const subKey = `${taskId}:${serverItem.id}`;
+            if (
+              subtaskDeletedSeqRef.current.has(subKey) ||
+              subtaskRemoteDeletedRef.current.has(subKey)
+            ) {
+              continue;
+            }
+            seen.add(serverItem.id);
+            const existing = byId.get(serverItem.id);
+            ordered.push(
+              existing
+                ? { ...existing, position: ordered.length }
+                : { ...serverItem, position: ordered.length },
+            );
+          }
+          const maxOrderedPos = ordered.length - 1;
+          const usedPositions = new Set(ordered.map((s) => s.position));
+          const unseen: TaskDto["subtasks"] = [];
+          for (const item of list) {
+            if (!seen.has(item.id)) {
+              const subKey = `${taskId}:${item.id}`;
+              if (
+                subtaskDeletedSeqRef.current.has(subKey) ||
+                subtaskRemoteDeletedRef.current.has(subKey)
+              ) {
+                continue;
+              }
+              let nextPos = item.position;
+              if (nextPos <= maxOrderedPos || usedPositions.has(nextPos)) {
+                let maxPos = maxOrderedPos;
+                for (const p of usedPositions) {
+                  if (p > maxPos) maxPos = p;
+                }
+                nextPos = maxPos + 1;
+              }
+              usedPositions.add(nextPos);
+              unseen.push({ ...item, position: nextPos });
+            }
+          }
+          unseen.sort((a, b) => a.position - b.position);
+          return [...ordered, ...unseen];
+        });
       } catch (err) {
-        rollbackOrRefetch(mutationSeq, prevTasks, prevDetached);
-        if (isMountedRef.current) {
+        clearPendingReorder();
+        if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+          handleTaskMutationFailureRollback(taskId, mutationSeq, "subtask");
           pushToast({
             title: tRef.current("workspace.reorderSubtasksError"),
             description: getErrorMessage(err),
@@ -2237,22 +4761,67 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, updateTaskSubtasksLocally, rollbackOrRefetch, pushToast],
+    [
+      workspaceId,
+      beginTaskMutation,
+      dropStaleSubtaskMutation,
+      completeSubtaskMutationSuccess,
+      handleTaskMutationFailureRollback,
+      updateTaskSubtasksLocally,
+      pushToast,
+    ],
   );
 
   const handleDeleteSubtask = useCallback(
     async (taskId: string, subtaskId: string) => {
       const mutationSeq = ++mutationSeqRef.current;
-      const prevTasks = tasksRef.current;
-      const prevDetached = detachedSelectedTaskRef.current;
-      updateTaskSubtasksLocally(taskId, (list) =>
-        list.filter((s) => s.id !== subtaskId),
+      const baselineTask =
+        taskSyncRef.current.updated.get(taskId)?.task ??
+        (detachedSelectedTaskRef.current?.id === taskId
+          ? detachedSelectedTaskRef.current
+          : null) ??
+        tasksRef.current.find((t) => t.id === taskId) ??
+        null;
+      beginTaskMutation(taskId, mutationSeq, baselineTask, "subtask");
+      const subKey = `${taskId}:${subtaskId}`;
+      const pendingDeletes =
+        subtaskPendingDeletesRef.current.get(subKey) ?? new Set<number>();
+      pendingDeletes.add(mutationSeq);
+      subtaskPendingDeletesRef.current.set(subKey, pendingDeletes);
+      const clearPendingDelete = () => {
+        const set = subtaskPendingDeletesRef.current.get(subKey);
+        set?.delete(mutationSeq);
+        if (set && set.size === 0) {
+          subtaskPendingDeletesRef.current.delete(subKey);
+        }
+      };
+      updateTaskSubtasksLocally(
+        taskId,
+        (list) => list.filter((s) => s.id !== subtaskId),
+        { seq: mutationSeq, settled: false },
       );
       try {
         await api.subtasks.delete(workspaceId, taskId, subtaskId);
+        clearPendingDelete();
+        if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
+        subtaskConfirmedSeqRef.current.set(subKey, mutationSeq);
+        subtaskDeletedSeqRef.current.set(subKey, mutationSeq);
+        completeSubtaskMutationSuccess(taskId, mutationSeq, (list) =>
+          list.filter((s) => s.id !== subtaskId),
+        );
       } catch (err) {
-        rollbackOrRefetch(mutationSeq, prevTasks, prevDetached);
-        if (isMountedRef.current) {
+        clearPendingDelete();
+        if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
+          if (err instanceof ApiError && err.code === "SUBTASK_NOT_FOUND") {
+            subtaskRemoteDeletedRef.current.add(subKey);
+            subtaskPendingRemoteDeletesRef.current.delete(subKey);
+            subtaskConfirmedFieldsRef.current.delete(subKey);
+            completeSubtaskMutationSuccess(taskId, mutationSeq, (list) =>
+              list.filter((s) => s.id !== subtaskId),
+            );
+            return;
+          }
+          handleTaskMutationFailureRollback(taskId, mutationSeq, "subtask");
           pushToast({
             title: tRef.current("workspace.deleteSubtaskError"),
             description: getErrorMessage(err),
@@ -2261,7 +4830,14 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, updateTaskSubtasksLocally, rollbackOrRefetch, pushToast],
+    [
+      workspaceId,
+      beginTaskMutation,
+      completeSubtaskMutationSuccess,
+      handleTaskMutationFailureRollback,
+      updateTaskSubtasksLocally,
+      pushToast,
+    ],
   );
 
   // Member role change / removal sync
@@ -2283,13 +4859,29 @@ export function WorkspaceShell({
             ? { ...prev, assigneeId: null, assignee: null }
             : prev,
         );
+        updateTaskSync((current) => {
+          if (current.updated.size === 0) return current;
+          let changed = false;
+          const updated = new Map(current.updated);
+          for (const [id, entry] of current.updated) {
+            if (entry.task.assigneeId === removedUserId) {
+              changed = true;
+              updated.set(id, {
+                ...entry,
+                task: { ...entry.task, assigneeId: null, assignee: null },
+              });
+            }
+          }
+          return changed ? { ...current, updated } : current;
+        });
         setFilters((prev) =>
           prev.assigneeId === removedUserId ? { ...prev, assigneeId: "" } : prev,
         );
+        bumpDashboardRefresh();
         void refreshTasks({ silent: true });
       }
     },
-    [refreshMetadata, refreshTasks, setFilters],
+    [refreshMetadata, updateTaskSync, bumpDashboardRefresh, refreshTasks, setFilters],
   );
 
   // Project & Tag sidebar mutations (Admin only)
@@ -2339,6 +4931,7 @@ export function WorkspaceShell({
         ) {
           handleSelectNavigation({ kind: "view", view: "inbox" });
         }
+        bumpDashboardRefresh();
         void refreshCountsAndProjects();
         void refreshTasks({ silent: true });
         pushToast({
@@ -2362,6 +4955,7 @@ export function WorkspaceShell({
       workspaceId,
       navigation,
       handleSelectNavigation,
+      bumpDashboardRefresh,
       refreshCountsAndProjects,
       refreshTasks,
       pushToast,
@@ -2384,6 +4978,7 @@ export function WorkspaceShell({
         if (filters.tagId === tag.id) {
           setFilters((prev) => ({ ...prev, tagId: "" }));
         }
+        bumpDashboardRefresh();
         void refreshTasks({ silent: true });
         pushToast({
           title: tRef.current("workspace.tagDeleted", { name: tag.name }),
@@ -2399,7 +4994,7 @@ export function WorkspaceShell({
         }
       }
     },
-    [workspaceId, filters.tagId, refreshTasks, pushToast, setFilters],
+    [workspaceId, filters.tagId, bumpDashboardRefresh, refreshTasks, pushToast, setFilters],
   );
 
   // Notification center handlers
@@ -2564,6 +5159,91 @@ export function WorkspaceShell({
     ],
   );
 
+  const fetchFreshTaskForJump = useCallback(
+    async (
+      expectedWorkspaceId: string,
+      targetTaskId: string,
+      jumpSelectionSeq: number,
+      shouldAbort?: () => boolean,
+    ): Promise<{ task: TaskDto; authoritative: boolean } | null> => {
+      const startedDeletedSeq = taskDeletedSeqRef.current.get(targetTaskId) ?? 0;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const attemptVersion = taskVersionRef.current.get(targetTaskId) ?? 0;
+        const attemptSettledSeq = settledSeqRef.current;
+        const fetchReadOrder = ++readOrderRef.current;
+        const fullTask = await api.tasks.get(expectedWorkspaceId, targetTaskId);
+        if (
+          !isMountedRef.current ||
+          prevWorkspaceIdRef.current !== expectedWorkspaceId ||
+          shouldAbort?.()
+        ) {
+          return null;
+        }
+        if (
+          taskSyncRef.current.deleted.has(targetTaskId) ||
+          (taskDeletedSeqRef.current.get(targetTaskId) ?? 0) > startedDeletedSeq ||
+          selectionSeqRef.current !== jumpSelectionSeq
+        ) {
+          return null;
+        }
+        const hasInFlight =
+          (taskInFlightSeqsRef.current.get(targetTaskId)?.size ?? 0) > 0;
+        const versionChanged =
+          (taskVersionRef.current.get(targetTaskId) ?? 0) !== attemptVersion;
+        const latestRead = taskLatestReadRef.current.get(targetTaskId);
+        const isStaleRead = Boolean(
+          latestRead && fetchReadOrder < latestRead.readOrder,
+        );
+        if (!versionChanged && !hasInFlight) {
+          if (isStaleRead) {
+            if (attempt < 2) {
+              continue;
+            }
+            if (latestRead) {
+              return { task: latestRead.task, authoritative: false };
+            }
+            return null;
+          }
+          recordAuthoritativeReadObservation(fullTask, fetchReadOrder);
+          return { task: fullTask, authoritative: true };
+        }
+        if (!versionChanged && !isStaleRead) {
+          if (taskBaselineRef.current.has(targetTaskId)) {
+            absorbDiscoveredSubtasksIntoBaseline(targetTaskId, [fullTask], {
+              authoritativeFetchSettledSeq: attemptSettledSeq,
+              fetchReadOrder,
+            });
+          }
+          recordAuthoritativeReadObservation(fullTask, fetchReadOrder);
+        }
+        const activeLocal =
+          taskSyncRef.current.updated.get(targetTaskId)?.task ??
+          (detachedSelectedTaskRef.current?.id === targetTaskId
+            ? detachedSelectedTaskRef.current
+            : null);
+        if (activeLocal) {
+          return { task: activeLocal, authoritative: false };
+        }
+        if (!versionChanged) {
+          if (isStaleRead) {
+            if (attempt < 2) {
+              continue;
+            }
+            if (latestRead) {
+              return { task: latestRead.task, authoritative: false };
+            }
+            return null;
+          }
+          return { task: fullTask, authoritative: false };
+        }
+        // A mutation confirmed while GET was in flight and its overlay was already
+        // pruned (e.g. after a Dashboard refresh). Re-fetch instead of showing stale GET data.
+      }
+      return null;
+    },
+    [absorbDiscoveredSubtasksIntoBaseline, recordAuthoritativeReadObservation],
+  );
+
   const handleJumpToNotificationTask = useCallback(
     async (notification: NotificationDto) => {
       if (!notification.isRead) {
@@ -2575,23 +5255,27 @@ export function WorkspaceShell({
       const inCurrentList = tasksRef.current.find(
         (t) => t.id === notification.taskId,
       );
-      if (inCurrentList) {
+      if (inCurrentList && !isDashboardViewRef.current) {
         showTaskPage();
-        setSelectedTaskId(inCurrentList.id);
+        handleSelectListTask(inCurrentList.id);
         return;
       }
 
+      const targetTaskId = notification.taskId;
+      const expectedWorkspaceId = workspaceId;
+      const jumpSelectionSeq = ++selectionSeqRef.current;
+
       try {
-        const fullTask = reconcileTaskWithCurrentUser(
-          await api.tasks.get(workspaceId, notification.taskId),
-          userRef.current,
+        const resolved = await fetchFreshTaskForJump(
+          expectedWorkspaceId,
+          targetTaskId,
+          jumpSelectionSeq,
         );
-        if (!isMountedRef.current) return;
+        if (!resolved) return;
         showTaskPage();
-        setDetachedSelectedTask(fullTask);
-        setSelectedTaskId(fullTask.id);
+        showTask(resolved.task, { authoritative: resolved.authoritative });
       } catch (err) {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && selectionSeqRef.current === jumpSelectionSeq) {
           pushToast({
             title: tRef.current("workspace.taskUnavailable"),
             description: getErrorMessage(err),
@@ -2604,21 +5288,19 @@ export function WorkspaceShell({
     [
       workspaceId,
       handleMarkNotificationRead,
+      handleSelectListTask,
+      fetchFreshTaskForJump,
       pushToast,
       showTaskPage,
+      showTask,
       resolveNotificationReturnFocus,
     ],
   );
 
-  function showTask(task: TaskDto) {
-    if (task.workspaceId !== prevWorkspaceIdRef.current) return;
-    setDetachedSelectedTask(task);
-    setSelectedTaskId(task.id);
-  }
-
   function reloadWorkspaceTasks() {
     if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
     mutationSeqRef.current++;
+    bumpDashboardRefresh();
     void refreshCountsAndProjects();
     void refreshTasks({ silent: true });
   }
@@ -2634,14 +5316,22 @@ export function WorkspaceShell({
         onSelectWorkspace(wid);
         return;
       }
+      const jumpSelectionSeq = ++selectionSeqRef.current;
       try {
         if (wid !== workspaceId) throw new Error(tRef.current("workspace.taskUnavailable"));
-        const task = await api.tasks.get(wid, id);
-        if (disposed || window.location.hash !== hash) return;
+        const resolved = await fetchFreshTaskForJump(
+          wid,
+          id,
+          jumpSelectionSeq,
+          () => disposed || window.location.hash !== hash,
+        );
+        if (!resolved) return;
         showTaskPage();
-        showTask(task);
+        showTask(resolved.task, { authoritative: resolved.authoritative });
       } catch (err) {
-        if (!disposed) pushToast({ title: getErrorMessage(err), tone: "error" });
+        if (!disposed && selectionSeqRef.current === jumpSelectionSeq) {
+          pushToast({ title: getErrorMessage(err), tone: "error" });
+        }
       } finally {
         if (!disposed && window.location.hash === hash) {
           replaceHistoryState(window.history.state, window.location.pathname + window.location.search);
@@ -2651,7 +5341,7 @@ export function WorkspaceShell({
     void openLink();
     window.addEventListener("hashchange", openLink);
     return () => { disposed = true; window.removeEventListener("hashchange", openLink); };
-  }, [workspaceId, workspaces, onSelectWorkspace, pushToast, showTaskPage]);
+  }, [workspaceId, workspaces, onSelectWorkspace, fetchFreshTaskForJump, pushToast, showTaskPage, showTask]);
 
   const getActiveSidebarTrigger = useCallback(
     (
@@ -2747,6 +5437,9 @@ export function WorkspaceShell({
         onSelectNavigation={navigateToTasks}
         onToggleTagFilter={(tagId) => {
           showTaskPage();
+          if (isDashboardView) {
+            handleSelectNavigation({ kind: "view", view: "all" });
+          }
           setFilters((prev) => ({
             ...prev,
             tagId: prev.tagId === tagId ? "" : tagId,
@@ -2803,6 +5496,7 @@ export function WorkspaceShell({
           setTagModal({ open: true, editing: tag });
         }}
         onDeleteTag={(t) => void handleDeleteTag(t)}
+        onCycleTheme={handleCycleTheme}
         onLogout={onLogout}
       />
 
@@ -2810,7 +5504,7 @@ export function WorkspaceShell({
       <div ref={setWorkspaceContainer} className="relative flex min-w-0 flex-1">
         <AppMain hidden={settingsPageOpen}>
           <SiteNotice userId={user.id} />
-          <WorkspaceHeader
+          {renderPageSection(<WorkspaceHeader
             navigation={navigation}
             activeProject={activeProject}
             displayMode={effectiveDisplayMode}
@@ -2821,12 +5515,12 @@ export function WorkspaceShell({
               includeCompleted,
               onChangePresentation: setPersonalPresentation,
             } : undefined}
-            onSaveView={isDoneView ? undefined : openSavedViewDialog}
+            onSaveView={isDoneView || isDashboardView ? undefined : openSavedViewDialog}
             editingSavedView={Boolean(editableView)}
             filters={filters}
             members={members}
             tags={tags}
-            taskCount={loadedTaskQuery === taskQuery ? visibleTasks.length : null}
+            taskCount={isDashboardView ? null : loadedTaskQuery === taskQuery ? visibleTasks.length : null}
             completedTaskCount={loadedTaskQuery === taskQuery && !isCalendarView && effectiveDisplayMode === "board"
               ? visibleTasks.filter((task) => task.status === "done").length
               : undefined}
@@ -2838,61 +5532,112 @@ export function WorkspaceShell({
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             mobileMenuTriggerRef={headerMobileMenuRef}
             expandSidebarTriggerRef={headerExpandSidebarRef}
-          />
+          />)}
 
           <div className="flex-1 overflow-y-auto px-4 pt-2 [scrollbar-gutter:stable] sm:px-6 md:pt-4">
-            <WorkspaceTools
-              key={workspaceId}
-              workspaceId={workspaceId}
-              userId={user.id}
-              members={members}
-              projects={projects}
-              tags={tags}
-              tasks={loadedTaskQuery === taskQuery && !tasksError ? visibleTasks : []}
-              rules={filters.advanced}
-              onApply={advanced => setFilters({ ...filters, advanced })}
-              onChanged={reloadWorkspaceTasks}
-              onSelect={showTask}
-            />
-            {tasksError && (
-              <div
-                role="alert"
-                className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive-soft px-4 py-3 text-xs text-destructive"
-              >
-                <span className="flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  {tasksError}
-                </span>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => void refreshTasks()}
-                  className="h-7 px-2.5 text-xs"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                  {t("common.retry")}
-                </Button>
+            {renderDashboard && (
+              <div className="mx-auto max-w-5xl pb-8" hidden={holdPage && !dashboardReady} inert={holdPage}>
+                <WorkDashboard
+                  workspaceId={workspaceId}
+                  userId={user.id}
+                  members={members}
+                  projects={projects}
+                  refreshSeq={dashboardRefreshSeq}
+                  active={isDashboardView}
+                  onInitialLoad={handleDashboardLoad}
+                  taskSync={taskSync}
+                  getSettledSeq={getSettledSeq}
+                  getNextReadOrder={getNextReadOrder}
+                  reconcileFetchedItems={reconcileFetchedDashboardItems}
+                  onSettledSync={pruneSettledTaskSync}
+                  onSelect={handleSelectCachedTask}
+                />
               </div>
             )}
-
-            {isCalendarView ? (
-              <TaskCalendarView
-                date={calendarDate}
-                mode={calendarMode}
-                tasks={loadedTaskQuery === taskQuery ? visibleTasks : []}
-                onPatchTask={handlePatchTask}
-                loading={tasksLoading || (loadedTaskQuery !== taskQuery && !tasksError)}
-                onChangeDate={setCalendarDate}
-                onChangeMode={setCalendarMode}
-                onAddTask={openCalendarComposer}
-                onSelectTask={(task) => {
-                  setDetachedSelectedTask(task);
-                  setSelectedTaskId(task.id);
-                }}
-                onMoveTask={handleMoveCalendarTask}
-              />
+            {renderPageSection(isDashboardView ? null : isCalendarView ? (
+              <div className="mx-auto max-w-screen-2xl">
+                <WorkspaceTools
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  userId={user.id}
+                  members={members}
+                  projects={projects}
+                  tags={tags}
+                  tasks={loadedTaskQuery === taskQuery && !tasksError ? visibleTasks : []}
+                  rules={filters.advanced}
+                  onApply={advanced => setFilters({ ...filters, advanced })}
+                  onChanged={reloadWorkspaceTasks}
+                  onSelect={handleSelectListSourceTask}
+                />
+                {tasksError && (
+                  <div
+                    role="alert"
+                    className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive-soft px-4 py-3 text-xs text-danger-text"
+                  >
+                    <span className="flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      {tasksError}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => void refreshTasks()}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      {t("common.retry")}
+                    </Button>
+                  </div>
+                )}
+                <TaskCalendarView
+                  date={calendarDate}
+                  mode={calendarMode}
+                  tasks={loadedTaskQuery === taskQuery ? visibleTasks : []}
+                  projectsById={projectsById}
+                  onPatchTask={handlePatchTask}
+                  loading={tasksLoading || (loadedTaskQuery !== taskQuery && !tasksError)}
+                  onChangeDate={setCalendarDate}
+                  onChangeMode={setCalendarMode}
+                  onAddTask={openCalendarComposer}
+                  onSelectTask={handleSelectListSourceTask}
+                  onMoveTask={handleMoveCalendarTask}
+                />
+              </div>
             ) : effectiveDisplayMode === "list" ? (
               <div className="task-list-width">
+                <WorkspaceTools
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  userId={user.id}
+                  members={members}
+                  projects={projects}
+                  tags={tags}
+                  tasks={loadedTaskQuery === taskQuery && !tasksError ? visibleTasks : []}
+                  rules={filters.advanced}
+                  onApply={advanced => setFilters({ ...filters, advanced })}
+                  onChanged={reloadWorkspaceTasks}
+                  onSelect={handleSelectListSourceTask}
+                />
+                {tasksError && (
+                  <div
+                    role="alert"
+                    className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive-soft px-4 py-3 text-xs text-danger-text"
+                  >
+                    <span className="flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      {tasksError}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => void refreshTasks()}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      {t("common.retry")}
+                    </Button>
+                  </div>
+                )}
                 {isArchivedView && (
                   <div className="relative mb-4 sm:max-w-sm">
                     <Search
@@ -2921,52 +5666,91 @@ export function WorkspaceShell({
                   />
                 )}
 
-                <TaskListView
-                  onAddTask={focusNewTask}
-                  tasks={isPersonalView && loadedTaskQuery !== taskQuery ? [] : visibleTasks}
-                  projectsById={projectsById}
-                  navigation={navigation}
-                  selectedTaskId={selectedTaskId}
-                  hasActiveFilters={hasActiveFilters}
-                  loading={tasksLoading || (isPersonalView && loadedTaskQuery !== taskQuery && !tasksError)}
-                  density={listDensity}
-                  onSelectTask={(id) => setSelectedTaskId(id)}
-                  onChangeTaskStatus={(id, status) =>
-                    void handlePatchTask(id, { status })
-                  }
-                  onArchiveTask={handleArchiveTask}
-                  onReorderTasks={(req, optimistic) =>
-                    void handleReorderTasks(req, optimistic)
-                  }
-                  onResetFilters={() => {
-                    setFilters({ ...EMPTY_TASK_FILTERS, assigneeId: isMyTasks ? "me" : "" });
-                    if (isArchivedView) setArchiveSearch("");
-                  }}
-                />
+                <div {...resultsProps}>
+                  <TaskListView
+                    onAddTask={focusNewTask}
+                    tasks={visibleTasks}
+                    projectsById={projectsById}
+                    navigation={displayedView.navigation}
+                    selectedTaskId={selectedTaskId}
+                    hasActiveFilters={hasActiveFilters}
+                    loading={pending && !holdResults}
+                    density={listDensity}
+                    onSelectTask={handleSelectListTask}
+                    onChangeTaskStatus={(id, status) =>
+                      void handlePatchTask(id, { status })
+                    }
+                    onArchiveTask={handleArchiveTask}
+                    onReorderTasks={(req, optimistic) =>
+                      void handleReorderTasks(req, optimistic)
+                    }
+                    onResetFilters={() => {
+                      setFilters({ ...EMPTY_TASK_FILTERS, assigneeId: isMyTasks ? "me" : "" });
+                      if (isArchivedView) setArchiveSearch("");
+                    }}
+                  />
+                </div>
               </div>
             ) : (
-              <KanbanBoardView
-                tasks={visibleTasks}
-                onPatchTask={handlePatchTask}
-                projectsById={projectsById}
-                members={members}
-                navigation={navigation}
-                selectedTaskId={selectedTaskId}
-                loading={tasksLoading}
-                addRequested={boardAddRequested && !commandPaletteOpen && !settingsPageOpen}
-                onAddRequestHandled={handleBoardAddRequestHandled}
-                onSelectTask={(id) => setSelectedTaskId(id)}
-                onToggleComplete={handleToggleComplete}
-                onArchiveTask={handleArchiveTask}
-                onArchiveAll={handleArchiveCompleted}
-                archiveAllDisabled={archiveAllDisabled}
-                archivingCompleted={archivingCompleted}
-                onCreateTask={handleCreateTask}
-                onReorderTasks={(req, optimistic) =>
-                  void handleReorderTasks(req, optimistic)
-                }
-              />
-            )}
+              <>
+                <WorkspaceTools
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  userId={user.id}
+                  members={members}
+                  projects={projects}
+                  tags={tags}
+                  tasks={loadedTaskQuery === taskQuery && !tasksError ? visibleTasks : []}
+                  rules={filters.advanced}
+                  onApply={advanced => setFilters({ ...filters, advanced })}
+                  onChanged={reloadWorkspaceTasks}
+                  onSelect={handleSelectListSourceTask}
+                />
+                {tasksError && (
+                  <div
+                    role="alert"
+                    className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive-soft px-4 py-3 text-xs text-danger-text"
+                  >
+                    <span className="flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      {tasksError}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => void refreshTasks()}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      {t("common.retry")}
+                    </Button>
+                  </div>
+                )}
+                <div {...resultsProps}>
+                  <KanbanBoardView
+                    tasks={visibleTasks}
+                    onPatchTask={handlePatchTask}
+                    projectsById={projectsById}
+                    members={members}
+                    navigation={displayedView.navigation}
+                    selectedTaskId={selectedTaskId}
+                    loading={pending && !holdResults}
+                    addRequested={boardAddRequested && !pending && !commandPaletteOpen && !settingsPageOpen}
+                    onAddRequestHandled={handleBoardAddRequestHandled}
+                    onSelectTask={handleSelectListTask}
+                    onToggleComplete={handleToggleComplete}
+                    onArchiveTask={handleArchiveTask}
+                    onArchiveAll={handleArchiveCompleted}
+                    archiveAllDisabled={archiveAllDisabled}
+                    archivingCompleted={archivingCompleted}
+                    onCreateTask={handleCreateTask}
+                    onReorderTasks={(req, optimistic) =>
+                      void handleReorderTasks(req, optimistic)
+                    }
+                  />
+                </div>
+              </>
+            ))}
           </div>
         </AppMain>
 
@@ -3047,12 +5831,12 @@ export function WorkspaceShell({
           projects={projects}
           tags={tags}
           members={members}
-          onClose={() => setSelectedTaskId(null)}
+          onClose={handleCloseTaskInspector}
           onPatchTask={handlePatchTask}
           onArchiveTask={handleArchiveTask}
           onSnoozeTask={handleSnoozeTask}
           onDeleteTask={handleDeleteTask}
-          onCopied={task => { reloadWorkspaceTasks(); showTask(task); }}
+          onCopied={task => { reloadWorkspaceTasks(); showTask(task, { authoritative: true }); }}
           onCreateSubtask={handleCreateSubtask}
           onUpdateSubtask={handleUpdateSubtask}
           onReorderSubtasks={handleReorderSubtasks}
@@ -3114,6 +5898,7 @@ export function WorkspaceShell({
         displayMode={effectiveDisplayMode}
         archiveView={isArchivedView}
         calendarView={isCalendarView || isPersonalView}
+        dashboardView={isDashboardView}
         savedViews={savedViews}
         onSelectPersonalView={selectPersonalView}
         returnFocusTo={() =>
@@ -3125,12 +5910,12 @@ export function WorkspaceShell({
           ])
         }
         onClose={() => setCommandPaletteOpen(false)}
-        onSelectTask={(task) => {
+        getNextReadOrder={getNextReadOrder}
+        getSettledSeq={getSettledSeq}
+        onSearchResults={handleCommandPaletteSearchResults}
+        onSelectTask={(task, readOrder) => {
           showTaskPage();
-          setDetachedSelectedTask(
-            reconcileTaskWithCurrentUser(task, userRef.current),
-          );
-          setSelectedTaskId(task.id);
+          showTask(task, { readOrder });
         }}
         onSelectNavigation={navigateToTasks}
         onQuickAdd={focusNewTask}

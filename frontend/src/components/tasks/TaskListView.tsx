@@ -196,6 +196,7 @@ function TaskRowView({
       ref={rowRef}
       style={style}
       data-testid={`task-row-${task.id}`}
+      data-task-id={task.id}
       data-glass-surface="task-row"
       data-selected={selected ? "true" : undefined}
       className={cn(
@@ -208,7 +209,7 @@ function TaskRowView({
           ? "z-20 border-primary bg-popover opacity-90 shadow-[var(--shadow-md)]"
           : selected
             ? "border-primary/60 bg-active-surface/55 shadow-[var(--shadow-sm)]"
-            : "border-transparent bg-card shadow-[0_1px_0_var(--border-subtle)] hover:border-border hover:bg-[color-mix(in_srgb,var(--card)_94%,var(--primary))]",
+            : "border-border/75 bg-card shadow-[var(--shadow-sm)] hover:border-input hover:bg-[color-mix(in_srgb,var(--card)_95%,var(--primary))]",
       )}
     >
       {/* Drag handle (rendered only when sortable reordering is enabled) */}
@@ -311,7 +312,7 @@ function TaskRowView({
             <span
               className={cn(
                 "tabular-nums inline-flex items-center gap-1 text-xs font-medium",
-                overdue ? "text-red-700 dark:text-red-300" : "text-text-secondary",
+                overdue ? "text-danger-text" : "text-text-secondary",
               )}
             >
               <Calendar className="size-3 shrink-0" aria-hidden="true" />
@@ -374,7 +375,7 @@ function TaskRowView({
 
           {totalSubtasks > 0 && (
             <span className={cn("inline-flex items-center gap-1 tabular-nums",
-              completedSubtasks === totalSubtasks ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground")}>
+              completedSubtasks === totalSubtasks ? "text-success-text" : "text-muted-foreground")}>
               <ListChecks className="h-3 w-3" />
               {completedSubtasks}/{totalSubtasks}
             </span>
@@ -574,8 +575,11 @@ export function TaskListView({
   }, [tasks, finishing, navigation, loading]);
 
   const rowPositions = useRef(new Map<Element, number>());
+  const previousNavigation = useRef(navigation);
   useLayoutEffect(() => {
     const list = listRef.current;
+    const sameView = previousNavigation.current === navigation;
+    previousNavigation.current = navigation;
     const before = rowPositions.current;
     const after = new Map<Element, number>();
     rowPositions.current = after;
@@ -585,14 +589,14 @@ export function TaskListView({
     for (const row of list.querySelectorAll<HTMLElement>('[data-glass-surface="task-row"]')) {
       after.set(row, row.offsetTop);
     }
-    if (after.size >= before.size) return;
+    if (!sameView || after.size >= before.size) return;
     after.forEach((top, row) => {
       const previous = before.get(row);
       if (previous === undefined || previous === top) return;
       row.animate?.([{ translate: `0 ${previous - top}px` }, { translate: "0 0" }],
         { duration: 190, easing: "ease-out" });
     });
-  }, [visibleTasks, loading, density]);
+  }, [visibleTasks, loading, density, navigation]);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, {

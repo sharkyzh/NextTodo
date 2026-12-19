@@ -27,7 +27,7 @@ export default defineConfig({
     },
     proxy: {
       "/api": {
-        target: "http://localhost:15180",
+        target: "http://localhost:15190",
         changeOrigin: true,
       },
     },

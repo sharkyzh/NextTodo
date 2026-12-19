@@ -71,7 +71,7 @@ export function NotificationsSection({
           help: isActive
             ? t("settings.notifications.help.grantedActive")
             : t("settings.notifications.help.grantedPaused"),
-          iconClass: "text-success",
+          iconClass: "text-success-text",
         };
       case "denied":
         return {
@@ -79,7 +79,7 @@ export function NotificationsSection({
           badgeVariant: "destructive" as const,
           label: t("settings.notifications.status.denied"),
           help: t("settings.notifications.help.denied"),
-          iconClass: "text-destructive",
+          iconClass: "text-danger-text",
         };
       case "insecure":
         return {
@@ -87,7 +87,7 @@ export function NotificationsSection({
           badgeVariant: "outline" as const,
           label: t("settings.notifications.status.insecure"),
           help: t("settings.notifications.help.insecure"),
-          iconClass: "text-warning",
+          iconClass: "text-warning-text",
         };
       case "unsupported":
         return {

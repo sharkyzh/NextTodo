@@ -368,7 +368,7 @@ export function SettingsPage({
               delete currentTarget.dataset.scrolling;
             }, 800);
           }}
-          className="-mr-4 min-h-0 min-w-0 overflow-y-auto pr-3 pb-12 pl-0.5 [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50 *:max-w-3xl sm:-mr-8 sm:pr-5 md:col-start-2 md:row-start-2 lg:row-start-1 lg:row-end-3"
+          className="-mr-4 -ml-1 min-h-0 min-w-0 overflow-y-auto pr-3 pb-12 pl-1.5 [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50 *:max-w-3xl sm:-mr-8 sm:pr-5 md:col-start-2 md:row-start-2 lg:row-start-1 lg:row-end-3"
         >
           {resolvedSection === "profile" && user && (
             <ProfileSection

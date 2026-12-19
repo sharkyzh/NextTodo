@@ -389,8 +389,8 @@ export function TeamSettingsModal({
             }}
             className="flex min-h-0 flex-1 flex-col overflow-hidden"
           >
-            <div className="border-b border-border bg-sidebar px-5 py-2">
-              <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto bg-transparent p-0">
+            <div className="border-b border-border px-5">
+              <TabsList className="underline-tabs w-full justify-start rounded-none bg-transparent p-0">
                 <TabsTrigger value="general" className="shrink-0">
                   <KeyRound className="h-3.5 w-3.5" />
                   <span>{t("teamModal.tabGeneral")}</span>
@@ -416,7 +416,7 @@ export function TeamSettingsModal({
               {error && (
                 <div
                   role="alert"
-                  className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-destructive"
+                  className="mb-4 flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-danger-text"
                 >
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>{error}</span>
@@ -667,7 +667,7 @@ export function TeamSettingsModal({
                                     event.currentTarget;
                                   setPendingRemovalUserId(member.userId);
                                 }}
-                                className="text-muted-foreground enabled:hover:bg-destructive-soft enabled:hover:text-destructive"
+                                className="text-muted-foreground enabled:hover:bg-destructive-soft enabled:hover:text-danger-text"
                               >
                                 {removeBusy ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />

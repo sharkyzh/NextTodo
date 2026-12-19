@@ -115,8 +115,9 @@ export function WorkspaceHeader({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
   const priorityOptions = getPriorityOptions(locale);
+  const isDashboard = !personalView && navigation.kind === "dashboard";
   const isCalendar = navigation.kind === "calendar" || personalView?.presentation === "calendar";
-  const isBoard = !isCalendar && displayMode === "board";
+  const isBoard = !isCalendar && !isDashboard && displayMode === "board";
   const isMine = personalView?.mine ?? false;
   const includeCompleted = personalView?.includeCompleted ?? isCalendar;
   const saveViewLabel = t(editingSavedView ? "savedViews.edit" : "savedViews.save");
@@ -127,14 +128,18 @@ export function WorkspaceHeader({
       : null;
 
   const scopeTitle =
-    navigation.kind === "project"
-      ? (activeProject?.name ?? t("header.projectFallback"))
-      : isCalendar ? t("calendar.title") : (smartViewMeta?.label ?? "");
+    navigation.kind === "dashboard"
+      ? t("dashboard.title")
+      : navigation.kind === "project"
+        ? (activeProject?.name ?? t("header.projectFallback"))
+        : isCalendar ? t("calendar.title") : (smartViewMeta?.label ?? "");
 
   const scopeDescription =
-    navigation.kind === "project"
-      ? (activeProject?.description ?? t("header.projectDefaultDesc"))
-      : isCalendar ? t("calendar.description") : (smartViewMeta?.description ?? "");
+    navigation.kind === "dashboard"
+      ? t("dashboard.description")
+      : navigation.kind === "project"
+        ? (activeProject?.description ?? t("header.projectDefaultDesc"))
+        : isCalendar ? t("calendar.description") : (smartViewMeta?.description ?? "");
 
   const title = personalView?.title ?? scopeTitle;
   const description = personalView
@@ -186,9 +191,9 @@ export function WorkspaceHeader({
     <AppHeader
       title={title}
       description={description}
-      count={countLabel}
+      count={isDashboard ? null : countLabel}
       projectColor={navigation.kind === "project" ? activeProject?.color : undefined}
-      showMobileDescription={navigation.kind === "project"}
+      showMobileDescription={navigation.kind === "project" || isDashboard}
       isCalendar={isCalendar}
       sidebarCollapsedDesktop={sidebarCollapsedDesktop}
       onExpandDesktopSidebar={onExpandDesktopSidebar}
@@ -197,14 +202,15 @@ export function WorkspaceHeader({
       expandSidebarTriggerRef={expandSidebarTriggerRef}
       actions={
         <>
+          {!isDashboard && (
           <div className="flex flex-wrap items-center gap-2 max-md:col-span-2 max-md:row-start-2">
             {personalView && (
-              <div role="group" aria-label={t("header.viewModeAria")} data-glass-surface="segmented" className="inline-flex rounded-lg border border-border bg-sidebar p-0.5">
-                <Button type="button" size="sm" variant={isCalendar ? "ghost" : "secondary"} aria-label={t("header.list")} aria-pressed={!isCalendar} onClick={() => personalView.onChangePresentation("list")} className="max-md:size-9 max-md:p-0">
+              <div role="group" aria-label={t("header.viewModeAria")} data-glass-surface="segmented" className="inline-grid grid-cols-2">
+                <Button type="button" size="sm" variant="ghost" aria-label={t("header.list")} aria-pressed={!isCalendar} onClick={() => personalView.onChangePresentation("list")} className="rounded-md max-md:size-11 max-md:p-0">
                   <List className="size-3.5" aria-hidden="true" />
                   <span className="hidden md:inline">{t("header.list")}</span>
                 </Button>
-                <Button type="button" size="sm" variant={isCalendar ? "secondary" : "ghost"} aria-label={t("calendar.title")} aria-pressed={isCalendar} onClick={() => personalView.onChangePresentation("calendar")} className="max-md:size-9 max-md:p-0">
+                <Button type="button" size="sm" variant="ghost" aria-label={t("calendar.title")} aria-pressed={isCalendar} onClick={() => personalView.onChangePresentation("calendar")} className="rounded-md max-md:size-11 max-md:p-0">
                   <CalendarDays className="size-3.5" aria-hidden="true" />
                   <span className="hidden md:inline">{t("calendar.title")}</span>
                 </Button>
@@ -215,7 +221,7 @@ export function WorkspaceHeader({
                 role="group"
                 data-glass-surface="segmented"
                 aria-label={t("header.viewModeAria")}
-                className="inline-flex rounded-lg border border-border bg-sidebar p-0.5"
+                className="inline-grid grid-cols-2"
               >
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -224,12 +230,7 @@ export function WorkspaceHeader({
                       onClick={() => onChangeDisplayMode("list")}
                       aria-label={t("header.list")}
                       aria-pressed={displayMode === "list"}
-                      className={cn(
-                        "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
-                        displayMode === "list"
-                          ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                          : "text-text-secondary hover:text-foreground",
-                      )}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 text-xs max-md:size-11"
                     >
                       <List className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="hidden md:inline">{t("header.list")}</span>
@@ -245,12 +246,7 @@ export function WorkspaceHeader({
                       onClick={() => onChangeDisplayMode("board")}
                       aria-label={t("header.board")}
                       aria-pressed={displayMode === "board"}
-                      className={cn(
-                        "inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-md:size-10",
-                        displayMode === "board"
-                          ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                          : "text-text-secondary hover:text-foreground",
-                      )}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 text-xs max-md:size-11"
                     >
                       <Kanban className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="hidden md:inline">{t("header.board")}</span>
@@ -286,6 +282,7 @@ export function WorkspaceHeader({
               </Button>
             )}
           </div>
+          )}
 
           {!isArchivedView && (
             <Tooltip>
@@ -307,10 +304,11 @@ export function WorkspaceHeader({
     >
 
       {/* Facet filters bar */}
+      {!isDashboard && (
       <div
         id={filtersId}
         className={cn(
-          "mt-3 grid-cols-2 flex-wrap items-center gap-2 max-md:[&_[data-slot=select-trigger]]:h-11 max-md:[&_[data-slot=select-trigger]]:w-full max-md:[&_[data-slot=select-trigger]]:min-w-0 max-md:[&_[data-slot=select-trigger]]:max-w-none md:flex",
+          "mt-2.5 grid-cols-2 flex-wrap items-center gap-2 max-md:[&_[data-slot=select-trigger]]:h-11 max-md:[&_[data-slot=select-trigger]]:w-full max-md:[&_[data-slot=select-trigger]]:min-w-0 max-md:[&_[data-slot=select-trigger]]:max-w-none md:flex",
           filtersOpen ? "grid" : "hidden",
         )}
       >
@@ -493,14 +491,15 @@ export function WorkspaceHeader({
                 status: isBoard ? filters.status : "",
               })
             }
-            className="text-primary hover:bg-brand-soft hover:text-primary max-md:col-span-2 max-md:h-11"
+            className="text-primary hover:bg-brand-badge-bg hover:text-primary max-md:col-span-2 max-md:h-11"
           >
             <RotateCcw className="h-3 w-3" />
             <span>{t("header.clearFilters", { count: activeFilterCount })}</span>
           </Button>
         )}
       </div>
-      {!filtersOpen && hasActiveFilters && (
+      )}
+      {!isDashboard && !filtersOpen && hasActiveFilters && (
         <div className="mt-1 flex flex-wrap gap-1.5 md:hidden">
           {activeFilters.map(({ key, label }) => (
             <button

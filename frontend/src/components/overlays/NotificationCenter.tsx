@@ -286,7 +286,7 @@ export function NotificationCenter({
                     className={cn(
                       "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg",
                       item.type === "reminder_due"
-                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                        ? "bg-warning-soft text-warning-text"
                         : "bg-brand-soft text-primary",
                     )}
                   >
@@ -403,7 +403,7 @@ export function NotificationCenter({
             )}
           </span>
         ) : desktopPermission === "denied" ? (
-          <span className="text-right leading-relaxed text-destructive">
+          <span className="text-right leading-relaxed text-danger-text">
             {t("notifications.blockedInBrowser")}
           </span>
         ) : (

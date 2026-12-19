@@ -200,6 +200,25 @@ function formatLogoutErrorDescription(
   return translate(toastLocale, "toast.logoutFailedDesc");
 }
 
+function AppLoadingScreen() {
+  const { t } = useI18n();
+  return (
+    <div
+      role="status"
+      data-glass-canvas="root"
+      className="flex min-h-screen flex-col items-center justify-center bg-background text-text-secondary"
+    >
+      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[var(--shadow-sm)]">
+        <Check className="h-5 w-5 stroke-[2.75]" aria-hidden="true" />
+      </div>
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
+        {t("app.loading")}
+      </div>
+    </div>
+  );
+}
+
 function AppContent() {
   const { locale, setLocale, t } = useI18n();
   const { theme, setTheme, setPalette, setLiquidGlass, hydrateTheme } = useTheme();
@@ -1377,20 +1396,7 @@ function AppContent() {
   }, [isInAdminRoute, user, refreshMeSilently]);
 
   if (bootstrapping) {
-    return (
-      <div
-        data-glass-canvas="root"
-        className="flex min-h-screen flex-col items-center justify-center bg-background text-text-secondary"
-      >
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[var(--shadow-sm)]">
-          <Check className="h-5 w-5 stroke-[2.75]" />
-        </div>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          {t("app.loading")}
-        </div>
-      </div>
-    );
+    return <AppLoadingScreen />;
   }
 
   if (!user) {
@@ -1405,7 +1411,7 @@ function AppContent() {
 
   if (isInAdminRoute) {
     return (
-      <Suspense fallback={<p role="status" className="p-6">{t("app.loading")}</p>}>
+      <Suspense fallback={<AppLoadingScreen />}>
         <AdminPage
           key={user.id}
           user={user}
@@ -1561,7 +1567,7 @@ function AppContent() {
               size="sm"
               disabled={loggingOut}
               onClick={() => void handleLogout()}
-              className="text-muted-foreground hover:text-destructive"
+              className="text-muted-foreground hover:text-danger-text"
             >
               <LogOut className="h-3.5 w-3.5" />
               {t("app.signOut")}

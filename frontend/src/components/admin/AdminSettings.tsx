@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import type { SiteSettings } from "@contracts/api";
+import type { AdminSmtp, SiteSettings } from "@contracts/api";
 import { AlertTriangle, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -175,6 +175,62 @@ function mergeExternalSettings(
   return nextDraft;
 }
 
+function toSmtpDraft(smtp: AdminSmtp): SmtpDraft {
+  return {
+    host: smtp.host ?? "",
+    port: String(smtp.port),
+    from: smtp.from ?? "",
+    user: smtp.user ?? "",
+    password: "",
+  };
+}
+
+function areSmtpEqual(a: AdminSmtp, b: AdminSmtp): boolean {
+  return (
+    (a.host ?? "") === (b.host ?? "") &&
+    a.port === b.port &&
+    (a.from ?? "") === (b.from ?? "") &&
+    (a.user ?? "") === (b.user ?? "") &&
+    a.passwordConfigured === b.passwordConfigured
+  );
+}
+
+function mergeExternalSmtp(
+  currentDraft: SmtpDraft,
+  prevCommitted: AdminSmtp,
+  nextCommitted: AdminSmtp,
+): SmtpDraft {
+  const nextDraft = toSmtpDraft(nextCommitted);
+  if (currentDraft.host.trim() !== (prevCommitted.host ?? "")) {
+    nextDraft.host = currentDraft.host;
+  }
+  const rawPort = currentDraft.port.trim();
+  const portWasDirty = rawPort === "" || rawPort !== String(prevCommitted.port);
+  if (portWasDirty && (rawPort === "" || rawPort !== String(nextCommitted.port))) {
+    nextDraft.port = currentDraft.port;
+  }
+  if (currentDraft.from.trim() !== (prevCommitted.from ?? "")) {
+    nextDraft.from = currentDraft.from;
+  }
+  if (currentDraft.user.trim() !== (prevCommitted.user ?? "")) {
+    nextDraft.user = currentDraft.user;
+  }
+  if (currentDraft.password !== "") {
+    nextDraft.password = currentDraft.password;
+  }
+  return nextDraft;
+}
+
+function getSmtpChangedCount(draft: SmtpDraft, base: AdminSmtp): number {
+  let count = 0;
+  if (draft.host.trim() !== (base.host ?? "")) count++;
+  if (draft.port.trim() !== String(base.port)) count++;
+  if (draft.from.trim() !== (base.from ?? "")) count++;
+  if (draft.user.trim() !== (base.user ?? "")) count++;
+  if (draft.password !== "") count++;
+  return count;
+}
+
 function getChanges(draft: SettingsDraft, base: SiteSettings) {
   const counts = new Map<SectionId, number>();
   let changedCount = 0;
@@ -213,18 +269,13 @@ export function AdminSettings({
     null,
   );
   const committedSettingsRef = useRef<SiteSettings>(settings);
+  const committedSmtpRef = useRef<AdminSmtp>(smtp);
   const prevResetVersionRef = useRef(resetVersion);
   const noticeIdPrefix = useId();
   const navRef = useRef<HTMLElement>(null);
   const bottomTarget = useRef<{ id: SectionId; scrollTop: number } | null>(null);
   const [activeSection, setActiveSection] = useState<SectionId>("registration");
-  const [smtpDraft, setSmtpDraft] = useState<SmtpDraft>(() => ({
-    host: smtp.host ?? "",
-    port: String(smtp.port),
-    from: smtp.from ?? "",
-    user: smtp.user ?? "",
-    password: "",
-  }));
+  const [smtpDraft, setSmtpDraft] = useState<SmtpDraft>(() => toSmtpDraft(smtp));
   const sections = root ? SECTIONS : SECTIONS.filter(({ id }) => id !== "smtp");
 
   useEffect(() => {
@@ -233,29 +284,48 @@ export function AdminSettings({
 
     if (resetRequested) {
       committedSettingsRef.current = settings;
+      committedSmtpRef.current = smtp;
       setDraft(toDraft(settings));
+      setSmtpDraft(toSmtpDraft(smtp));
       setPendingMaintenancePayload(null);
       return;
     }
 
     const prevCommitted = committedSettingsRef.current;
-    if (areSettingsEqual(prevCommitted, settings)) {
-      return;
+    if (!areSettingsEqual(prevCommitted, settings)) {
+      committedSettingsRef.current = settings;
+      setDraft((currentDraft) => mergeExternalSettings(currentDraft, prevCommitted, settings));
     }
 
-    committedSettingsRef.current = settings;
-    setDraft((currentDraft) => mergeExternalSettings(currentDraft, prevCommitted, settings));
-  }, [settings, resetVersion]);
+    const prevCommittedSmtp = committedSmtpRef.current;
+    if (!areSmtpEqual(prevCommittedSmtp, smtp)) {
+      committedSmtpRef.current = smtp;
+      setSmtpDraft((currentDraft) => mergeExternalSmtp(currentDraft, prevCommittedSmtp, smtp));
+    }
+  }, [settings, smtp, resetVersion]);
 
-  const { counts, changedCount } = useMemo(
-    () => getChanges(draft, settings),
-    [draft, settings],
+  const smtpChangedCount = useMemo(
+    () => (root ? getSmtpChangedCount(smtpDraft, smtp) : 0),
+    [root, smtpDraft, smtp],
   );
+  const smtpDirty = smtpChangedCount > 0;
+  const { counts, changedCount } = useMemo(() => {
+    const result = getChanges(draft, settings);
+    if (root) {
+      result.counts.set("smtp", smtpChangedCount);
+    }
+    return result;
+  }, [draft, settings, root, smtpChangedCount]);
   const dirty = changedCount > 0;
+  const anyDirty = dirty || smtpDirty;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const smtpDirtyRef = useRef(smtpDirty);
+  smtpDirtyRef.current = smtpDirty;
 
   useEffect(() => {
-    onDirty(dirty);
-  }, [dirty, onDirty]);
+    onDirty(anyDirty);
+  }, [anyDirty, onDirty]);
 
   useEffect(() => {
     return () => onDirty(false);
@@ -343,13 +413,13 @@ export function AdminSettings({
   }, [scrollToAnchor]);
 
   async function commitSave(payload: SiteSettings) {
-    const ok = await save("settings", payload);
-    if (ok) {
-      committedSettingsRef.current = payload;
-      setDraft(toDraft(payload));
-      onDirty(false);
-    }
-    return ok;
+    return save("settings", payload, {
+      onCommitted: () => {
+        committedSettingsRef.current = payload;
+        setDraft(toDraft(payload));
+        onDirty(smtpDirtyRef.current);
+      },
+    });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -369,14 +439,30 @@ export function AdminSettings({
     if (!smtpDraft.host.trim() || !smtpDraft.from.trim() || !Number.isInteger(port) || port < 1 || port > 65535) {
       return;
     }
-    await save("smtp", {
+    const nextCommitted: AdminSmtp = {
       host: smtpDraft.host.trim(),
       port,
       from: smtpDraft.from.trim(),
-      user: smtpDraft.user.trim() || undefined,
-      password: smtpDraft.password || undefined,
-    });
-    setSmtpDraft((draft) => ({ ...draft, password: "" }));
+      user: smtpDraft.user.trim() || null,
+      passwordConfigured: Boolean(smtpDraft.password) || smtp.passwordConfigured,
+    };
+    await save(
+      "smtp",
+      {
+        host: nextCommitted.host ?? "",
+        port: nextCommitted.port,
+        from: nextCommitted.from ?? "",
+        user: nextCommitted.user || undefined,
+        password: smtpDraft.password || undefined,
+      },
+      {
+        onCommitted: () => {
+          committedSmtpRef.current = nextCommitted;
+          setSmtpDraft(toSmtpDraft(nextCommitted));
+          onDirty(dirtyRef.current);
+        },
+      },
+    );
   }
 
   function updateField<K extends keyof SettingsDraft>(key: K, value: SettingsDraft[K]) {
@@ -444,7 +530,7 @@ export function AdminSettings({
   }
 
   return (
-    <form className="mx-auto max-w-3xl space-y-5" onSubmit={submit}>
+    <form className="mx-auto max-w-3xl space-y-5 pt-2" onSubmit={submit}>
       {!root && (
         <p className="rounded-xl border border-border bg-muted/50 px-4 py-2.5 text-sm text-text-secondary">
           {t("admin.readOnly")}
@@ -592,10 +678,24 @@ export function AdminSettings({
               {renderSmtpField("user", t("admin.smtpUser"))}
               {renderSmtpField("password", t("admin.smtpPassword"), "password")}
               <div className="sm:col-span-2">
-                <Button type="button" onClick={() => void saveSmtp()} disabled={busy}>
-                  {t("admin.smtpSave")}
-                  {t("common.save")}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" onClick={() => void saveSmtp()} disabled={busy}>
+                    {t("admin.smtpSave")}
+                  </Button>
+                  {smtpDirty && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        committedSmtpRef.current = smtp;
+                        setSmtpDraft(toSmtpDraft(smtp));
+                      }}
+                    >
+                      {t("common.cancel")}
+                    </Button>
+                  )}
+                </div>
                 {smtp.passwordConfigured && (
                   <p className="mt-2 text-xs text-text-secondary">
                     {t("admin.smtpPasswordConfigured")}
@@ -739,8 +839,15 @@ export function AdminSettings({
           >
             <span className="text-xs text-text-secondary tabular-nums">
               {dirty
-                ? t("admin.unsavedChangesCount", { count: changedCount })
-                : t("admin.allChangesSaved")}
+                ? smtpDirty
+                  ? t("admin.unsavedChangesWithSmtp", {
+                      count: changedCount,
+                      smtpCount: smtpChangedCount,
+                    })
+                  : t("admin.unsavedChangesCount", { count: changedCount })
+                : smtpDirty
+                  ? t("admin.smtpUnsavedChangesCount", { count: smtpChangedCount })
+                  : t("admin.allChangesSaved")}
             </span>
             <div className="flex items-center gap-2">
               <Button
@@ -749,7 +856,6 @@ export function AdminSettings({
                 onClick={() => {
                   committedSettingsRef.current = settings;
                   setDraft(toDraft(settings));
-                  onDirty(false);
                 }}
               >
                 {t("common.cancel")}

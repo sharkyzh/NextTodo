@@ -397,7 +397,7 @@ export function ProfileSection({
         {profileError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-destructive"
+            className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-danger-text"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{profileError}</span>
@@ -516,7 +516,7 @@ export function ProfileSection({
           {passwordFormError && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-destructive"
+              className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive-soft px-3 py-2 text-xs text-danger-text"
             >
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{passwordFormError}</span>
@@ -571,7 +571,7 @@ export function ProfileSection({
               <p
                 id="settings-current-password-error"
                 role="alert"
-                className="text-xs text-destructive"
+                className="text-xs text-danger-text"
               >
                 {currentPasswordError}
               </p>
@@ -625,7 +625,7 @@ export function ProfileSection({
               <p
                 id="settings-new-password-error"
                 role="alert"
-                className="text-xs text-destructive"
+                className="text-xs text-danger-text"
               >
                 {newPasswordError}
               </p>
@@ -680,7 +680,7 @@ export function ProfileSection({
               <p
                 id="settings-confirm-password-error"
                 role="alert"
-                className="text-xs text-destructive"
+                className="text-xs text-danger-text"
               >
                 {confirmPasswordError}
               </p>

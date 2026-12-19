@@ -367,7 +367,7 @@ export const DatePicker = memo(function DatePicker({
               type="button"
               variant="ghost"
               size="xs"
-              className="text-muted-foreground hover:text-destructive"
+              className="text-muted-foreground hover:text-danger-text"
               onClick={() => {
                 onChange(null);
                 setOpen(false);
@@ -675,7 +675,7 @@ export const DateTimePicker = memo(function DateTimePicker({
           {validationError && (
             <p
               role="alert"
-              className="max-w-[232px] text-[11px] leading-snug text-destructive"
+              className="max-w-[232px] text-[11px] leading-snug text-danger-text"
             >
               {validationError}
             </p>
@@ -686,7 +686,7 @@ export const DateTimePicker = memo(function DateTimePicker({
               type="button"
               variant="ghost"
               size="xs"
-              className="text-muted-foreground hover:text-destructive"
+              className="text-muted-foreground hover:text-danger-text"
               onClick={handleClear}
               disabled={!draftDate && !committedDate}
             >

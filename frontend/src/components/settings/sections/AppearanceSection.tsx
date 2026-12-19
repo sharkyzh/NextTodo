@@ -27,20 +27,29 @@ function ThemePalettePreview({ palette }: { palette: ThemePalette }) {
     <span
       aria-hidden="true"
       data-theme-palette={palette}
-      className="theme-palette-preview flex h-14 overflow-hidden rounded-lg border border-border bg-background"
+      className="theme-palette-preview flex h-14 overflow-hidden rounded-lg border border-border bg-background shadow-[var(--shadow-sm)]"
     >
-      <span className="flex w-1/3 shrink-0 flex-col gap-1.5 border-r border-border bg-sidebar p-2">
-        <span className="h-1.5 w-1/2 rounded-full bg-primary" />
-        <span className="h-1 w-full rounded-full bg-input" />
-        <span className="h-1 w-3/4 rounded-full bg-input" />
+      <span className="flex w-[34%] shrink-0 flex-col gap-1.5 border-r border-border bg-sidebar p-1.5">
+        <span className="flex items-center gap-1 rounded bg-active-surface px-1 py-0.5">
+          <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+          <span className="h-1 flex-1 rounded-full bg-primary/70" />
+        </span>
+        <span className="mx-0.5 h-1 w-4/5 rounded-full bg-input" />
+        <span className="mx-0.5 h-1 w-3/5 rounded-full bg-input" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1.5 p-2">
         <span className="flex items-center justify-between gap-2">
-          <span className="h-1 w-2/5 rounded-full bg-muted-foreground/55" />
+          <span className="h-1.5 w-2/5 rounded-full bg-muted-foreground/65" />
           <span className="h-1.5 w-4 rounded-full bg-primary" />
         </span>
-        <span className="h-2.5 rounded-sm border border-border bg-card" />
-        <span className="h-2.5 rounded-sm border border-border bg-card" />
+        <span className="flex h-2.5 items-center gap-1 rounded-sm border border-border bg-card px-1">
+          <span className="size-1 rounded-full bg-primary/80" />
+          <span className="h-1 w-3/5 rounded-full bg-muted-foreground/45" />
+        </span>
+        <span className="flex h-2.5 items-center gap-1 rounded-sm border border-border bg-card px-1">
+          <span className="size-1 rounded-full bg-input" />
+          <span className="h-1 w-1/2 rounded-full bg-muted-foreground/35" />
+        </span>
       </span>
     </span>
   );
@@ -137,7 +146,7 @@ export function AppearanceSection({
                     className={cn(
                       "flex h-8 w-8 items-center justify-center rounded-lg border transition-colors",
                       selected
-                        ? "border-primary/30 bg-primary/15 text-primary"
+                        ? "border-primary/30 bg-brand-badge-bg text-primary"
                         : "border-border bg-sidebar text-text-secondary",
                     )}
                   >
@@ -319,7 +328,7 @@ export function AppearanceSection({
                       className={cn(
                         "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold",
                         selected
-                          ? "border-primary/30 bg-primary/15 text-primary"
+                          ? "border-primary/30 bg-brand-badge-bg text-primary"
                           : "border-border bg-sidebar text-text-secondary",
                       )}
                     >

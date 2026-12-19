@@ -515,9 +515,10 @@ public sealed class AdministrationTests
         var inbox = Directory.CreateDirectory(Path.Combine(directory, "inbox")).FullName;
         var latest = new string('b', 40);
         var current = new string('a', 40);
+        var release = new { sha256 = new string('c', 64), size = 12000, publishedAt = 1700000000, notes = "Release notes" };
         await File.WriteAllTextAsync(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(new
         {
-            phase = "available", channel = "master", current, latest, latestVersion = "1.2.3", automatic = false, history = Array.Empty<object>()
+            phase = "available", source = "github", release, channel = "master", current, latest, latestVersion = "1.2.3", automatic = false, history = Array.Empty<object>()
         }));
         using var worker = File.Open(Path.Combine(directory, "worker.lock"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
         var status = await TestApiClient.ReadJsonAsync<JsonElement>(await root.GetAsync(route));
@@ -525,13 +526,16 @@ public sealed class AdministrationTests
         var diagnostics = (await DashboardAsync(root)).GetProperty("diagnostics");
         Assert.Equal(diagnostics.GetProperty("version").GetString(), status.GetProperty("currentVersion").GetString());
         Assert.Equal("1.2.3", status.GetProperty("state").GetProperty("latestVersion").GetString());
+        Assert.Equal(release.notes, status.GetProperty("state").GetProperty("release").GetProperty("notes").GetString());
         Assert.Equal("master", status.GetProperty("state").GetProperty("channel").GetString());
         Assert.Equal(latest, status.GetProperty("state").GetProperty("latest").GetString());
         Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, new { action = "shell", channel = "master" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, new { action = "check", channel = "master", path = "other" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, new { action = "channel", channel = "DEV" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, new { action = "channel", channel = "feature" })).StatusCode);
-        var install = new { action = "install", channel = "master", commit = latest };
+        var install = new { action = "install", channel = "master", commit = latest, release.sha256 };
+        Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, install with { sha256 = "invalid" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, install with { sha256 = new string('f', 64) })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await root.PostJsonAsync(route, install with { commit = "../" })).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, install with { commit = current })).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, install with { channel = "Dev" })).StatusCode);
@@ -540,6 +544,7 @@ public sealed class AdministrationTests
         Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, check)).StatusCode);
         var request = JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(Path.Combine(inbox, "request.json")));
         Assert.Equal(latest, request.GetProperty("commit").GetString());
+        Assert.Equal(release.sha256, request.GetProperty("sha256").GetString());
         Assert.Equal("master", request.GetProperty("channel").GetString());
         Assert.Equal(account.User.Id, request.GetProperty("actor").GetGuid());
         File.Delete(Path.Combine(inbox, "request.json"));
@@ -548,7 +553,7 @@ public sealed class AdministrationTests
         Assert.Equal("Dev", change.GetProperty("channel").GetString());
         File.Delete(Path.Combine(inbox, "request.json"));
         var installedVersion = status.GetProperty("currentVersion").GetString();
-        var sameCommit = new { phase = "current", channel = "master", current = latest, latest, latestVersion = installedVersion, history = Array.Empty<object>() };
+        var sameCommit = new { phase = "current", source = "github", release, channel = "master", current = latest, latest, latestVersion = installedVersion, history = Array.Empty<object>() };
         await File.WriteAllTextAsync(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(sameCommit));
         Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(route, install)).StatusCode);
         var otherBuild = sameCommit with { phase = "available", latestVersion = installedVersion == "1.0.0" ? "1.0.1" : "1.0.0" };

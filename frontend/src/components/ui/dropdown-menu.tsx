@@ -79,7 +79,7 @@ export function DropdownMenuItem({
       className={cn(
         "relative flex cursor-default items-center gap-2 rounded-lg px-2 py-1.5 text-xs outline-none select-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         variant === "destructive" &&
-          "text-destructive focus:bg-destructive-soft focus:text-destructive",
+          "text-danger-text focus:bg-destructive-soft focus:text-danger-text",
         inset && "pl-8",
         className,
       )}
