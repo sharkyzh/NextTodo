@@ -262,42 +262,46 @@ export function PaginationBar({
   page,
   pageSize,
   total,
+  summary,
   onPageChange,
 }: {
   page: number;
   pageSize: number;
   total: number;
+  summary: string;
   onPageChange: (nextPage: number) => void;
 }) {
   const { t } = useI18n();
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  if (total <= pageSize) return null;
 
   return (
-    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
-      <span className="tabular-nums">
-        {t("admin.pageInfo", { page, totalPages, total })}
-      </span>
-      <div className="flex items-center gap-1.5">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={page <= 1}
-          onClick={() => onPageChange(page - 1)}
-        >
-          <ChevronLeft className="size-3.5" aria-hidden="true" />
-          {t("admin.prevPage")}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={page >= totalPages}
-          onClick={() => onPageChange(page + 1)}
-        >
-          {t("admin.nextPage")}
-          <ChevronRight className="size-3.5" aria-hidden="true" />
-        </Button>
-      </div>
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-text-secondary tabular-nums">
+      <span role="status">{summary}</span>
+      {totalPages > 1 && (
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="max-sm:size-9 max-sm:p-0"
+            disabled={page <= 1}
+            onClick={() => onPageChange(page - 1)}
+          >
+            <ChevronLeft className="size-3.5" aria-hidden="true" />
+            <span className="max-sm:sr-only">{t("admin.prevPage")}</span>
+          </Button>
+          <span aria-live="polite">{t("admin.pageInfo", { page, totalPages })}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="max-sm:size-9 max-sm:p-0"
+            disabled={page >= totalPages}
+            onClick={() => onPageChange(page + 1)}
+          >
+            <span className="max-sm:sr-only">{t("admin.nextPage")}</span>
+            <ChevronRight className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

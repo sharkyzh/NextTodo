@@ -19,6 +19,13 @@ public sealed class AdminController(AdministrationService administration, AdminD
         return Ok(await dashboard.ReadAsync(ct));
     }
 
+    [HttpPost("logs/search")]
+    public async Task<IActionResult> Logs([FromBody] AdminLogQuery request, CancellationToken ct)
+    {
+        await administration.RequireAdminAsync(CurrentUser.RequireId(User), false, ct);
+        return Ok(await dashboard.ReadLogsAsync(request, ct));
+    }
+
     [HttpPost("settings")]
     public async Task<IActionResult> Settings([FromBody] SiteSettings request, CancellationToken ct)
     {

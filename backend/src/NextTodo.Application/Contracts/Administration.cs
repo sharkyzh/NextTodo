@@ -88,6 +88,10 @@ public sealed record AdminTeamDto(Guid Id, string Name, Guid OwnerId, DateTime C
     IReadOnlyList<AdminInviteUseDto> InviteHistory);
 
 public sealed record AdminLogDto(DateTime At, Guid ActorId, string Action, string Target, string Detail);
+public sealed record AdminLogQuery(int Page, int PageSize, string? Snapshot = null, string? Category = null,
+    Guid? ActorId = null, string? Query = null, string[]? ActionCodes = null, string[]? DetailTerms = null);
+public sealed record AdminLogPage(IReadOnlyList<AdminLogDto> Items, int Total, int Matched, string Snapshot,
+    IReadOnlyList<Guid>? ActorIds);
 public sealed record AdminTrendPointDto(string Date, int Users, int Tasks);
 
 public sealed record AdminDiagnosticsDto(string Version, int SchemaVersion, long UptimeSeconds, long DatabaseBytes,

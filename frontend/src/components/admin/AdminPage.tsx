@@ -21,7 +21,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import type { AdminActions, AdminSnapshot, UpdateUserPreferencesRequest } from "@contracts/api";
+import type { AdminActions, AdminLogEntry, AdminLogPage, AdminLogQuery, AdminSnapshot, UpdateUserPreferencesRequest } from "@contracts/api";
 import { ApiError, getErrorMessage, isAbortError } from "@/api/client";
 import { api } from "@/api/endpoints";
 import { AppHeader, AppMain, AppShell, toggleSidebar } from "@/components/AppShell";
@@ -58,6 +58,7 @@ import {
   downloadTextFile,
   formatLogAction,
   formatLogDetail,
+  logSearchTerms,
   type ExportLogRow,
   type LogCategory,
 } from "./adminLogFormat";
@@ -621,10 +622,10 @@ export default function AdminPage({
     onNavigatePath("/", false);
   }, [onNavigatePath]);
 
-  const count =
-    allowed && data && (section === "users" || section === "teams" || section === "logs")
-      ? data[section].length
-      : undefined;
+  const count = !allowed || !data ? undefined
+    : section === "logs" ? data.diagnostics.totalLogsCount
+    : section === "users" || section === "teams" ? data[section].length
+    : undefined;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const mobileMenuRef = useRef<HTMLButtonElement>(null);
@@ -944,6 +945,7 @@ export default function AdminPage({
                   <ActivityLog
                     initialFilterSeed={logSearchSeed}
                     onConsumeInitialFilter={consumeLogFilterSeed}
+                    onAccessLost={invalidateAdminAccess}
                   />
                 )}
               </AdminContext.Provider>
@@ -1491,12 +1493,14 @@ function Diagnostics({ fetchedAt }: { fetchedAt: string }) {
 function ActivityLog({
   initialFilterSeed,
   onConsumeInitialFilter,
+  onAccessLost,
 }: {
   initialFilterSeed: { query: string; token: number } | null;
   onConsumeInitialFilter: (token: number) => void;
+  onAccessLost: (kind: "denied" | "maintenance", message?: string) => void;
 }) {
   const {
-    data: { logs, diagnostics },
+    data,
     byId,
     teamsById,
     name,
@@ -1520,114 +1524,138 @@ function ActivityLog({
     onConsumeInitialFilter(initialFilterSeed.token);
   }, [initialFilterSeed, onConsumeInitialFilter]);
 
-  const actors = useMemo(() => {
-    const ids = new Set<string>();
-    for (const log of logs) {
-      if (log.actorId) ids.add(log.actorId);
-    }
-    return [...ids].map((id) => ({ id, label: name(id) }));
-  }, [logs, name]);
-
-  const formatHelpers = useMemo(
-    () => ({
-      t,
-      resolveName: (id: string) => teamsById.get(id)?.name ?? name(id),
-      formatDate: date,
-    }),
-    [t, teamsById, name, date],
-  );
-
-  const enrichedLogs = useMemo(
-    () =>
-      logs.map((log, index) => {
-        const actionInfo = formatLogAction(log.action, t);
-        const actorName = name(log.actorId);
-        const targetTeam = teamsById.get(log.target);
-        const targetUser = byId.get(log.target);
-        const targetLabel = targetTeam?.name ?? targetUser?.displayName ?? log.target;
-        const formattedDetail = formatLogDetail(log, formatHelpers);
-        return {
-          key: `${log.at}-${index}`,
-          log,
-          actionInfo,
-          actorName,
-          targetTeam,
-          targetUser,
-          targetLabel,
-          formattedDetail,
-          formattedTime: date(log.at),
-        };
-      }),
-    [logs, t, name, teamsById, byId, formatHelpers, date],
-  );
-
-  const term = query.trim().toLowerCase();
-  const filtered = useMemo(
-    () =>
-      enrichedLogs.filter((item) => {
-        if (category !== "all" && item.actionInfo.category !== category) return false;
-        if (actor !== "all" && item.log.actorId !== actor) return false;
-        if (!term) return true;
-        const haystack = [
-          item.actorName,
-          item.log.actorId,
-          item.actionInfo.label,
-          item.log.action,
-          item.targetLabel,
-          item.targetUser?.email ?? "",
-          item.log.target,
-          item.formattedDetail,
-          item.log.detail,
-        ]
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(term);
-      }),
-    [enrichedLogs, category, actor, term],
-  );
-
+  const { pushToast } = useToast();
+  const [retry, setRetry] = useState(0);
+  const [actorIds, setActorIds] = useState<string[]>([]);
+  const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
+  const snapshot = useRef<string | undefined>(undefined);
+  const exportController = useRef<AbortController | null>(null);
   const hasFilters = Boolean(query.trim() || category !== "all" || actor !== "all");
-  const totalPages = Math.max(1, Math.ceil(filtered.length / LOGS_PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const pageItems = filtered.slice(
-    (safePage - 1) * LOGS_PAGE_SIZE,
-    safePage * LOGS_PAGE_SIZE,
-  );
+  const request = useMemo<AdminLogQuery>(() => ({
+    page,
+    pageSize: LOGS_PAGE_SIZE,
+    category: category === "all" ? undefined : category,
+    actorId: actor === "all" ? undefined : actor,
+    ...logSearchTerms(query, t),
+  }), [page, category, actor, query, t]);
+  const [response, setResponse] = useState<{
+    request: AdminLogQuery;
+    data: AdminSnapshot;
+    result?: AdminLogPage;
+    error?: string;
+  }>();
+  const current = response?.request === request && response.data === data ? response : undefined;
+  const result = current?.result;
+  const actors = actorIds.map((id) => ({ id, label: name(id) }));
 
-  function toExportRows(): ExportLogRow[] {
-    return filtered.map((item) => ({
-      time: item.log.at,
-      actor: item.actorName,
-      action: item.actionInfo.label,
-      actionCode: item.log.action,
-      target: item.targetLabel,
-      detail: item.formattedDetail,
-      rawDetail: item.log.detail,
-    }));
+  const handleAccessError = useCallback((err: unknown) => {
+    if (!(err instanceof ApiError) || err.status !== 403) return false;
+    if (err.code === "ADMIN_REQUIRED" || err.code === "FORBIDDEN") {
+      onAccessLost("denied");
+    } else if (err.code === "MAINTENANCE") {
+      onAccessLost("maintenance", getErrorMessage(err));
+    } else {
+      return false;
+    }
+    return true;
+  }, [onAccessLost]);
+
+  useEffect(() => {
+    snapshot.current = undefined;
+    setActorIds([]);
+  }, [data]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setExporting(null);
+    async function load() {
+      try {
+        const result = await api.admin.logs({ ...request, snapshot: snapshot.current }, signal);
+        if (signal.aborted) return;
+        snapshot.current = result.snapshot;
+        if (result.actorIds) setActorIds(result.actorIds);
+        const lastPage = Math.max(1, Math.ceil(result.matched / LOGS_PAGE_SIZE));
+        if (request.page > lastPage) {
+          setPage(lastPage);
+          return;
+        }
+        setResponse({ request, data, result });
+      } catch (err) {
+        if (!signal.aborted && !handleAccessError(err)) {
+          setResponse({ request, data, error: getErrorMessage(err) });
+        }
+      }
+    }
+    const timer = request.query && request.page === 1 ? window.setTimeout(load, 250) : undefined;
+    if (timer === undefined) void load();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      exportController.current?.abort();
+    };
+  }, [request, data, retry, handleAccessError]);
+
+  function formatItem(log: AdminLogEntry, index: number) {
+    const targetTeam = teamsById.get(log.target);
+    const targetUser = byId.get(log.target);
+    return {
+      key: `${log.at}-${index}`,
+      log,
+      actionInfo: formatLogAction(log.action, t),
+      actorName: name(log.actorId),
+      targetTeam,
+      targetUser,
+      targetLabel: targetTeam?.name ?? targetUser?.displayName ?? log.target,
+      formattedDetail: formatLogDetail(log, {
+        t,
+        resolveName: (id) => teamsById.get(id)?.name ?? name(id),
+        formatDate: date,
+      }),
+      formattedTime: date(log.at),
+    };
   }
 
-  function handleExportCsv() {
-    const csv = buildLogsCsv(toExportRows(), [
-      t("admin.time"),
-      t("admin.actor"),
-      t("admin.action"),
-      t("admin.target"),
-      t("admin.detail"),
-    ]);
-    downloadTextFile(
-      csv,
-      `nexttodo-admin-logs-${new Date().toISOString().slice(0, 10)}.csv`,
-      "text/csv;charset=utf-8",
-    );
-  }
-
-  function handleExportJson() {
-    const json = buildLogsJson(toExportRows());
-    downloadTextFile(
-      json,
-      `nexttodo-admin-logs-${new Date().toISOString().slice(0, 10)}.json`,
-      "application/json;charset=utf-8",
-    );
+  async function exportLogs(format: "csv" | "json") {
+    if (!result?.matched || exporting) return;
+    const controller = new AbortController();
+    exportController.current = controller;
+    setExporting(format);
+    try {
+      const rows: ExportLogRow[] = [];
+      const pageSize = 500;
+      for (let page = 1; rows.length < result.matched; page++) {
+        const batch = result.matched <= LOGS_PAGE_SIZE ? result : await api.admin.logs(
+          { ...request, page, pageSize, snapshot: result.snapshot }, controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        if (batch.snapshot !== result.snapshot || batch.matched !== result.matched ||
+            batch.items.length !== Math.min(pageSize, result.matched - rows.length)) {
+          throw new Error(t("admin.logsChanged"));
+        }
+        for (const log of batch.items) {
+          const item = formatItem(log, rows.length);
+          rows.push({
+            time: log.at, actor: item.actorName, action: item.actionInfo.label, actionCode: log.action,
+            target: item.targetLabel, detail: item.formattedDetail, rawDetail: log.detail,
+          });
+        }
+      }
+      const content = format === "csv" ? buildLogsCsv(rows, [
+        t("admin.time"), t("admin.actor"), t("admin.action"), t("admin.target"), t("admin.detail"),
+      ]) : buildLogsJson(rows);
+      downloadTextFile(
+        content,
+        `nexttodo-admin-logs-${new Date().toISOString().slice(0, 10)}.${format}`,
+        format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8",
+      );
+    } catch (err) {
+      if (!controller.signal.aborted && !handleAccessError(err)) {
+        pushToast({ title: getErrorMessage(err), tone: "error" });
+      }
+    } finally {
+      if (!controller.signal.aborted) setExporting(null);
+    }
   }
 
   function resetFilters() {
@@ -1686,37 +1714,22 @@ function ActivityLog({
             <Button
               variant="outline"
               size="sm"
-              disabled={filtered.length === 0}
-              onClick={handleExportCsv}
+              disabled={!result?.matched || !!exporting}
+              onClick={() => exportLogs("csv")}
             >
-              <Download className="size-3.5" aria-hidden="true" />
+              {exporting === "csv" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" aria-hidden="true" />}
               {t("admin.exportCsv")}
             </Button>
             <Button
               variant="outline"
               size="sm"
-              disabled={filtered.length === 0}
-              onClick={handleExportJson}
+              disabled={!result?.matched || !!exporting}
+              onClick={() => exportLogs("json")}
             >
-              <Download className="size-3.5" aria-hidden="true" />
+              {exporting === "json" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" aria-hidden="true" />}
               {t("admin.exportJson")}
             </Button>
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-secondary">
-          <span className="tabular-nums">
-            {t("admin.filteredCount", { filtered: filtered.length, total: logs.length })}
-          </span>
-          {typeof diagnostics.totalLogsCount === "number" &&
-            diagnostics.totalLogsCount > logs.length && (
-              <span className="tabular-nums">
-                {t("admin.logsTruncated", {
-                  shown: logs.length,
-                  total: diagnostics.totalLogsCount,
-                })}
-              </span>
-            )}
         </div>
       </FilterToolbar>
 
@@ -1729,7 +1742,19 @@ function ActivityLog({
           { label: t("admin.detail"), mobileFullWidth: true },
         ]}
         empty={
-          hasFilters ? (
+          current?.error ? (
+            <div role="alert" className="space-y-2">
+              <p>{current.error}</p>
+              <Button variant="outline" size="sm" onClick={() => {
+                setResponse(undefined);
+                setRetry((value) => value + 1);
+              }}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          ) : !result ? (
+            <span role="status">{t("admin.logsLoading")}</span>
+          ) : hasFilters ? (
             <div className="space-y-2">
               <p>{t("admin.emptyFiltered")}</p>
               <Button variant="outline" size="sm" onClick={resetFilters}>
@@ -1738,7 +1763,7 @@ function ActivityLog({
             </div>
           ) : undefined
         }
-        rows={pageItems.map((item) => {
+        rows={(result?.items ?? []).map(formatItem).map((item) => {
           const badgeTone =
             item.actionInfo.tone === "success"
               ? "success"
@@ -1791,12 +1816,17 @@ function ActivityLog({
         })}
       />
 
-      <PaginationBar
-        page={safePage}
-        pageSize={LOGS_PAGE_SIZE}
-        total={filtered.length}
-        onPageChange={setPage}
-      />
+      {result && (
+        <PaginationBar
+          page={page}
+          pageSize={LOGS_PAGE_SIZE}
+          total={result.matched}
+          summary={hasFilters
+            ? t("admin.filteredCount", { filtered: result.matched, total: result.total })
+            : t("admin.logCount", { total: result.total })}
+          onPageChange={setPage}
+        />
+      )}
     </div>
   );
 }

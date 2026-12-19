@@ -44,7 +44,7 @@ import type {
   WorkspaceSummaryDto,
 } from "@contracts/api";
 import { apiRequest, getTzOffsetMinutes } from "./client";
-import type { AdminActions, AdminSnapshot, AdminTestMailRequest } from "@contracts/api";
+import type { AdminActions, AdminLogPage, AdminLogQuery, AdminSnapshot, AdminTestMailRequest } from "@contracts/api";
 
 function taskAttachmentsPath(workspaceId: string, taskId: string) {
   return `/workspaces/${workspaceId}/tasks/${taskId}/attachments`;
@@ -53,6 +53,8 @@ function taskAttachmentsPath(workspaceId: string, taskId: string) {
 export const api = {
   admin: {
     load: (signal?: AbortSignal) => apiRequest<AdminSnapshot>("/admin", { signal }),
+    logs: (body: AdminLogQuery, signal?: AbortSignal) =>
+      apiRequest<AdminLogPage>("/admin/logs/search", { method: "POST", body, signal }),
     updates: (signal?: AbortSignal) => apiRequest<AdminUpdatesStatus>("/admin/updates", { signal }),
     submitUpdate: (body: UpdateCommand) =>
       apiRequest<void>("/admin/updates", { method: "POST", body }),

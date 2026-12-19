@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using NextTodo.Application.Common;
@@ -9,6 +10,58 @@ namespace NextTodo.Infrastructure.Persistence;
 public sealed class AdminDashboard(NextTodoDbContext db, SitePolicy policy, SiteDefaults defaults,
     TimeProvider clock, IConfiguration config, IAdminMail mail)
 {
+    public async Task<AdminLogPage> ReadLogsAsync(AdminLogQuery request, CancellationToken ct)
+    {
+        static bool InvalidTerms(string[]? terms) =>
+            terms is { Length: > 64 } || terms?.Any(s => string.IsNullOrWhiteSpace(s) || s.Length > 64) == true;
+
+        long snapshot = 0;
+        if (request.Page < 1 || request.PageSize is < 1 or > 500 ||
+            (long)(request.Page - 1) * request.PageSize > int.MaxValue ||
+            request.Category is not (null or "settings" or "review" or "user" or "team" or "mail") ||
+            request.Query is { Length: > 512 } || InvalidTerms(request.ActionCodes) || InvalidTerms(request.DetailTerms) ||
+            request.Snapshot != null && !long.TryParse(request.Snapshot, NumberStyles.None, CultureInfo.InvariantCulture, out snapshot))
+            throw UseCaseException.InvalidInput("INVALID_REQUEST", BackendMessages.InvalidValue);
+
+        // Keep page boundaries stable when new events arrive during navigation or export.
+        var events = db.AdminEvents.AsNoTracking();
+        if (request.Snapshot == null)
+            snapshot = await events.MaxAsync(e => (long?)e.Id, ct) ?? 0;
+        var all = events.Where(e => e.Id <= snapshot);
+        var total = await all.CountAsync(ct);
+        var actors = request.Snapshot == null
+            ? await all.Select(e => e.ActorId).Distinct().ToListAsync(ct)
+            : null;
+        var filtered = all;
+        if (request.ActorId is { } actorId)
+            filtered = filtered.Where(e => e.ActorId == actorId);
+        if (request.Category is { } category)
+        {
+            var prefix = category + ".";
+            filtered = filtered.Where(e => e.Action.StartsWith(prefix) || (category == "settings" && e.Action == "settings"));
+        }
+        if (request.Query?.Trim().ToLowerInvariant() is { Length: > 0 } term)
+        {
+            var actions = request.ActionCodes ?? [];
+            var details = request.DetailTerms ?? [];
+            var people = db.Users.Where(u => u.DisplayName.ToLower().Contains(term) || u.Email.ToLower().Contains(term));
+            var teams = db.Workspaces.Where(w => w.Name.ToLower().Contains(term));
+            filtered = filtered.Where(e =>
+                e.Action.ToLower().Contains(term) || actions.Contains(e.Action) ||
+                e.Detail.ToLower().Contains(term) || details.Any(token => e.Detail.Contains(token)) ||
+                e.Target.ToLower().Contains(term) || e.ActorId.ToString().ToLower().Contains(term) ||
+                people.Select(u => u.Id).Contains(e.ActorId) ||
+                people.Select(u => u.Id.ToString().ToLower()).Contains(e.Target.ToLower()) ||
+                teams.Select(w => w.Id.ToString().ToLower()).Contains(e.Target.ToLower()));
+        }
+
+        var matched = filtered == all ? total : await filtered.CountAsync(ct);
+        var items = await filtered.OrderByDescending(e => e.Id)
+            .Skip((request.Page - 1) * request.PageSize).Take(request.PageSize)
+            .Select(e => new AdminLogDto(e.At, e.ActorId, e.Action, e.Target, e.Detail)).ToListAsync(ct);
+        return new AdminLogPage(items, total, matched, snapshot.ToString(CultureInfo.InvariantCulture), actors);
+    }
+
     public async Task<AdminSnapshotDto> ReadAsync(CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;

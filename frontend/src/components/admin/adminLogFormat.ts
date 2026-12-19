@@ -1,7 +1,7 @@
-import type { AdminLogEntry } from "@contracts/api";
+import type { AdminLogEntry, AdminLogQuery } from "@contracts/api";
 import type { TranslateFn, TranslationKey } from "@/lib/i18n";
 
-export type LogCategory = "settings" | "review" | "user" | "team" | "mail" | "other";
+export type LogCategory = NonNullable<AdminLogQuery["category"]> | "other";
 
 export type LogBadgeVariant = "brand" | "secondary" | "destructive" | "outline";
 
@@ -74,6 +74,27 @@ const FIELD_LABELS: Record<string, TranslationKey> = {
   InviteExpiresAt: "admin.inviteExpires",
   AllowRegistration: "admin.registration",
 };
+
+// The database stores action codes and field names, while users search their translated labels.
+export function logSearchTerms(query: string, t: TranslateFn) {
+  const term = query.trim().toLowerCase();
+  if (!term) return {};
+  const matches = (key: TranslationKey) => t(key).toLowerCase().includes(term);
+  const actionCodes = Object.keys(ACTION_CATALOG).filter((code) => matches(ACTION_CATALOG[code].key));
+  const labels: Record<string, TranslationKey> = {
+    ...FIELD_LABELS,
+    true: "admin.boolTrue", false: "admin.boolFalse", "-1": "admin.unlimited",
+    open: "admin.open", invite_only: "admin.invite_only", disabled: "admin.closed",
+    root: "admin.role.root", operator: "admin.role.operator", auditor: "admin.role.auditor",
+    none: "admin.role.none", pending: "admin.pending", active: "admin.active", rejected: "admin.rejected",
+    review: "admin.logDetail.mailFailedReview", test: "admin.logDetail.mailFailedTest",
+    reset: "admin.logDetail.mailFailedReset",
+  };
+  const detailTerms = Object.keys(labels).filter((token) => matches(labels[token]));
+  if (matches("admin.inviteUses")) detailTerms.push("InviteUses");
+  if (matches("admin.disabled")) detailTerms.push("disabled");
+  return { query: query.trim(), actionCodes, detailTerms };
+}
 
 const TEXT_FIELDS = new Set(["LoginNotice", "Banner", "Popup"]);
 

@@ -219,15 +219,19 @@ public sealed class AdministrationTests
         var (root, account) = await BootstrapAsync(factory);
         var client = factory.CreateApiClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/admin")).StatusCode);
+        var logQuery = new AdminLogQuery(1, 25);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostJsonAsync("/api/admin/logs/search", logQuery)).StatusCode);
         var user = (await client.RegisterAsync("operator@example.test", Password, "Operator")).User;
         var other = factory.CreateApiClient();
         var target = (await other.RegisterAsync("target@example.test", Password, "Target")).User;
         var logout = new { id = target.Id, action = "logout" };
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/admin")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostJsonAsync("/api/admin/logs/search", logQuery)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostJsonAsync("/api/admin/user", logout)).StatusCode);
         await SetAsync(root, "user", new { id = user.Id, action = "role", role = "auditor" });
         Assert.Equal("auditor", (await client.LoginAsync(user.Email, Password)).AdminRole);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/admin")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostJsonAsync("/api/admin/logs/search", logQuery)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostJsonAsync("/api/admin/user", logout)).StatusCode);
 
         await SetAsync(root, "user", new { id = user.Id, action = "role", role = "operator" });
@@ -274,6 +278,58 @@ public sealed class AdministrationTests
         Assert.True((await DashboardAsync(root)).GetProperty("settings").GetProperty("maintenance").GetBoolean());
         await SetAsync(root, "settings", Open);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/workspaces")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logs_PageAndFilterAllHistory_WithoutShiftingWhenEventsArrive()
+    {
+        const string route = "/api/admin/logs/search";
+        await using var factory = new TestWebApplicationFactory();
+        var (root, account) = await BootstrapAsync(factory);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        var oldActor = Guid.NewGuid();
+        var team = Assert.Single(account.Workspaces);
+        (await db.Workspaces.SingleAsync(w => w.Id == team.Id)).Name = "Historic Team";
+        db.AdminEvents.Add(new AdminEvent
+        {
+            ActorId = oldActor, At = DateTime.UtcNow, Action = "team.disable",
+            Target = team.Id.ToString(), Detail = "Disabled false → true"
+        });
+        await db.SaveChangesAsync();
+        db.AdminEvents.AddRange(Enumerable.Range(1, 500).Select(i => new AdminEvent
+        {
+            ActorId = account.User.Id, At = DateTime.UtcNow, Action = "settings", Target = $"event-{i}"
+        }));
+        await db.SaveChangesAsync();
+
+        async Task<AdminLogPage> Search(AdminLogQuery query) =>
+            await TestApiClient.ReadJsonAsync<AdminLogPage>(await root.PostJsonAsync(route, query));
+        var query = new AdminLogQuery(1, 25);
+        var first = await Search(query);
+        Assert.Equal(501, first.Total);
+        Assert.Equal(25, first.Items.Count);
+        Assert.Equal("event-500", first.Items[0].Target);
+        Assert.Contains(oldActor, first.ActorIds!);
+        db.AdminEvents.Add(new AdminEvent { ActorId = account.User.Id, At = DateTime.UtcNow, Action = "team.disable" });
+        await db.SaveChangesAsync();
+        query = query with { Snapshot = first.Snapshot };
+        Assert.Equal(oldActor, Assert.Single((await Search(query with { Page = 21 })).Items).ActorId);
+        Assert.Equal(500, (await Search(query with { PageSize = 500 })).Items.Count);
+        Assert.Equal(oldActor, Assert.Single((await Search(query with { Page = 2, PageSize = 500 })).Items).ActorId);
+        Assert.Equal(502, (await Search(query with { Snapshot = null })).Total);
+        var filtered = await Search(query with { Category = "team", ActorId = oldActor, Query = "HISTORIC" });
+        Assert.Equal(501, filtered.Total);
+        Assert.Equal(1, filtered.Matched);
+        Assert.Equal(oldActor, Assert.Single(filtered.Items).ActorId);
+        Assert.Equal(0, (await Search(query with { Category = "settings", ActorId = oldActor })).Matched);
+        Assert.Equal(500, (await Search(query with { Query = "admin" })).Matched);
+        Assert.Equal(1, (await Search(query with { Query = "false" })).Matched);
+        Assert.Equal(1, (await Search(query with { Query = "禁用团队", ActionCodes = ["team.disable"] })).Matched);
+        Assert.Equal(1, (await Search(query with { Query = "已禁用", DetailTerms = ["Disabled"] })).Matched);
+        foreach (var invalid in new[] { query with { Page = 0 }, query with { PageSize = 501 },
+                     query with { Snapshot = "-1" }, query with { Category = "unknown" }, query with { Page = int.MaxValue } })
+            await ErrorAsync(await root.PostJsonAsync(route, invalid), HttpStatusCode.BadRequest, "INVALID_REQUEST");
     }
 
     [Fact]

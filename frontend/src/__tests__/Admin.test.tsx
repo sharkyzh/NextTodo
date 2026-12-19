@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
+  AdminLogPage,
   AdminSnapshot,
   AdminTeam,
   AdminUpdatesStatus,
@@ -13,6 +14,7 @@ import { ApiError } from "@/api/client";
 import { api } from "@/api/endpoints";
 import { App } from "@/App";
 import { AdminUpdates } from "@/components/admin/AdminUpdates";
+import * as logFormat from "@/components/admin/adminLogFormat";
 import {
   buildLogsCsv,
   buildLogsJson,
@@ -172,6 +174,19 @@ async function selectAdminSignOut(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("menuitem", { name: "退出登录" }));
 }
 
+function mockLogPages(logs: AdminSnapshot["logs"]) {
+  return vi.spyOn(api.admin, "logs").mockImplementation(async ({ page, pageSize, category }) => {
+    const filtered = category ? logs.filter((log) => log.action.split(".")[0] === category) : logs;
+    return {
+      items: filtered.slice((page - 1) * pageSize, page * pageSize),
+      total: logs.length,
+      matched: filtered.length,
+      snapshot: "702",
+      actorIds: [...new Set(logs.map((log) => log.actorId))],
+    };
+  });
+}
+
 async function openAdmin(
   role: AdminUser["role"] = "root",
   account = session.user,
@@ -181,6 +196,7 @@ async function openAdmin(
   window.history.replaceState(null, "", initialPath);
   vi.spyOn(api.auth, "me").mockResolvedValue({ ...session, user: account, adminRole: role });
   vi.spyOn(api.admin, "load").mockResolvedValue(customSnapshot ?? snapshot(role));
+  mockLogPages(customSnapshot?.logs ?? []);
   vi.spyOn(api.admin, "save").mockResolvedValue(undefined);
   render(<App />);
   if (initialPath === "/admin") {
@@ -271,6 +287,33 @@ describe("site administration", () => {
   };
   const updateStatus = { currentVersion: "1.0.0", online: true, queued: false };
   const progress = { downloadedBytes: 1048576, step: null, recovery: null, accessDenied: false };
+
+  it("shows the latest failure and lets admins inspect older update results independently", async () => {
+    const user = userEvent.setup();
+    const entry = { automatic: false, channel: null, commit: "1234567890abcdef", version: "1.1.0" };
+    vi.spyOn(api.admin, "updates").mockResolvedValue({
+      ...updateStatus,
+      state: { ...updateState, phase: "idle", history: [
+        { ...entry, at: 1797650000, result: "deployFailed" },
+        { ...entry, at: 1797640000, result: "success", automatic: true },
+        { ...entry, at: 1797630000, result: "notForward", version: null, commit: null },
+      ] },
+    });
+    render(<AdminUpdates />);
+    const latest = await screen.findByText("部署失败");
+    const failure = screen.getByText(/核实服务和回滚状态/);
+    const skipped = screen.getByText(/目标版本较旧/);
+    expect(failure).toBeVisible();
+    expect(skipped).not.toBeVisible();
+    expect(screen.getByText("升级成功")).toBeVisible();
+    expect(screen.getByText("自动")).toBeVisible();
+    expect(screen.getByText("版本未知")).toBeVisible();
+    await user.click(screen.getByText("已跳过"));
+    expect(skipped).toBeVisible();
+    await user.click(latest);
+    expect(failure).not.toBeVisible();
+    expect(skipped).toBeVisible();
+  });
 
   it("retains byte progress while reconnecting and reports service access and recovery separately", async () => {
     vi.useFakeTimers();
@@ -1168,19 +1211,37 @@ describe("site administration", () => {
         },
       ],
     };
-    const user = await openAdmin("root", session.user, logSnap, "/admin/logs");
+    const user = await openAdmin("root", session.user, logSnap, "/admin");
+    const download = vi.spyOn(logFormat, "downloadTextFile").mockImplementation(() => {});
+    mockLogPages([...logSnap.logs, ...Array.from({ length: 617 }, (_, i) => ({
+      ...logSnap.logs[2], target: `archive-${i}`,
+    }))]);
+    await user.click(screen.getByRole("button", { name: "操作日志" }));
 
     expect(await screen.findByText("更新系统设置")).toBeVisible();
     expect(screen.getByText(/注册模式: 开放注册 → 仅限邀请/)).toBeVisible();
-    expect(screen.getByText(/当前仅显示最新 3 条，数据库共记录 620 条/)).toBeVisible();
+    expect(screen.getByText("共 620 条")).toBeVisible();
+    expect(screen.getByText("第 1 / 25 页")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "导出 JSON" }));
+    await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(download.mock.calls[0][0])).toHaveLength(620);
+    expect(download.mock.calls[0][0]).toContain("archive-616");
+    expect(api.admin.logs).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 2, pageSize: 500, snapshot: "702" }), expect.any(AbortSignal),
+    );
 
     // Filter by category
     await user.click(screen.getByRole("button", { name: "筛选" }));
     await user.click(screen.getByRole("combobox", { name: "操作分类" }));
     await user.click(await screen.findByRole("option", { name: "团队管理" }));
     await user.click(screen.getByRole("button", { name: "应用筛选" }));
+    expect(await screen.findByText("匹配 1 条，共 620 条")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "下一页" })).toBeNull();
     expect(screen.queryByText("更新系统设置")).toBeNull();
     expect(screen.getByText("禁用团队")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "导出 CSV" }));
+    expect(download.mock.calls[1][0]).toContain("禁用团队");
+    expect(download.mock.calls[1][0]).not.toContain("archive-616");
 
     // Click target team -> jumps directly to team DetailSheet
     await user.click(screen.getByRole("button", { name: "Engineering" }));
@@ -1223,6 +1284,31 @@ describe("site administration", () => {
       },
     ]);
     expect(JSON.parse(json)[0].actionCode).toBe("settings");
+  });
+
+  it("ignores obsolete searches, retries failures and clears logs when access is revoked", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/logs");
+    expect(await screen.findByText("共 0 条")).toBeVisible();
+    const slow = createDeferred<AdminLogPage>();
+    const logs = vi.mocked(api.admin.logs).mockReturnValueOnce(slow.promise)
+      .mockRejectedValueOnce(new Error("查询失败"))
+      .mockResolvedValueOnce({ items: [], total: 620, matched: 0, snapshot: "702" })
+      .mockRejectedValueOnce(new ApiError(403, "ADMIN_REQUIRED", "Revoked"));
+    const search = screen.getByRole("searchbox", { name: "搜索操作、对象、操作人或详情" });
+    await user.type(search, "禁用团队");
+    await waitFor(() => expect(logs).toHaveBeenCalledWith(
+      expect.objectContaining({ query: "禁用团队", actionCodes: ["team.disable"], page: 1 }), expect.any(AbortSignal),
+    ));
+    await user.type(search, "a");
+    expect(await screen.findByText("查询失败")).toBeVisible();
+    expect(screen.getByRole("button", { name: "导出 CSV" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText("匹配 0 条，共 620 条")).toBeVisible();
+    await act(async () => slow.resolve({ items: [], total: 17, matched: 0, snapshot: "702" }));
+    expect(screen.getByText("匹配 0 条，共 620 条")).toBeVisible();
+    await user.clear(search);
+    expect(await screen.findByRole("alert")).toHaveTextContent("无权访问系统管理");
+    expect(screen.queryByRole("button", { name: "导出 CSV" })).toBeNull();
   });
 
   it("supports trend range switching with interactive zero-value days and newest-first table summary", async () => {
@@ -1716,8 +1802,9 @@ describe("site administration", () => {
       .mockResolvedValueOnce(logSnap)
       .mockRejectedValueOnce(new ApiError(403, "MAINTENANCE", "系统维护中"));
 
+    mockLogPages(logSnap.logs);
     render(<App />);
-    expect(await screen.findByRole("button", { name: "导出 CSV" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "导出 CSV" })).toBeEnabled());
 
     await user.click(screen.getByRole("button", { name: "刷新" }));
     const deniedAfterRefresh = await screen.findByRole("alert");
@@ -1728,7 +1815,7 @@ describe("site administration", () => {
 
     // Recover and then hit 403 MAINTENANCE on refresh -> clears snapshot & renders Retry + Back buttons
     await user.click(screen.getByRole("button", { name: "刷新" }));
-    expect(await screen.findByRole("button", { name: "导出 CSV" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "导出 CSV" })).toBeEnabled());
     expect(screen.getByRole("button", { name: "系统设置" })).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "刷新" }));
@@ -1895,7 +1982,7 @@ describe("site administration", () => {
     expect(screen.getByRole("combobox", { name: "邀请码状态" })).toHaveTextContent("邀请码 · 正常");
     await user.click(screen.getByRole("button", { name: "清除团队状态筛选" }));
     expect(status).toHaveFocus();
-    expect(screen.getByText("显示 1 / 共 2 条")).toBeVisible();
+    expect(screen.getByText("匹配 1 条，共 2 条")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "清除邀请码状态筛选" }));
     expect(screen.getByText("共 2 个团队")).toBeVisible();
   });
@@ -1987,29 +2074,35 @@ describe("site administration", () => {
     );
 
     // Users: 22 total -> page 1 of 2 (20 rows)
-    expect(await screen.findByText("第 1 / 2 页 · 共 22 条")).toBeVisible();
+    expect(await screen.findByText("共 22 位用户")).toBeVisible();
+    expect(screen.getByText("第 1 / 2 页")).toBeVisible();
     // Sort by storage_desc -> User 01 (9 MB) moves to page 1
     await user.click(screen.getByRole("combobox", { name: "排序方式" }));
     await user.click(await screen.findByRole("option", { name: "附件用量从高到低" }));
     expect(screen.getByRole("button", { name: /User 01/ })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(screen.getByText("第 2 / 2 页 · 共 22 条")).toBeVisible();
+    expect(await screen.findByText("第 2 / 2 页")).toBeVisible();
+    expect(screen.getByText("共 22 位用户")).toBeVisible();
 
     // Teams: 21 total -> page 1 of 2 (20 rows)
     await user.click(screen.getByRole("button", { name: "团队" }));
-    expect(await screen.findByText("第 1 / 2 页 · 共 21 条")).toBeVisible();
+    expect(await screen.findByText("共 21 个团队")).toBeVisible();
+    expect(screen.getByText("第 1 / 2 页")).toBeVisible();
     await user.click(screen.getByRole("combobox", { name: "排序方式" }));
     await user.click(await screen.findByRole("option", { name: "任务数从高到低" }));
     expect(screen.getByRole("button", { name: "Team 01" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(screen.getByText("第 2 / 2 页 · 共 21 条")).toBeVisible();
+    expect(await screen.findByText("第 2 / 2 页")).toBeVisible();
+    expect(screen.getByText("共 21 个团队")).toBeVisible();
 
     // Logs: 26 total -> page 1 of 2 (25 rows), page 2 has 26th log
     await user.click(screen.getByRole("button", { name: "操作日志" }));
-    expect(await screen.findByText("第 1 / 2 页 · 共 26 条")).toBeVisible();
+    expect(await screen.findByText("共 26 条")).toBeVisible();
+    expect(screen.getByText("第 1 / 2 页")).toBeVisible();
     expect(screen.queryByText("log-target-26@example.com")).toBeNull();
     await user.click(screen.getByRole("button", { name: "下一页" }));
-    expect(screen.getByText("第 2 / 2 页 · 共 26 条")).toBeVisible();
+    expect(await screen.findByText("第 2 / 2 页")).toBeVisible();
+    expect(screen.getByText("共 26 条")).toBeVisible();
     expect(screen.getByText("log-target-26@example.com")).toBeVisible();
   });
 
@@ -3194,11 +3287,11 @@ describe("site administration", () => {
     await user.click(screen.getByRole("option", { name: "正常" }));
     await user.click(role);
     await user.click(screen.getByRole("option", { name: "普通用户" }));
-    expect(screen.getByText("显示 1 / 共 3 条")).toBeVisible();
+    expect(screen.getByText("匹配 1 条，共 3 条")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "清除状态筛选" }));
     expect(status).toHaveFocus();
     expect(role).toHaveTextContent("普通用户");
-    expect(screen.getByText("显示 2 / 共 3 条")).toBeVisible();
+    expect(screen.getByText("匹配 2 条，共 3 条")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "清除系统角色筛选" }));
     expect(screen.getByText("共 3 位用户")).toBeVisible();
   });
@@ -3258,7 +3351,7 @@ describe("site administration", () => {
 
     expect(screen.getByRole("button", { name: /Chen chen@example.com/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Lin lin@example.com/ })).toBeNull();
-    expect(screen.getByText("显示 1 / 共 3 条")).toBeVisible();
+    expect(screen.getByText("匹配 1 条，共 3 条")).toBeVisible();
 
     // Selecting an out-of-order end date (day 10 < day 15) auto-clears start date
     await user.click(filters);
@@ -3270,7 +3363,7 @@ describe("site administration", () => {
     await applyFilters();
     expect(screen.getByRole("button", { name: /Lin lin@example.com/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Chen chen@example.com/ })).toBeNull();
-    expect(screen.getByText("显示 2 / 共 3 条")).toBeVisible();
+    expect(screen.getByText("匹配 2 条，共 3 条")).toBeVisible();
 
     // Clear end date from popover restores all users
     await user.click(filters);
@@ -3286,7 +3379,7 @@ describe("site administration", () => {
     const startPopoverAgain = within(await screen.findByRole("dialog", { name: "注册起始日期" }));
     await user.click(startPopoverAgain.getByRole("button", { name: new RegExp(`^${year}年${month + 1}月15日 `) }));
     await applyFilters();
-    expect(screen.getByText("显示 1 / 共 3 条")).toBeVisible();
+    expect(screen.getByText("匹配 1 条，共 3 条")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "重置筛选" }));
     expect(screen.getByText("共 3 位用户")).toBeVisible();
 

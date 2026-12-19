@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-CN" data-theme-palette="teal">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NextTodo · 系统更新记录预览</title>
+  <link rel="icon" href="data:,">
+  <style>
+    /* 离线预览采用 frontend/src/index.css 中的浅色和深色主题值。 */
+    :root {
+      color-scheme: light;
+      --success: light-dark(#16a34a, #4ade80);
+      --success-text: light-dark(#166534, #86efac);
+      --success-soft: light-dark(rgb(22 163 74 / 10%), rgb(74 222 128 / 14%));
+      --danger: light-dark(#dc2626, #f87171);
+      --danger-text: light-dark(#991b1b, #fecaca);
+      --danger-soft: light-dark(rgb(220 38 38 / 10%), rgb(248 113 113 / 14%));
+      --shadow-sm: 0 1px 2px #0f172a0d, 0 1px 1px #0f172a08;
+    }
+    :root.dark { color-scheme: dark; --shadow-sm: 0 1px 2px rgb(0 0 0 / 22%); }
+    [data-theme-palette="teal"] {
+      --bg-canvas: light-dark(#f2f8f6, #0a1312);
+      --bg-surface: light-dark(#ffffff, #162724);
+      --bg-muted: light-dark(#e7f2ef, #101d1b);
+      --bg-hover: light-dark(#ddece7, #213934);
+      --border-subtle: light-dark(#d3e4de, #28423d);
+      --brand: light-dark(#0c7068, #5eead4);
+      --text-primary: light-dark(#0f2422, #eef7f5);
+      --text-secondary: light-dark(#3b5754, #b5cfc9);
+      --text-muted: light-dark(#4d6965, #96b5ae);
+    }
+    [data-theme-palette="indigo"] {
+      --bg-canvas: light-dark(#f3f5fb, #0c0e15);
+      --bg-surface: light-dark(#ffffff, #191f2e);
+      --bg-muted: light-dark(#eaeef7, #121622);
+      --bg-hover: light-dark(#e2e7f3, #242d42);
+      --border-subtle: light-dark(#dce2ee, #2c354c);
+      --brand: light-dark(#4f46e5, #8c9bff);
+      --text-primary: light-dark(#111827, #f3f5fa);
+      --text-secondary: light-dark(#425066, #bcc6d8);
+      --text-muted: light-dark(#556277, #9eaac0);
+    }
+    [data-theme-palette="amber"] {
+      --bg-canvas: light-dark(#f9f5ee, #140f0b);
+      --bg-surface: light-dark(#fffefb, #261d15);
+      --bg-muted: light-dark(#f2eadf, #1d1610);
+      --bg-hover: light-dark(#ece1d1, #36291e);
+      --border-subtle: light-dark(#e6d8c3, #423225);
+      --brand: light-dark(#a34808, #f5b864);
+      --text-primary: light-dark(#23180f, #f7f0e8);
+      --text-secondary: light-dark(#574333, #cfbeac);
+      --text-muted: light-dark(#685241, #b5a18d);
+    }
+    [data-theme-palette="rose"] {
+      --bg-canvas: light-dark(#faf4f7, #140e16);
+      --bg-surface: light-dark(#ffffff, #261c2b);
+      --bg-muted: light-dark(#f3e8ee, #1c1420);
+      --bg-hover: light-dark(#ecdee6, #36283d);
+      --border-subtle: light-dark(#e6d4df, #42304a);
+      --brand: light-dark(#be185d, #f08cba);
+      --text-primary: light-dark(#231420, #f8eff5);
+      --text-secondary: light-dark(#574252, #d0b9ca);
+      --text-muted: light-dark(#6a5364, #b79db0);
+    }
+    [data-theme-palette="cloud"] {
+      --bg-canvas: light-dark(#f7f9fc, #111317);
+      --bg-surface: light-dark(#ffffff, #20242c);
+      --bg-muted: light-dark(#edf2f8, #181b20);
+      --bg-hover: light-dark(#eef3f9, #2d333f);
+      --border-subtle: light-dark(#dfe6f0, #343b48);
+      --brand: light-dark(#1a63d8, #93c5fd);
+      --text-primary: light-dark(#1a1e24, #e8ecf2);
+      --text-secondary: light-dark(#444b55, #bdc5d0);
+      --text-muted: light-dark(#525c68, #a6b0c0);
+    }
+    :root[data-theme-palette="cloud"] {
+      --shadow-sm: 0 2px 6px rgb(26 70 130 / 8%), 0 1px 2px rgb(26 70 130 / 4%);
+      --cloud-glow: light-dark(#c8e4ff, #183659);
+      --cloud-haze: light-dark(#e2f0fe, #15273d);
+    }
+    :root.dark[data-theme-palette="cloud"] { --shadow-sm: 0 2px 6px rgb(0 0 0 / 28%); }
+    [data-theme-palette="cloud"] body {
+      background-image: radial-gradient(ellipse 54% 52% at 53% 55%, var(--cloud-glow), var(--cloud-haze) 39%, transparent);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font: 14px/1.5 Inter, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", sans-serif;
+    }
+    main { width: min(768px, 100% - 24px); margin: auto; padding-block: clamp(20px, 7vh, 72px); }
+    header, .controls, button, .badge, .meta { display: flex; align-items: center; }
+    header { justify-content: space-between; flex-wrap: wrap; gap: 14px; margin-bottom: 18px; }
+    h1, h2 { margin: 0; font-weight: 600; }
+    h1 { font-size: 20px; }
+    h2 { font-size: 14px; margin-bottom: 4px; }
+    .controls { gap: 8px; }
+    select, button {
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      height: 36px;
+      padding: 0 10px;
+      color: var(--text-secondary);
+      background: var(--bg-surface);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      gap: 6px;
+    }
+    button:hover, select:hover { background: var(--bg-hover); }
+    button[aria-pressed="true"] { color: var(--brand); border-color: var(--brand); }
+    :focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+    svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+    section {
+      container-type: inline-size;
+      margin-inline: auto;
+      padding: 22px 24px 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+    main.narrow section { max-width: 366px; padding: 18px 16px 6px; }
+    ul { padding: 0; margin: 0; list-style: none; }
+    li + li { border-top: 1px solid var(--border-subtle); }
+    .record {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto 14px;
+      align-items: center;
+      gap: 4px 9px;
+      padding-block: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+    .badge {
+      min-width: 80px;
+      justify-content: center;
+      gap: 6px;
+      background: var(--success-soft);
+      color: var(--success-text);
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 22px;
+    }
+    .badge::before { content: ""; background: var(--success); width: 6px; height: 6px; border-radius: 50%; }
+    .meta { grid-column: 1 / -1; gap: 4px 10px; color: var(--text-secondary); font-size: 12px; flex-wrap: wrap; }
+    .meta > * + *::before { content: "·"; margin-right: 10px; color: var(--text-muted); }
+    code { font: 12px/1.5 Consolas, monospace; }
+    .meta code { color: var(--text-muted); }
+    summary { list-style: none; cursor: pointer; border-radius: 4px; }
+    summary::-webkit-details-marker { display: none; }
+    summary:hover strong, summary:hover::after { color: var(--brand); }
+    summary .badge { color: var(--danger-text); background: var(--danger-soft); }
+    summary .badge::before { background: var(--danger); }
+    summary::after {
+      content: "";
+      grid-area: 1 / 3;
+      justify-self: center;
+      color: var(--text-muted);
+      width: 7px;
+      height: 7px;
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      transform: translateY(-2px) rotate(45deg);
+    }
+    details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+    p { margin: 0 0 13px; padding-inline: 10px; border-left: 2px solid var(--danger); font-size: 13px; }
+    p code { background: var(--bg-muted); padding: 1px 4px; border-radius: 4px; }
+    @container (max-width: 425px) {
+      .meta { display: grid; grid-template-columns: max-content auto; gap: 2px 12px; }
+      .meta > * + *::before { content: none; }
+    }
+    @media (max-width: 540px) {
+      section { padding: 18px 16px 6px; }
+      header { align-items: start; flex-direction: column; }
+      select, button { height: 44px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>系统更新</h1>
+      <div class="controls" role="group" aria-label="预览设置">
+        <select aria-label="主题配色">
+          <option value="teal">松石</option>
+          <option value="indigo">靛蓝</option>
+          <option value="amber">琥珀</option>
+          <option value="rose">暮莓</option>
+          <option value="cloud">云蓝</option>
+        </select>
+        <button type="button" id="dark" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg>
+          深色
+        </button>
+        <button type="button" id="mobile" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/></svg>
+          窄屏
+        </button>
+      </div>
+    </header>
+    <section aria-labelledby="history">
+      <h2 id="history">最近记录</h2>
+      <ul>
+        <li>
+          <div class="record">
+            <strong>v0.0.1-beta.10</strong>
+            <span class="badge">升级成功</span>
+            <span class="meta">
+              <time datetime="2026-12-19T05:05:42">2026/12/19 05:05:42</time>
+              <span>手动</span><span>Beta 版 (Dev)</span>
+              <code>bb61393384</code>
+            </span>
+          </div>
+        </li>
+        <li>
+          <div class="record">
+            <strong>v0.0.1-beta.6</strong>
+            <span class="badge">升级成功</span>
+            <span class="meta">
+              <time datetime="2026-12-18T22:33:26">2026/12/18 22:33:26</time>
+              <span>手动</span><span>Beta 版 (Dev)</span>
+              <code>24cf7a7435</code>
+            </span>
+          </div>
+        </li>
+        <li><details open>
+          <summary class="record">
+            <strong>v0.0.1-beta.4</strong>
+            <span class="badge">部署失败</span>
+            <span class="meta">
+              <time datetime="2026-12-18T19:21:28">2026/12/18 19:21:28</time>
+              <span>手动</span><span>Beta 版 (Dev)</span>
+              <code>95742fbd62</code>
+            </span>
+          </summary>
+          <p>请查看 <code>worker.log</code> 并核实服务和回滚状态。</p>
+        </details>
+        </li>
+        <li><details>
+          <summary class="record">
+            <strong>v0.0.1-beta.2</strong>
+            <span class="badge">未部署</span>
+            <span class="meta">
+              <time datetime="2026-12-17T21:25:08">2026/12/17 21:25:08</time>
+              <span>手动</span><span>Beta 版 (Dev)</span>
+              <code>c32a293711</code>
+            </span>
+          </summary>
+          <p>构建或版本校验失败，未部署。请查看 <code>worker.log</code>。</p>
+        </details>
+        </li>
+      </ul>
+    </section>
+  </main>
+  <script>
+    const root = document.documentElement;
+    document.querySelector("select").addEventListener("change", event => {
+      root.dataset.themePalette = event.target.value;
+    });
+    document.getElementById("dark").addEventListener("click", event => {
+      event.currentTarget.setAttribute("aria-pressed", root.classList.toggle("dark"));
+    });
+    document.getElementById("mobile").addEventListener("click", event => {
+      event.currentTarget.setAttribute("aria-pressed", document.querySelector("main").classList.toggle("narrow"));
+    });
+  </script>
+</body>
+</html>

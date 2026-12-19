@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Download, ExternalLink, GitBranch, RefreshCw, X } from "lucide-react";
+import { Check, ChevronDown, Download, ExternalLink, GitBranch, RefreshCw, X } from "lucide-react";
 import type { AdminUpdatesStatus, UpdateCommand } from "@contracts/api";
 import { api } from "@/api/endpoints";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,45 @@ function running(status: AdminUpdatesStatus | null) {
 }
 
 type UpdateState = NonNullable<AdminUpdatesStatus["state"]>;
+
+function UpdateHistoryRow({ entry, latest }: { entry: UpdateState["history"][number]; latest: boolean }) {
+  const { t, locale } = useI18n();
+  const success = entry.result === "success";
+  const tone = success ? "bg-success-soft text-success-text before:bg-success"
+    : entry.result === "notForward" ? "bg-warning-soft text-warning-text before:bg-warning"
+    : "bg-destructive-soft text-danger-text before:bg-destructive";
+  const row = (
+    <span className="grid grid-cols-[minmax(0,1fr)_auto_14px] items-center gap-x-[9px] gap-y-1 py-[13px] tabular-nums">
+      <span className="text-sm font-semibold text-foreground [overflow-wrap:anywhere] group-hover/record:text-primary @xs:text-[15px]">
+        {entry.version ? `v${entry.version}` : t("admin.update.history.unknownVersion")}
+      </span>
+      <span className={`inline-flex min-w-20 items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium leading-[22px] before:size-1.5 before:rounded-full ${tone}`}>
+        {t(`admin.update.history.${entry.result}`)}
+      </span>
+      {!success && (
+        <ChevronDown aria-hidden="true" size={14} className="text-muted-foreground group-hover/record:text-primary group-open/record:rotate-180" />
+      )}
+      <span className="col-span-full grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-text-secondary
+        @md:flex @md:flex-wrap @md:gap-x-2.5 @md:[&>*+*]:before:mr-2.5 @md:[&>*+*]:before:content-['·']">
+        <time>{new Date(entry.at * 1000).toLocaleString(locale)}</time>
+        <span>{t(entry.automatic ? "admin.update.scheduled" : "admin.update.manual")}</span>
+        <span>{t(`admin.update.${entry.channel ?? "Dev"}`)}</span>
+        <code className="text-muted-foreground" title={entry.commit ?? undefined}>{entry.commit?.slice(0, 10) ?? "—"}</code>
+      </span>
+    </span>
+  );
+  if (success) return row;
+  return (
+    <details open={latest} className="group/record">
+      <summary className="cursor-pointer list-none rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        {row}
+      </summary>
+      <p className={`mt-2 mb-[13px] border-l-2 px-2.5 text-[13px] text-foreground ${entry.result === "notForward" ? "border-warning" : "border-destructive"}`}>
+        {t(`admin.update.${entry.result}`)}
+      </p>
+    </details>
+  );
+}
 
 function UpdateProgress({ phase, state }: { phase: string; state: UpdateState }) {
   const { t } = useI18n();
@@ -186,7 +225,7 @@ export function AdminUpdates() {
             </Select>
           </div>
           <Button variant="outline" size="sm" disabled={disabled} onClick={() => submit({ action: "check", channel })}>
-            <RefreshCw className={phase === "checking" ? "motion-safe:animate-spin" : ""} />
+            <RefreshCw size={16} className={phase === "checking" ? "motion-safe:animate-spin" : ""} />
             {t("admin.update.check")}
           </Button>
         </div>
@@ -264,28 +303,15 @@ export function AdminUpdates() {
           disabled={disabled} onCheckedChange={(enabled) =>
             enabled ? setConfirm({ action: "enable", channel }) : void submit({ action: "disable", channel })} />
       </Card>
-      <Card className="space-y-3 rounded-xl p-5 shadow-[var(--shadow-sm)] sm:p-6">
-        <section className="space-y-2 text-sm">
+      <Card className="rounded-xl p-5 shadow-[var(--shadow-sm)] has-[ul]:pb-2.5 sm:p-6">
+        <section className="space-y-1 text-sm">
           <h2 className="font-semibold text-foreground">{t("admin.update.history")}</h2>
           {!state?.history.length && <p className="text-text-secondary">{t("admin.update.empty")}</p>}
           {!!state?.history.length && (
-            <ul className="divide-y divide-border">
+            <ul className="@container divide-y divide-border">
               {state.history.map((entry, index) => (
-                <li key={index} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-3 first:pt-1 last:pb-0">
-                  <time className="text-xs text-text-secondary tabular-nums">{time(entry.at)}</time>
-                  <span className="text-xs text-text-secondary">{t(entry.automatic ? "admin.update.scheduled" : "admin.update.manual")}</span>
-                  <span className="text-xs font-medium text-foreground">{t(`admin.update.${entry.channel ?? "Dev"}`)}</span>
-                  {entry.version && <span className="font-medium tabular-nums">v{entry.version}</span>}
-                  <code className="rounded bg-muted px-1.5 py-0.5 text-xs text-text-secondary" title={entry.commit ?? undefined}>{entry.commit?.slice(0, 10) ?? "—"}</code>
-                  <span
-                    className={
-                      entry.result === "success"
-                        ? "ml-auto rounded-full bg-success-soft px-2 py-0.5 text-xs font-medium text-success-text"
-                        : "ml-auto rounded-full bg-destructive-soft px-2 py-0.5 text-xs font-medium text-danger-text"
-                    }
-                  >
-                    {t(`admin.update.${entry.result}`)}
-                  </span>
+                <li key={`${entry.at}-${entry.commit}-${entry.result}`}>
+                  <UpdateHistoryRow entry={entry} latest={index === 0} />
                 </li>
               ))}
             </ul>

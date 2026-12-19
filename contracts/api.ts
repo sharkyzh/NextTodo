@@ -227,6 +227,25 @@ export interface AdminTeam {
   inviteHistory: { userId: string; at: string }[];
 }
 
+export interface AdminLogQuery {
+  page: number;
+  pageSize: number;
+  snapshot?: string;
+  category?: "settings" | "review" | "user" | "team" | "mail";
+  actorId?: string;
+  query?: string;
+  actionCodes?: string[];
+  detailTerms?: string[];
+}
+
+export interface AdminLogPage {
+  items: AdminLogEntry[];
+  total: number;
+  matched: number;
+  snapshot: string;
+  actorIds?: string[] | null;
+}
+
 export interface AdminLogEntry {
   at: string;
   actorId: string;

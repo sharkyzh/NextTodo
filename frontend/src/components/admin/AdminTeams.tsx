@@ -230,17 +230,13 @@ export function TeamsView({
         }))}
       />
 
-      {(filtered.length !== teams.length || totalPages === 1) && (
-        <p role="status" className="px-1 text-right text-xs text-text-secondary tabular-nums">
-          {filtered.length === teams.length
-            ? t("admin.teamCount", { total: teams.length })
-            : t("admin.filteredCount", { filtered: filtered.length, total: teams.length })}
-        </p>
-      )}
       <PaginationBar
         page={safePage}
         pageSize={TEAMS_PAGE_SIZE}
         total={filtered.length}
+        summary={filtered.length === teams.length
+          ? t("admin.teamCount", { total: teams.length })
+          : t("admin.filteredCount", { filtered: filtered.length, total: teams.length })}
         onPageChange={setPage}
       />
 

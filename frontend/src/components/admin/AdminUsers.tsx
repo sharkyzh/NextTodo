@@ -686,17 +686,13 @@ export function UsersView({
         }))}
       />
 
-      {(filtered.length !== users.length || totalPages === 1) && (
-        <p role="status" className="px-1 text-right text-xs text-text-secondary tabular-nums">
-          {filtered.length === users.length
-            ? t("admin.userCount", { total: users.length })
-            : t("admin.filteredCount", { filtered: filtered.length, total: users.length })}
-        </p>
-      )}
       <PaginationBar
         page={safePage}
         pageSize={USERS_PAGE_SIZE}
         total={filtered.length}
+        summary={filtered.length === users.length
+          ? t("admin.userCount", { total: users.length })
+          : t("admin.filteredCount", { filtered: filtered.length, total: users.length })}
         onPageChange={setPage}
       />
 
