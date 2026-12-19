@@ -102,8 +102,10 @@ jobs:
           } > "$NEXTTODO_ENV_FILE"
           trap 'docker compose down' EXIT
           docker compose up -d
-          curl -fsS --retry 10 --retry-delay 2 --retry-connrefused http://127.0.0.1:15181/api/health |
-            jq -e --arg version "$VERSION" '.status == "ok" and .version == $version'
+          # Docker can reset connections before nginx is ready. Keep partial retries out of jq.
+          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors --max-time 5 \
+            --output "$RUNNER_TEMP/health.json" http://127.0.0.1:15181/api/health
+          jq -e --arg version "$VERSION" '.status == "ok" and .version == $version' "$RUNNER_TEMP/health.json"
           curl -fsS http://127.0.0.1:15181/admin | cmp - frontend/index.html
           test -s "$NEXTTODO_DATA_DIR/nexttodo.db"
 
