@@ -369,10 +369,103 @@ describe("site administration", () => {
       render(<AdminUpdates />);
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(screen.queryByText(/即将重新加载页面/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
       expect(screen.getByText("升级成功")).toBeVisible();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("paginates and filters update history, links versions and commits, and renders Markdown release notes", async () => {
+    const user = userEvent.setup();
+    const notes = [
+      "**Full Changelog**: https://github.com/sharkyzh/NextTodo/commits/v0.0.1-beta.11",
+      "",
+      "- Added pagination",
+      "- [Unsafe](javascript:alert(1))",
+    ].join("\n");
+    const history: NonNullable<AdminUpdatesStatus["state"]>["history"] = [
+      { at: 1797650700, commit: "1111111111111111111111111111111111111111", version: "0.0.1-beta.11", channel: "Dev", result: "success", automatic: false },
+      { at: 1797650600, commit: "2222222222222222222222222222222222222222", version: "0.0.1-beta.10", channel: "Dev", result: "success", automatic: false },
+      { at: 1797650500, commit: "3333333333333333333333333333333333333333", version: "0.0.1-beta.9", channel: "Dev", result: "deployFailed", automatic: false },
+      { at: 1797650400, commit: "4444444444444444444444444444444444444444", version: "0.0.1-beta.8", channel: "Dev", result: "success", automatic: true },
+      { at: 1797650300, commit: "5555555555555555555555555555555555555555", version: "0.0.1-beta.7", channel: "Dev", result: "success", automatic: false },
+      { at: 1797650200, commit: "6666666666666666666666666666666666666666", version: "0.0.1-beta.6", channel: "Dev", result: "downloadFailed", automatic: false },
+      { at: 1797650100, commit: "7777777777777777777777777777777777777777", version: "0.0.1-beta.5", channel: "Dev", result: "success", automatic: false },
+    ];
+    vi.spyOn(api.admin, "updates").mockResolvedValue({
+      currentVersion: "0.0.1-beta.11",
+      online: true,
+      queued: false,
+      state: {
+        ...updateState,
+        phase: "current",
+        channel: "Dev",
+        current: "1111111111111111111111111111111111111111",
+        latest: "1111111111111111111111111111111111111111",
+        latestVersion: "0.0.1-beta.11",
+        release: { ...updateState.release!, notes },
+        history,
+      },
+    });
+    render(<AdminUpdates />);
+
+    // Markdown release notes: bold, auto-linked https URL, unsafe protocol stripped
+    const changelogHeading = await screen.findByText("Full Changelog");
+    expect(changelogHeading.tagName).toBe("STRONG");
+    const changelogLink = screen.getByRole("link", {
+      name: "https://github.com/sharkyzh/NextTodo/commits/v0.0.1-beta.11",
+    });
+    expect(changelogLink).toHaveAttribute(
+      "href",
+      "https://github.com/sharkyzh/NextTodo/commits/v0.0.1-beta.11",
+    );
+    expect(changelogLink).toHaveAttribute("target", "_blank");
+    expect(screen.queryByRole("link", { name: "Unsafe" })).not.toBeInTheDocument();
+    expect(screen.getByText("Unsafe")).toBeVisible();
+
+    // Daily automatic update card uses flex-row layout
+    const autoSwitch = screen.getByRole("switch", { name: "每天自动更新" });
+    expect(autoSwitch.closest('[data-slot="card"]')).toHaveClass("flex", "flex-row");
+
+    // Page 1 shows first 5 records and GitHub links for versions & commits
+    expect(screen.getByText("共 7 条记录")).toBeVisible();
+    expect(screen.getByText("第 1 / 2 页")).toBeVisible();
+    expect(screen.getByRole("link", { name: "v0.0.1-beta.11" })).toHaveAttribute(
+      "href",
+      "https://github.com/sharkyzh/NextTodo/releases/tag/v0.0.1-beta.11",
+    );
+    expect(screen.getByRole("link", { name: "3333333333" })).toHaveAttribute(
+      "href",
+      "https://github.com/sharkyzh/NextTodo/commit/3333333333333333333333333333333333333333",
+    );
+    expect(screen.queryByRole("link", { name: "v0.0.1-beta.6" })).not.toBeInTheDocument();
+
+    // Page 2 shows remaining 2 records and does not auto-expand non-latest failure
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+    expect(screen.getByText("第 2 / 2 页")).toBeVisible();
+    expect(screen.getByRole("link", { name: "v0.0.1-beta.6" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "v0.0.1-beta.5" })).toBeVisible();
+    expect(screen.getByText(/发布包下载失败/)).not.toBeVisible();
+    expect(screen.queryByRole("link", { name: "v0.0.1-beta.11" })).not.toBeInTheDocument();
+
+    // Clicking the version link inside a failed row does not toggle its details
+    const failedVersionLink = screen.getByRole("link", { name: "v0.0.1-beta.6" });
+    failedVersionLink.addEventListener("click", (e) => e.preventDefault());
+    await user.click(failedVersionLink);
+    expect(screen.getByText(/发布包下载失败/)).not.toBeVisible();
+
+    // Filtering to issues resets to page 1 and shows only the 2 non-success records
+    await user.click(screen.getByRole("button", { name: "仅异常 (2)" }));
+    expect(screen.getByText("匹配 2 条，共 7 条")).toBeVisible();
+    expect(screen.getByRole("link", { name: "v0.0.1-beta.9" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "v0.0.1-beta.6" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "v0.0.1-beta.11" })).not.toBeInTheDocument();
+
+    // Switching back to all restores page 1
+    await user.click(screen.getByRole("button", { name: "全部 (7)" }));
+    expect(screen.getByText("第 1 / 2 页")).toBeVisible();
+    expect(screen.getByRole("link", { name: "v0.0.1-beta.11" })).toBeVisible();
   });
 
   it("confirms the impact on daily upgrades before switching from stable to Beta", async () => {
