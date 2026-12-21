@@ -667,7 +667,7 @@ public sealed class TaskUseCases(
             HasDueAt = null,
             IsRead = false,
             CreatedAt = now
-        });
+        }, task.ProjectId);
     }
 
     private static SmartView? ParseSmartView(string? value)

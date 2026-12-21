@@ -191,8 +191,10 @@ public sealed class TaskCollaboration(
         };
         db.Add(entry);
         task.UpdatedAt = now;
+        var recipients = new Dictionary<Guid, string>();
         foreach (var recipient in users.Values.Where(u => u.UserId != userId && !preferences.GetValueOrDefault(u.UserId)))
         {
+            recipients[recipient.UserId] = mentions.Contains(recipient.UserId) ? "mention" : "comment";
             var title = mentions.Contains(recipient.UserId)
                 ? new BackendMessage($"{author} 在评论中提到了你", $"{author} mentioned you in a comment")
                 : new BackendMessage($"{author} 评论了任务", $"{author} commented on a task");
@@ -204,6 +206,8 @@ public sealed class TaskCollaboration(
             });
         }
 
+        await PushQueue.EnqueueAsync(db, [new PushEvent(Guid.NewGuid(), wid, tid, task.ProjectId, now,
+            mentions.Length > 0 ? "mention" : "comment", recipients)], ct);
         await unitOfWork.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return new TaskEntryDto(entry.Id, author, entry.Kind, null, entry.After, now, entry.ReplyTo);

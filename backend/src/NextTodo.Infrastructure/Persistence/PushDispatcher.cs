@@ -1,0 +1,102 @@
+using Microsoft.EntityFrameworkCore;
+using NextTodo.Domain;
+
+namespace NextTodo.Infrastructure.Persistence;
+
+public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, TimeProvider clock)
+{
+    public async Task DispatchAsync(CancellationToken ct)
+    {
+        var deliveries = db.Set<PushDelivery>();
+        var now = clock.GetUtcNow().UtcDateTime;
+        var ids = await deliveries.AsNoTracking().Where(d => d.State == "pending" && d.NextAttemptAt <= now)
+            .OrderBy(d => d.NextAttemptAt).ThenBy(d => d.Id).Select(d => d.Id).Take(32).ToListAsync(ct);
+        foreach (var id in ids)
+        {
+            now = clock.GetUtcNow().UtcDateTime;
+            // A crashed worker leaves a short lease. No write lock is held during network I/O.
+            var pending = deliveries.Where(d => d.Id == id && d.State == "pending");
+            var until = now.AddMinutes(1);
+            if (await pending.Where(d => d.NextAttemptAt <= now)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.NextAttemptAt, until), ct) == 0) continue;
+            var job = await (from d in pending.AsNoTracking()
+                             join c in db.Set<PushChannel>() on d.ChannelId equals c.Id
+                             select new { Delivery = d, Channel = c }).SingleOrDefaultAsync(ct);
+            if (job == null) continue;
+            var delivery = job.Delivery;
+            var message = await MessageAsync(job.Channel, delivery, ct);
+            var result = message == null ? null : await sender.SendAsync(job.Channel, message, ct);
+            var attempts = delivery.Attempts + (result == null ? 0 : 1);
+            var failure = result?.Failure;
+            var retry = attempts <= 3 && failure is "network" or "limited";
+            var state = result == null ? "skipped" : retry ? "pending" : failure == null ? "sent" : "failed";
+            var delay = TimeSpan.FromMinutes(attempts switch { 1 => 1, 2 => 5, _ => 15 });
+            if (result?.RetryAfter is { } wait && wait > delay) delay = wait;
+            var next = clock.GetUtcNow().UtcDateTime.Add(delay > TimeSpan.FromDays(30) ? TimeSpan.FromDays(30) : delay);
+            await pending.Where(d => d.NextAttemptAt == until).ExecuteUpdateAsync(s => s
+                .SetProperty(d => d.State, state).SetProperty(d => d.Failure, failure)
+                .SetProperty(d => d.Attempts, attempts).SetProperty(d => d.NextAttemptAt, next), ct);
+        }
+    }
+
+    public Task<int> PruneAsync(CancellationToken ct)
+    {
+        var cutoff = clock.GetUtcNow().UtcDateTime.AddDays(-30);
+        return db.Set<PushDelivery>().Where(d => d.CreatedAt < cutoff).ExecuteDeleteAsync(ct);
+    }
+
+    private async Task<string?> MessageAsync(PushChannel channel, PushDelivery delivery, CancellationToken ct)
+    {
+        if (!channel.Subscribes(delivery.Kind)) return null;
+        var task = await db.Tasks.AsNoTracking().Where(t => t.Id == delivery.TaskId &&
+                t.WorkspaceId == channel.WorkspaceId && !t.Workspace.Disabled)
+            .Select(t => new { t.Id, t.AssigneeId, t.CreatedByUserId, t.Status, t.ProjectId, t.Title, t.DueAt, t.Priority,
+                TeamLocale = t.Workspace.CreatedByUser!.Locale,
+                Project = t.Project == null ? null : t.Project.Name,
+                Owner = t.Assignee == null ? null : t.Assignee.DisplayName }).SingleOrDefaultAsync(ct);
+        if (task == null || channel.ProjectId != null && channel.ProjectId != task.ProjectId) return null;
+        if (delivery.Kind is "assignment" or "reminder" && (task.Status == TodoTaskStatus.Done ||
+            (delivery.Kind == "assignment" ? task.AssigneeId : task.AssigneeId ?? task.CreatedByUserId) != delivery.RecipientId))
+            return null;
+
+        var english = task.TeamLocale == "en";
+        if (delivery.RecipientId is Guid recipient)
+        {
+            var locale = await db.WorkspaceMembers.Where(m => m.WorkspaceId == channel.WorkspaceId &&
+                m.UserId == recipient && m.User.Status == "active").Select(m => m.User.Locale).SingleOrDefaultAsync(ct);
+            if (locale == null) return null;
+            if (channel.UserId != null) english = locale == "en";
+            if (delivery.Kind is "comment" or "mention" && await db.Set<CommentPreference>()
+                .AnyAsync(p => p.TaskId == task.Id && p.UserId == recipient && p.Muted, ct)) return null;
+        }
+
+        var title = delivery.Kind switch
+        {
+            "assignment" => english ? "Task assigned" : "任务指派",
+            "mention" => english ? "Mention in a comment" : "评论提及",
+            "comment" => english ? "New comment" : "任务评论",
+            _ => english ? "Task reminder" : "任务提醒"
+        };
+        var text = $"NextTodo · {title}";
+        if (channel.Mode == "private") return text + (english ? "\nOpen NextTodo for details." : "\n请登录 NextTodo 查看详情。");
+        text += $"\n{task.Title}";
+        if (task.DueAt is DateTime due)
+        {
+            var zone = TimeZoneInfo.TryFindSystemTimeZoneById(channel.TimeZone, out var tz) ? tz : TimeZoneInfo.Utc;
+            var local = TimeZoneInfo.ConvertTime(new DateTimeOffset(DateTime.SpecifyKind(due, DateTimeKind.Utc)), zone);
+            text += $"\n{(english ? "Due" : "截止")} {local:yyyy-MM-dd HH:mm zzz}";
+        }
+        if (channel.Mode == "detail")
+        {
+            if (task.Project != null) text += $"\n{(english ? "Project" : "项目")} · {task.Project}";
+            if (task.Owner != null) text += $"\n{(english ? "Assignee" : "负责人")} · {task.Owner}";
+            var priority = english ? task.Priority.ToString() : task.Priority switch
+            {
+                TaskPriority.Low => "低", TaskPriority.Medium => "中", TaskPriority.High => "高",
+                TaskPriority.Urgent => "紧急", _ => "无"
+            };
+            text += $"\n{(english ? "Priority" : "优先级")} · {priority}";
+        }
+        return text;
+    }
+}

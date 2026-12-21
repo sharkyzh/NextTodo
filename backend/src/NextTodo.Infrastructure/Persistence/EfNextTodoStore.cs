@@ -8,7 +8,11 @@ internal sealed partial class EfNextTodoStore(NextTodoDbContext db)
 {
     private readonly NextTodoDbContext _db = db;
 
-    public void ClearTracking() => _db.ChangeTracker.Clear();
+    public void ClearTracking()
+    {
+        _pushEvents.Clear();
+        _db.ChangeTracker.Clear();
+    }
 
     public async Task<IWriteTransaction> BeginWriteAsync(CancellationToken cancellationToken)
         => await SqliteTransactionHelper.BeginImmediateAsync(_db, cancellationToken);
@@ -17,6 +21,8 @@ internal sealed partial class EfNextTodoStore(NextTodoDbContext db)
     {
         try
         {
+            await PushQueue.EnqueueAsync(_db, _pushEvents, cancellationToken);
+            _pushEvents.Clear();
             await _db.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException ex)

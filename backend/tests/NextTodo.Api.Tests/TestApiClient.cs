@@ -47,6 +47,9 @@ public sealed class TestApiClient
     public async Task<HttpResponseMessage> PatchJsonAsync<TBody>(string url, TBody body, bool? includeCsrf = null)
         => await SendJsonAsync(HttpMethod.Patch, url, body, includeCsrf);
 
+    public async Task<HttpResponseMessage> PutJsonAsync<TBody>(string url, TBody body)
+        => await SendJsonAsync(HttpMethod.Put, url, body, null);
+
     public async Task<HttpResponseMessage> DeleteAsync(string url, bool? includeCsrf = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Delete, url);

@@ -47,6 +47,17 @@ public static class DependencyInjection
         services.AddScoped<DemoDataSeeder>();
         services.Configure<ReminderOptions>(configuration.GetSection(ReminderOptions.SectionName));
         services.AddHostedService<ReminderScannerService>();
+        // Provider URLs contain credentials. Do not log request URIs or follow redirects.
+        services.AddHttpClient("push", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+            client.MaxResponseContentBufferSize = 65536;
+        }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
+            new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null });
+        services.AddScoped<PushSettings>();
+        services.AddScoped<PushSender>();
+        services.AddScoped<PushDispatcher>();
+        services.AddHostedService<PushDeliveryService>();
 
         return services;
     }

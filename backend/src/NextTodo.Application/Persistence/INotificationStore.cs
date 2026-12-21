@@ -14,5 +14,5 @@ public interface INotificationStore
     Task DeleteReadNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken);
     Task RemoveMemberNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken);
     Task UnlinkTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken);
-    void Add(Notification notification);
+    void Add(Notification notification, Guid? projectId);
 }

@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'">
+  <title>NextTodo · 推送设置预览</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: light-dark(#f3f5fb,#0c0e15);
+      --paper: light-dark(#fff,#191f2e);
+      --ink: light-dark(#111827,#f3f5fa);
+      --sub: light-dark(#425066,#bcc6d8);
+      --muted: light-dark(#617086,#a1aec4);
+      --line: light-dark(#dce2ee,#30394e);
+      --soft: light-dark(#f6f8fc,#151a27);
+      --brand: light-dark(#4f46e5,#9aa7ff);
+      --on-brand: light-dark(white,#101426);
+      --tint: light-dark(#eeefff,#2c3357);
+      --ok: light-dark(#13774f,#68dca7);
+      --bad: light-dark(#bb3232,#ff9898);
+      --shadow: 0 1px 2px #0f172a0a,0 1px 1px #0f172a05;
+      font: 14px/1.55 Inter,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+    }
+    :root.dark { color-scheme: dark }
+    * { box-sizing: border-box }
+    body,h1,h2,h3,p { margin: 0 }
+    h1 { font-size: 22px; letter-spacing: -.5px }
+    h2 { font-size: 16px }
+    h3 { font-size: 14px }
+    p,small,.muted { font-size: 12px; color: var(--muted) }
+    button,input,select { font: inherit; color: inherit }
+    button,.row,.controls,.logo,.spread,.pill,.navitem,.cell {
+      display: flex; align-items: center; gap: 8px;
+    }
+    .spread { justify-content: space-between }
+    .controls { gap: 12px }
+    .grow { flex: 1; min-width: 0; overflow-wrap: anywhere }
+    .cell,.logo { justify-content: center }
+    .icon { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8 }
+    .platform { width: 36px; height: 36px; flex: none; vertical-align: middle }
+    button {
+      border: 1px solid transparent; background: transparent; cursor: pointer; justify-content: center;
+      padding: 0 11px; height: 34px; border-radius: 8px; white-space: nowrap;
+      color: var(--sub); font-size: 13px; font-weight: 500;
+    }
+    button:hover { color: var(--brand); background: var(--tint) }
+    button:active { transform: translateY(1px) }
+    button:focus-visible,input:focus-visible,select:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px }
+    button:disabled { opacity: .55; cursor: default }
+    .outline { border-color: var(--line); background: var(--paper); box-shadow: var(--shadow) }
+    .primary,.primary:hover { background: var(--brand); color: var(--on-brand); padding-inline: 14px; font-weight: 600 }
+    .primary:hover { filter: brightness(1.09) }
+    .square { padding: 0; width: 34px; flex: none }
+    .link { color: var(--brand); font-weight: 600 }
+    .danger,.danger:hover { color: var(--bad) }
+    .tools { border-bottom: 1px solid var(--line); background: var(--paper) }
+    .toolbar { margin: auto; padding: 0 24px; max-width: 1200px; height: 62px }
+    .logo { font: 700 18px Inter,"Segoe UI",sans-serif; letter-spacing: -.55px }
+    .logo svg { width: 29px; color: var(--brand) }
+    .caption { border-left: 1px solid var(--line); padding-left: 15px; margin-left: 3px; color: var(--sub); font-size: 13px }
+    .seg { border-radius: 9px; padding: 3px; background: var(--bg); display: flex; gap: 2px }
+    .seg button { flex: 1; height: 29px; border-radius: 6px }
+    .seg [aria-pressed=true] { background: var(--paper); color: var(--brand); box-shadow: 0 1px 4px #14203a20; font-weight: 600 }
+    .stage { container: stage / inline-size; margin: auto }
+    .phone .stage { max-width: 390px; box-shadow: 0 0 0 1px var(--line),0 12px 32px #12235014; margin: 20px auto; background: var(--bg); border-radius: 22px }
+    .layout { display: grid; grid-template-columns: 192px minmax(0,800px); gap: 28px; max-width: 1068px; padding: 32px 24px 48px; margin: auto }
+    .heading { min-height: 36px }
+    aside h1 { padding-left: 4px }
+    .panel,nav { border: 1px solid var(--line); background: var(--paper); box-shadow: var(--shadow); border-radius: 13px }
+    nav { margin-top: 16px; padding: 11px; display: grid; gap: 4px }
+    .navitem { padding: 10px 12px; border-radius: 8px; color: var(--sub); gap: 11px }
+    .navitem[aria-current] { background: var(--tint); color: var(--brand); font-weight: 600 }
+    .tabs { display: flex; gap: 25px; margin-top: 10px; border-bottom: 1px solid var(--line) }
+    .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 0 2px; margin-bottom: -1px; height: 43px; font-size: 14px }
+    .tabs button:hover { background: transparent }
+    .tabs [aria-pressed=true] { color: var(--brand); border-color: var(--brand); font-weight: 600 }
+    .panel { margin-top: 18px; padding-inline: 22px }
+    .panelhead { padding-block: 18px 15px }
+    .panelhead p,.channel p { margin-top: 3px }
+    .channel { min-height: 73px; padding: 13px 0; border-top: 1px solid var(--line); gap: 14px }
+    .channel .name { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+    .pill { color: var(--ok); font-size: 11px; font-weight: 500; gap: 5px; white-space: nowrap }
+    .pill:before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor }
+    .off { color: var(--muted) }
+    .switch { background: light-dark(#b7c2d6,#536078); width: 36px; height: 21px; padding: 3px; border: none; border-radius: 20px; justify-content: flex-start; flex: none }
+    .switch:hover { background: light-dark(#9faec9,#677694) }
+    .switch[aria-checked=true] { background: var(--brand); justify-content: flex-end }
+    .switch:after { content: ""; width: 15px; height: 15px; border-radius: 50%; background: var(--on-brand); box-shadow: 0 1px 3px #0002 }
+    .switch[aria-checked=false]:after { background: white }
+    .actions { gap: 15px }
+    .actions .outline { height: 31px; padding: 0 12px; gap: 6px }
+    .actions .icon { width: 15px }
+    .actions .square { margin-right: -6px }
+    .matrix { overflow: auto; padding-bottom: 8px; margin-inline: -8px }
+    table { width: 100%; border-spacing: 0; font-size: 13px; text-align: left }
+    th,td { padding: 10px 12px; height: 45px; font-weight: 500 }
+    thead th { background: var(--soft); font-size: 12px; color: var(--sub) }
+    thead th:first-child { border-radius: 7px 0 0 7px }
+    thead th:last-child { border-radius: 0 7px 7px 0 }
+    tbody tr + tr > * { border-top: 1px solid var(--line) }
+    th:first-child { min-width: 152px }
+    th:not(:first-child),td { width: 145px; min-width: 108px; text-align: center }
+    th .icon { color: var(--muted); width: 16px }
+    .cell { gap: 6px; overflow-wrap: anywhere }
+    .cell .platform { width: 18px; height: 18px }
+    input[type=checkbox] { width: 17px; height: 17px; cursor: pointer; margin: 0; vertical-align: middle; accent-color: var(--brand) }
+    .hint { margin: 14px 0 0; color: var(--muted); font-size: 12px; justify-content: center }
+    .hint .icon,.muted .icon { width: 15px; height: 15px }
+    .paused { opacity: .64 }
+    .paused input:focus-visible { outline-width: 4px }
+    td label { display: grid; place-items: center; margin-block: -8px; min-height: 39px; cursor: pointer }
+    .detail { display: inline-block }
+    dialog {
+      padding: 0; max-width: calc(100% - 24px); width: 510px; max-height: 92dvh;
+      border-radius: 16px; color: var(--ink); background: var(--paper);
+      border: 1px solid var(--line); box-shadow: 0 20px 72px #0b173735;
+    }
+    dialog::backdrop { background: #0b143758; backdrop-filter: blur(3px) }
+    body:has(dialog[open]) { overflow: hidden }
+    dialog[open] { display: flex; flex-direction: column }
+    .phone dialog { width: 366px }
+    .dialoghead,.foot { padding: 14px 20px; border-bottom: 1px solid var(--line); flex: none }
+    .dialoghead h2 { font-size: 17px }
+    .foot { border-top: 1px solid var(--line); border-bottom: none }
+    .body { padding: 18px 20px; overflow: auto; overscroll-behavior: contain }
+    .body > * + * { margin-top: 16px }
+    .options { display: grid; grid-template-columns: repeat(4,1fr); gap: 7px }
+    .options button { font-size: 12px; height: 75px; padding: 0; flex-direction: column; gap: 5px; border: 1px solid var(--line) }
+    .options .platform { width: 28px; height: 28px }
+    .options [aria-pressed=true] { border-color: var(--brand); background: var(--tint); color: var(--brand); font-weight: 600 }
+    .field { display: grid; gap: 6px; font-size: 13px; font-weight: 500 }
+    .fields { display: grid; gap: 12px }
+    .input,select { background: var(--paper); border-radius: 7px; padding: 8px 10px; width: 100%; min-width: 0; border: 1px solid var(--line); font-size: 13px }
+    input[readonly] { color: var(--muted); background: var(--soft); cursor: default }
+    .preview { padding: 14px; border-radius: 9px; background: var(--soft); font-size: 13px }
+    .bubble { margin-top: 10px; border-left: 3px solid var(--brand); background: var(--paper); border-radius: 4px 8px 8px 4px; padding: 10px 13px; line-height: 1.8; overflow-wrap: anywhere }
+    .bubble p { color: var(--sub); white-space: pre-line }
+    .notice { background: var(--tint); color: var(--brand); padding: 10px 12px; border-radius: 8px; font-size: 12px }
+    .body .channel { margin: 0; padding-block: 12px }
+    .body .channel:first-child { border: none }
+    .body .platform { width: 28px; height: 28px }
+    .foot .danger { padding: 0 2px }
+    .foot .controls { gap: 4px }
+    #toast { position: fixed; bottom: 24px; margin: auto; left: 0; right: 0; width: fit-content; max-width: 94%; background: var(--ink); color: var(--paper); border-radius: 9px; box-shadow: var(--shadow); font-size: 13px; padding: 10px 16px; z-index: 5 }
+    #toast:empty { display: none }
+    @container stage (max-width: 790px) {
+      .layout { display: block; padding: 18px 14px 32px }
+      aside { display: none }
+      h1 { font-size: 20px }
+      .panel { padding-inline: 15px; margin-top: 14px }
+      .panelhead p { max-width: 31em }
+      .tabs { gap: 24px }
+      .tabs button { font-size: 13px }
+      .channel { gap: 10px }
+      .channel .platform { width: 31px; height: 31px }
+      .channel .name { gap: 6px }
+      .actions { gap: 9px }
+      .actions .outline { padding: 0 8px }
+      .actions .outline span { display: none }
+      .actions .square { width: 28px }
+      th,td { padding-inline: 6px }
+      th:first-child { min-width: 118px }
+      th:not(:first-child),td { min-width: 85px; width: 26% }
+      .cell { gap: 4px; font-size: 11px }
+      .cell .platform { width: 15px; height: 15px }
+      .panelhead { flex-wrap: wrap; padding-block: 15px }
+      .panelhead .primary { padding: 0 10px; gap: 5px }
+      .channel p { text-wrap: pretty }
+      .panelhead p { text-wrap: balance }
+    }
+    main { container-type: inline-size }
+    @container (max-width: 620px) {
+      .matrix:has(th:nth-child(4)) th:not(:first-child),.matrix:has(th:nth-child(4)) td { min-width: 34px; width: 15%; padding-inline: 2px }
+      .matrix:has(th:nth-child(4)) .cell span,.pause-label { display: none }
+      .matrix:has(th:nth-child(4)) .cell .platform { width: 21px; height: 21px }
+      .switch { position: relative }
+      .switch:before { content: ""; position: absolute; inset: -9px -2px }
+      .actions .square { height: 40px }
+    }
+    @container stage (max-width: 375px) {
+      .actions { gap: 6px }
+      .actions .outline { width: 28px; border: none; box-shadow: none }
+      .channel .name { font-size: 13px }
+      .channel .pill { font-size: 10px }
+      .tabs { gap: 15px }
+      .panel { padding-inline: 12px }
+    }
+    @media (max-width: 650px) {
+      #sizes { display:none }
+      .toolbar { padding: 0 14px; height: 54px }
+      .logo { font-size: 16px }
+      .caption { padding-left: 10px; font-size: 12px }
+      .phone .stage { margin: auto; box-shadow: none }
+    }
+    @media (max-width: 420px) {
+      .body,.dialoghead,.foot { padding: 12px 14px }
+      .options button { font-size: 11px }
+    }
+  </style>
+</head>
+<body>
+  <header class="tools">
+    <div class="toolbar spread">
+      <div class="controls">
+        <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor"/><path d="m8 16 5 5 11-11" stroke="white" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-width="3"/></svg>NextTodo</div>
+        <span class="caption">推送设置预览</span>
+      </div>
+      <div class="controls">
+        <div class="seg" id="sizes" role="group" aria-label="预览尺寸"></div>
+        <button class="square outline" id="theme" aria-label="切换深色模式" title="切换深色模式" aria-pressed="false"></button>
+      </div>
+    </div>
+  </header>
+  <div class="stage">
+    <div class="layout">
+      <aside><h1 class="heading">设置</h1><nav aria-label="设置导航示意"></nav></aside>
+      <main>
+        <div class="spread heading">
+          <h1>通知提醒</h1>
+          <button class="outline" id="history"></button>
+        </div>
+        <div class="tabs" role="group" aria-label="通知范围"></div>
+        <div id="content"></div>
+        <p class="hint row" id="hint"></p>
+      </main>
+    </div>
+  </div>
+  <dialog aria-labelledby="dialogTitle"></dialog>
+  <div id="toast" role="status"></div>
+  <script>
+    const $ = selector => document.querySelector(selector);
+    const paths = {
+      user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+      users: 'M15 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M17 3a4 4 0 0 1 0 8m1 4q4 1 3 6',
+      palette: 'M12 22a10 10 0 1 1 10-10c0 3-2 4-4 4h-3c-2 0-2 2-1 3s0 3-2 3ZM6.5 12h.1M9 7.5h.1M14 7h.1M17.5 11h.1',
+      settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0m6 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+      bell: 'M3 17h18c-2-2-2.5-5-2.5-8a6.5 6.5 0 0 0-13 0c0 3-.5 6-2.5 8M10 21q2 2 4 0',
+      key: 'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M9 15.5h6',
+      info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 16v-4M12 8h.1',
+      history: 'M3 4v6h6M3 10a9.2 9.2 0 1 1 1 7m8-10v5l3 2',
+      desktop: 'M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M12 17v4m-4 0h8',
+      phone: 'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M11 18h2',
+      moon: 'M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z',
+      sun: 'M12 8a4 4 0 1 1 0 8 4 4 0 1 1 0-8M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5',
+      plus: 'M12 4v16M4 12h16', close:'M6 6l12 12M6 18 18 6',
+      send: 'm22 2-7 20-4-9-9-4ZM11 13 22 2',
+      edit: 'M15 5l4 4M4 16 17 3q2-2 4 0t0 4L8 20l-5 1z',
+      check: 'm5 12 4 4L19 6',
+      at: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0V8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-5 8.66',
+      comment: 'M21 11.5a9 9 0 0 1-13 8L3 21l1.5-5A9 9 0 1 1 21 11.5Z',
+      lock: 'M5 10h14q1 0 1 1v9q0 1-1 1H5q-1 0-1-1v-9q0-1 1-1M8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+      sound: 'M11 4 6 9H3v6h3l5 5ZM15 9q3 3 0 6M18 5q7 7 0 14'
+    };
+    const icon = name => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
+    const marks = [
+      '<circle cx="20" cy="20" r="19" fill="#239fdf"/><path fill="#fff" d="M8 19.3 29 11q2-.7 1.5 2l-3.4 16q-.5 2.4-2.4 1l-7.3-5.5 8.3-8q.9-1-.5-.3l-10.4 6.3L8 20.8q-1.8-.6 0-1.5"/>',
+      '<path fill="#14c7ae" d="M4 4q9 2 16 11l-7 8Q6 18 4 4"/><path fill="#3375f6" d="M2 20q11 7 20-6 5-8 12-7l5 2-5 2Q29 35 15 35 6 32 2 20"/><path fill="#00b4ef" d="M2 20q11 7 20-6 5-8 12-7l5 2Q24 13 18 24 9 30 2 20"/>',
+      '<rect x="1" y="1" width="38" height="38" rx="10" fill="#3285fa"/><path fill="#fff" d="M8 12Q16 4 26 10L15 20l-4-3 3 6q1 2 3 0l12-11Q39 25 24 30q-5 2-10 0l-5 2 1-5q-9-7-2-15"/><path fill="#ffc83a" d="m19 16 11-8-6 6z"/>',
+      '<rect x="1" y="1" width="38" height="38" rx="10" fill="#168aff"/><path fill="#fff" d="m7 7 24 5q3 1 1 4L23 28h4l-11 9 3-10h-4q-2 0-4-5l9 .3-8-2q-3-1-4-6l14 3-11-5Q8 11 7 7"/>'
+    ];
+    const mark = i => `<svg class="platform" aria-hidden="true" viewBox="0 0 40 40">${marks[i]}</svg>`;
+    const names = ['Telegram','飞书','企业微信','钉钉'];
+    const privacy = ['仅提示','简要内容','详细内容'];
+    const scopes = ['个人推送','团队推送','本机通知'];
+    const events = [['bell','任务提醒','任务提醒'],['user','指派给我','任务指派'],['at','评论提到我','提及成员'],['comment','其他评论','其他评论']];
+    const projects = ['全部项目','产品设计','研发迭代'];
+    const channels = [
+      [
+        {name:'我的私聊', active:true, mode:1, events:[true,true,true,false]},
+        {name:'工作提醒群', active:true, mode:0, events:[false,true,true,false]}, null, null
+      ],
+      [
+        null, null,
+        {name:'产品协作群', active:true, mode:0, project:1, events:[true,true,false,false]},
+        {name:'研发通知群', active:false, mode:1, project:2, events:[false,true,true,true]}
+      ]
+    ];
+    const logs = [
+      [[0,'任务提醒','今天 14:30','我的私聊'],[1,'评论提到我','今天 11:20','工作提醒群']],
+      [[2,'任务指派','今天 09:10','产品协作群']]
+    ];
+    const local = [true,false];
+    let scope = 0, timer, origin;
+    const modal = $('dialog');
+    const content = $('#content');
+    const safe = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+    const toggle = (value, label) => `<button class="switch" role="switch" aria-checked="${value}" aria-label="${label}" data-action="toggle"></button>`;
+    const textButton = (cmd, symbol, title) => `<button data-action="${cmd}" class="square" title="${title}" aria-label="${title}">${icon(symbol)}</button>`;
+
+    $('nav').innerHTML = [['user','个人资料'],['palette','外观与语言'],['settings','工作区偏好'],['bell','通知提醒'],['key','键盘快捷键'],['users','工作区与团队'],['info','关于 NextTodo']]
+      .map(([id,label])=>`<div class="navitem" ${id==='bell'?'aria-current="page"':''}>${icon(id)}${label}</div>`).join('');
+    $('#hint').innerHTML = icon('lock') + '离线演示，所有配置仅在当前页面生效，不会发送消息。';
+    $('#history').innerHTML = icon('history')+'推送记录';
+    $('#theme').innerHTML = icon('moon');
+    $('#theme').onclick = e => {
+      const dark = document.documentElement.classList.toggle('dark');
+      e.currentTarget.setAttribute('aria-pressed',dark);
+      e.currentTarget.innerHTML = icon(dark?'sun':'moon');
+    };
+    $('#sizes').innerHTML = textButton('desktop','desktop','桌面预览')+textButton('phone','phone','手机预览');
+    function size(phone) {
+      document.body.classList.toggle('phone',phone);
+      $('#sizes').firstChild.setAttribute('aria-pressed',!phone);
+      $('#sizes').lastChild.setAttribute('aria-pressed',phone);
+    }
+    size(false);
+    $('#sizes').onclick = e => { const b=e.target.closest('button'); if(b) size(b.dataset.action==='phone') };
+    $('.tabs').innerHTML = scopes.map((label,i)=>`<button data-scope="${i}">${label}</button>`).join('');
+    $('.tabs').onclick = e => {
+      if (!e.target.closest('button')) return;
+      scope = Number(e.target.closest('button').dataset.scope);
+      $('#toast').textContent = '';
+      render();
+    };
+    function toast(text) {
+      clearTimeout(timer);
+      $('#toast').textContent = text;
+      timer = setTimeout(()=>$('#toast').textContent='',2400);
+    }
+    function channel(c,i) {
+      const title = names[i];
+      const detail = c ? [safe(c.name),scope ? projects[c.project] : '',privacy[c.mode]].filter(Boolean).map(part=>`<span class="detail">${part}</span>`).join(' · ') :
+        ['通过机器人接收'+(scope?'群消息':'私聊消息'),'连接飞书群机器人','连接企业微信群机器人','连接钉钉群机器人'][i];
+      return `<div class="row channel" data-i="${i}">
+        ${mark(i)}
+        <div class="grow">
+          <h3 class="name">${title}${c?`<span class="pill ${c.active?'':'off'}">${c.active?'已启用':'已暂停'}</span>`:''}</h3>
+          <p>${detail}</p>
+        </div>
+        <div class="row actions">${c?`
+          <button class="outline" aria-label="测试${title}" title="模拟发送测试消息" data-action="test">${icon('send')}<span>测试</span></button>
+          ${toggle(c.active,'启用'+title)}
+          ${textButton('edit','edit','编辑'+title)}`:
+          `<button class="link" data-action="add" aria-label="连接${title}">${icon('plus')}连接</button>`}
+        </div>
+      </div>`;
+    }
+    function matrix(data) {
+      const ids = names.map((_,i)=>i).filter(i=>data[i]);
+      if (!ids.length) return '';
+      return `<section class="panel">
+        <div class="spread panelhead"><h2>事件订阅</h2><span class="row muted">${icon('check')}自动保存</span></div>
+        <div class="matrix"><table aria-label="事件订阅">
+          <thead><tr><th scope="col">通知事件</th>${ids.map(i=>`<th scope="col" title="${names[i]}" aria-label="${names[i]}${data[i].active?'':'已暂停'}"><div class="cell ${data[i].active?'':'paused'}">${mark(i)}<span>${names[i]}${data[i].active?'':'<span class="pause-label">（暂停）</span>'}</span></div></th>`).join('')}</tr></thead>
+          <tbody>${events.map((ev,j)=>`<tr>
+            <th scope="row"><span class="row">${icon(ev[0])}${ev[scope+1]}</span></th>
+            ${ids.map(i=>`<td class="${data[i].active?'':'paused'}"><label><input type="checkbox" data-i="${i}" data-event="${j}" aria-label="${names[i]} · ${ev[scope+1]}" ${data[i].events[j]?'checked':''}></label></td>`).join('')}
+          </tr>`).join('')}</tbody>
+        </table></div>
+      </section>`;
+    }
+    function render() {
+      document.querySelectorAll('.tabs button').forEach((b,i)=>b.setAttribute('aria-pressed',i===scope));
+      $('#history').style.display = scope===2?'none':'flex';
+      if (scope===2) {
+        content.innerHTML = `<section class="panel">
+          <div class="panelhead"><h2>本机通知</h2><p>仅在当前浏览器中生效。</p></div>
+          ${['任务完成音效','桌面通知'].map((title,i)=>`<div class="channel row" data-i="${i}">${icon(i?'desktop':'sound')}<h3 class="grow">${title}</h3>${toggle(local[i],title)}</div>`).join('')}
+        </section>`;
+        return;
+      }
+      const data = channels[scope];
+      content.innerHTML = `<section class="panel">
+        <div class="spread panelhead">
+          <div class="grow"><h2>推送渠道</h2><p>${scope?'设计团队 · 按项目推送到指定群聊':'网页关闭后，仍可通过以下渠道接收提醒。'}</p></div>
+          ${data.includes(null)?`<button class="primary" data-action="add">${icon('plus')}添加渠道</button>`:''}
+        </div>
+        ${data.map(channel).join('')}
+      </section>${matrix(data)}`;
+    }
+    content.onchange = e => {
+      const el = e.target;
+      if (!el.matches('[data-event]')) return;
+      const c = channels[scope][el.dataset.i];
+      c.events[el.dataset.event] = el.checked;
+      if (!c.events.some(Boolean)) toast('已取消该渠道的全部事件订阅');
+      else if (!c.active) toast('订阅已保存，启用渠道后生效');
+    };
+    content.onclick = e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const i = Number(btn.closest('[data-i]')?.dataset.i ?? channels[scope].indexOf(null));
+      const cmd = btn.dataset.action;
+      if (cmd==='toggle') {
+        if (scope===2) local[i] = !local[i];
+        else {
+          const c = channels[scope][i];
+          c.active = !c.active;
+          toast(names[i]+(c.active?' 已启用':' 已暂停，保留事件订阅'));
+        }
+        render();
+        content.querySelector(`[data-i="${i}"] .switch`).focus({preventScroll:true});
+      } else if (cmd==='test') test(i);
+      else edit(i);
+    };
+    function openModal(title, body, footer='') {
+      if (!modal.open) origin = document.activeElement;
+      modal.innerHTML = `<div class="spread dialoghead"><h2 id="dialogTitle">${title}</h2>${textButton('close','close','关闭')}</div>
+        <div class="body">${body}</div>${footer?`<div class="spread foot">${footer}</div>`:''}`;
+      if (!modal.open) modal.showModal();
+      modal.querySelectorAll('[data-action="close"]').forEach(b=>b.onclick=()=>modal.close());
+    }
+    modal.onclose = () => { if (origin?.isConnected) origin.focus({preventScroll:true}) };
+    const cancel = '<button data-action="close">取消</button>';
+    const options = (list,index) => list.map((t,i)=>`<option value="${i}" ${i===index?'selected':''}>${t}</option>`).join('');
+    function preview(mode) {
+      return `<div class="bubble"><strong>NextTodo · 任务提醒</strong><p>${[
+        '一项任务已到提醒时间，请登录 NextTodo 查看。',
+        '确认新版首页设计稿\n今天 17:30 截止',
+        '确认新版首页设计稿\n项目：产品设计　负责人：林夏\n今天 17:30 截止 · 高优先级'
+      ][mode]}</p></div>`;
+    }
+    function edit(i) {
+      const c = channels[scope][i];
+      const isGroup = scope===1 || i!==0;
+      const defaultName = i===0 && !scope ? '我的私聊' : names[i]+(scope?'项目群':'提醒群');
+      const field = (label,value) => `<label class="field">${label}<input class="input" readonly value="${value}" aria-label="${label}（只读示例）"></label>`;
+      openModal(c?'编辑'+names[i]+'渠道':'添加渠道',
+        `${c?'':`<div class="options" role="group" aria-label="选择平台">${names.map((n,j)=>`<button data-platform="${j}" aria-pressed="${i===j}" ${channels[scope][j]?'disabled title="当前范围已配置"':''}>${mark(j)}${n}</button>`).join('')}</div>`}
+        <div class="fields">
+          <label class="field">${isGroup?'群聊名称':'接收人备注'}<input id="target" class="input" maxlength="30" required value="${safe(c?.name??defaultName)}"></label>
+          ${scope?`<label class="field">推送范围<select id="project">${options(projects,c?.project??1)}</select></label>`:''}
+          ${i===0 ? field('Bot Token','••••••••••••••••')+field('Chat ID',scope?'-100•••••28':'•••••51'):
+            field('Webhook 地址',['','https://open.feishu.cn/…','https://qyapi.weixin.qq.com/…','https://oapi.dingtalk.com/…'][i])+(i===2?'':field('签名密钥','••••••••••••'))}
+          <p>凭证为只读示例，可直接体验配置流程。</p>
+        </div>
+        <label class="field">消息内容<select id="privacy">${options(privacy,c?.mode??0)}</select></label>
+        <div class="preview"><div class="row">${mark(i)}<strong>${isGroup?'群消息预览':'私聊预览'}</strong></div><div id="sample">${preview(c?.mode??0)}</div></div>
+        ${isGroup?'<div class="notice">群内所有成员都能看到推送内容。请确认群成员有权查看所选信息。</div>':''}`,
+        `${c?'<button class="danger" id="remove">移除渠道</button>':'<small>默认订阅任务提醒</small>'}
+        <div class="controls">${cancel}<button id="save" class="primary">${c?'保存修改':'确认添加'}</button></div>`);
+      modal.querySelectorAll('[data-platform]').forEach(b=>b.onclick=()=>{
+        if (Number(b.dataset.platform)!==i) edit(Number(b.dataset.platform));
+        modal.querySelector('[aria-pressed="true"]').focus();
+      });
+      $('#privacy').onchange = e=>$('#sample').innerHTML=preview(e.target.value);
+      if (c) $('#remove').onclick = ()=> {
+        openModal('移除'+names[i]+'渠道？',`<div>将停止向「${safe(c.name)}」推送，并清除该渠道的事件订阅。其他渠道不受影响。</div>`,
+          `<div></div><div class="controls"><button id="back">返回</button><button class="outline danger" id="confirm">确认移除</button></div>`);
+        $('#back').onclick=()=>edit(i);
+        $('#confirm').onclick=()=>finish(i,null,'已移除渠道');
+        $('#back').focus();
+      };
+      $('#target').oninput = e=>e.target.setCustomValidity('');
+      $('#save').onclick = ()=>{
+        const target = $('#target');
+        if (!target.value.trim()) { target.setCustomValidity('请填写接收目标'); target.reportValidity(); return }
+        finish(i,{name:target.value.trim(),mode:Number($('#privacy').value),project:Number($('#project')?.value??0),
+          active:c?.active??true,events:c?.events??[true,false,false,false]},c?'已保存修改':'已添加渠道，可在下方调整事件订阅');
+      };
+    }
+    function finish(i,value,message) {
+      channels[scope][i]=value;
+      modal.close();
+      render();
+      content.querySelector(`[data-i="${i}"] [data-action="${value?'edit':'add'}"]`).focus({preventScroll:true});
+      toast(message);
+    }
+    function test(i) {
+      const c=channels[scope][i];
+      openModal('测试推送',`<div class="row">${mark(i)}<div class="grow"><h3>${names[i]} · ${safe(c.name)}</h3><p>${scopes[scope]} · ${privacy[c.mode]}</p></div></div>
+        <div class="preview">测试消息预览${preview(c.mode)}</div><p>本次仅模拟发送，结果可在推送记录中查看。</p>`,
+        `<div></div><div class="controls">${cancel}<button class="primary" id="send">${icon('send')}模拟发送</button></div>`);
+      $('#send').onclick = ()=>{
+        logs[scope].unshift([i,'测试推送',new Date().toLocaleTimeString('zh-CN',{hour12:false}),c.name]);
+        modal.close();
+        toast('模拟发送成功，已写入推送记录');
+      };
+    }
+    $('#history').onclick = ()=>openModal('推送记录',`<p>${scopes[scope]} · 以下均为模拟记录</p>
+      <div>${logs[scope].map(([i,label,time,name])=>`<div class="row channel">${mark(i)}
+        <div class="grow"><h3>${names[i]} · ${label}</h3><p>${safe(name)} · ${time}</p></div>
+        <span class="pill">发送成功</span></div>`).join('')}</div>`);
+    render();
+  </script>
+</body>
+</html>

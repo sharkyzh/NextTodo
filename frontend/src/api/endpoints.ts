@@ -17,6 +17,10 @@ import type {
   NotificationDto,
   NotificationListResponse,
   ProjectDto,
+  PushChannelDto,
+  PushLogDto,
+  PushScope,
+  SavePushChannel,
   RegenerateInviteCodeResponse,
   RegisterRequest,
   ReorderSubtasksRequest,
@@ -360,6 +364,17 @@ export const api = {
           method: "DELETE",
         },
       ),
+  },
+
+  push: (wid: string, scope: PushScope) => {
+    const base = `/workspaces/${wid}/push/${scope}`;
+    return {
+      list: (signal: AbortSignal) => apiRequest<PushChannelDto[]>(base, { signal }),
+      save: (body: SavePushChannel) => apiRequest<PushChannelDto>(base, { method: "PUT", body }),
+      remove: (id: string) => apiRequest<void>(`${base}/${id}`, { method: "DELETE" }),
+      test: (id: string) => apiRequest<PushLogDto>(`${base}/${id}/test`, { method: "POST" }),
+      history: () => apiRequest<PushLogDto[]>(`${base}/history`),
+    };
   },
 
   notifications: {

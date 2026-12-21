@@ -34,6 +34,7 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
     {
         WorkspaceLibrary.Configure(modelBuilder);
         TaskCollaboration.Configure(modelBuilder);
+        PushQueue.Configure(modelBuilder);
 
         modelBuilder.Entity<User>(entity =>
         {

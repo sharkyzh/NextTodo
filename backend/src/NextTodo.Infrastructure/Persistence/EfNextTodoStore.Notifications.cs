@@ -34,16 +34,18 @@ internal sealed partial class EfNextTodoStore
             notification => notification.WorkspaceId == workspaceId && notification.UserId == userId && notification.Id == notificationId,
             cancellationToken);
 
-    public Task MarkUnreadNotificationsReadAsync(
+    public async Task MarkUnreadNotificationsReadAsync(
         Guid workspaceId, Guid userId, DateTime now, Guid? reminderTaskId, CancellationToken cancellationToken)
     {
         var unread = _db.Notifications.Where(n => n.WorkspaceId == workspaceId && n.UserId == userId && !n.IsRead);
         if (reminderTaskId is { } taskId)
         {
             unread = unread.Where(n => n.TaskId == taskId && n.Type == NotificationType.ReminderDue);
+            await PendingForTask(workspaceId, taskId).Where(d => d.Kind == "reminder")
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.State, "skipped"), cancellationToken);
         }
 
-        return unread.ExecuteUpdateAsync(setters => setters
+        await unread.ExecuteUpdateAsync(setters => setters
             .SetProperty(n => n.IsRead, true)
             .SetProperty(n => n.ReadAt, now), cancellationToken);
     }
@@ -57,9 +59,27 @@ internal sealed partial class EfNextTodoStore
         => _db.Notifications.Where(n => n.WorkspaceId == workspaceId && n.UserId == userId)
             .ExecuteDeleteAsync(cancellationToken);
 
-    public Task UnlinkTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken)
-        => _db.Notifications.Where(n => n.WorkspaceId == workspaceId && n.TaskId == taskId)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(n => n.TaskId, (Guid?)null), cancellationToken);
+    private IQueryable<PushDelivery> PendingForTask(Guid workspaceId, Guid taskId)
+        => _db.Set<PushDelivery>().Where(d => d.TaskId == taskId && d.State == "pending" &&
+            _db.Set<PushChannel>().Any(c => c.Id == d.ChannelId && c.WorkspaceId == workspaceId));
 
-    public void Add(Notification notification) => _db.Notifications.Add(notification);
+    public async Task UnlinkTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken)
+    {
+        await PendingForTask(workspaceId, taskId)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.State, "skipped"), cancellationToken);
+        await _db.Notifications.Where(n => n.WorkspaceId == workspaceId && n.TaskId == taskId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(n => n.TaskId, (Guid?)null), cancellationToken);
+    }
+
+    private readonly List<PushEvent> _pushEvents = [];
+
+    public void Add(Notification notification, Guid? projectId)
+    {
+        _db.Notifications.Add(notification);
+        if (notification.TaskId is not Guid taskId ||
+            notification.Type is not (NotificationType.ReminderDue or NotificationType.TaskAssigned)) return;
+        var kind = notification.Type == NotificationType.ReminderDue ? "reminder" : "assignment";
+        _pushEvents.Add(new PushEvent(notification.Id, notification.WorkspaceId, taskId, projectId,
+            notification.CreatedAt, kind, new Dictionary<Guid, string> { [notification.UserId] = kind }));
+    }
 }

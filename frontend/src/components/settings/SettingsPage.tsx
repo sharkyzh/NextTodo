@@ -59,6 +59,7 @@ import {
   type DesktopNotificationPermission,
 } from "./sections/NotificationsSection";
 import { ShortcutsSection } from "./sections/ShortcutsSection";
+import { NotificationTabs } from "./sections/PushNotifications";
 import { TeamsSection } from "./sections/TeamsSection";
 
 export type { SettingsSectionId };
@@ -413,17 +414,19 @@ export function SettingsPage({
           )}
 
           {resolvedSection === "notifications" && (
-            <NotificationsSection
-              desktopEnabled={desktopNotifEnabled}
-              desktopSupported={desktopNotifSupported}
-              desktopPermission={desktopNotifPermission}
-              completionSoundEnabled={completionSoundEnabled}
-              unreadNotifications={unreadNotifications}
-              onToggleDesktop={onToggleDesktopNotifications}
-              onChangeCompletionSound={onChangeCompletionSound}
-              onDesktopPermissionChange={onDesktopPermissionChange}
-              onOpenNotifications={onOpenNotifications}
-            />
+            <NotificationTabs key={`${user?.id}:${activeWorkspace?.id}:${activeWorkspace?.role}`} workspace={activeWorkspace}>
+              <NotificationsSection
+                desktopEnabled={desktopNotifEnabled}
+                desktopSupported={desktopNotifSupported}
+                desktopPermission={desktopNotifPermission}
+                completionSoundEnabled={completionSoundEnabled}
+                unreadNotifications={unreadNotifications}
+                onToggleDesktop={onToggleDesktopNotifications}
+                onChangeCompletionSound={onChangeCompletionSound}
+                onDesktopPermissionChange={onDesktopPermissionChange}
+                onOpenNotifications={onOpenNotifications}
+              />
+            </NotificationTabs>
           )}
 
           {resolvedSection === "shortcuts" && <ShortcutsSection />}

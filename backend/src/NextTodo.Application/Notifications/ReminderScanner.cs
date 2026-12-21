@@ -104,7 +104,7 @@ public sealed class ReminderScanner(
                     IsRead = false,
                     CreatedAt = utcNow
                 };
-                notifications.Add(reminder);
+                notifications.Add(reminder, task.ProjectId);
                 if (task.EmailReminder) emails.Add(reminder);
                 sentCount++;
             }

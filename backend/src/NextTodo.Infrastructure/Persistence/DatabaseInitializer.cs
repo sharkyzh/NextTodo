@@ -11,7 +11,7 @@ namespace NextTodo.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 7;
 
     public static string ResolveConnectionString(string? configuredConnectionString, string contentRootPath)
     {
@@ -201,6 +201,11 @@ public static class DatabaseInitializer
                     CREATE UNIQUE INDEX "IX_Users_Username" ON "Users" ("Username");
                     """, ct);
             }
+        }
+
+        if (version < 7)
+        {
+            await db.Database.ExecuteSqlRawAsync(PushQueue.SchemaSql, ct);
         }
 
         command.CommandText = """SELECT "StorageId" FROM "AttachmentStorage" WHERE "Id" = 1;""";

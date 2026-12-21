@@ -657,6 +657,36 @@ export interface ReorderSubtasksRequest {
 // Notifications
 // ============================================================================
 
+export type PushScope = "personal" | "team";
+export type PushPlatform = "telegram" | "feishu" | "wecom" | "dingtalk";
+export type PushEvent = "reminder" | "assignment" | "mention" | "comment";
+export type PushMode = "private" | "brief" | "detail";
+
+export interface PushChannelDto extends Record<PushEvent, boolean> {
+  id: string;
+  platform: PushPlatform;
+  name: string;
+  mode: PushMode;
+  timeZone: string;
+  projectId: string | null;
+  enabled: boolean;
+}
+
+export interface SavePushChannel extends Omit<PushChannelDto, "id"> {
+  id?: string;
+  /** Omit to keep the existing encrypted destination. */
+  credentials?: { address: string; chatId?: string; secret?: string };
+}
+
+export interface PushLogDto {
+  platform: PushPlatform;
+  kind: PushEvent | "test";
+  createdAt: string;
+  state: "pending" | "sent" | "failed" | "skipped";
+  attempts: number;
+  failure: "limited" | "network" | "rejected" | "credentials" | null;
+}
+
 export interface NotificationDto {
   id: string;
   workspaceId: string;
