@@ -8,8 +8,30 @@ namespace NextTodo.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/workspaces/{wid:guid}/push/{scope}")]
-public sealed class PushController(PushSettings settings) : ControllerBase
+public sealed class PushController(PushSettings settings, PushBindings bindings) : ControllerBase
 {
+    [HttpGet("~/api/admin/push-apps")]
+    public Task<List<PushAppInfo>> Apps(CancellationToken ct) => bindings.AppsAsync(CurrentUser.RequireId(User), ct);
+
+    [HttpPut("~/api/admin/push-apps")]
+    public async Task<IActionResult> Configure(ConfigurePushApp request, CancellationToken ct)
+    {
+        await bindings.ConfigureAsync(CurrentUser.RequireId(User), request, ct);
+        return NoContent();
+    }
+
+    [HttpGet("~/api/workspaces/{wid:guid}/push/personal/overview")]
+    public Task<PersonalPushOverview> Overview(Guid wid, CancellationToken ct)
+        => settings.OverviewAsync(wid, CurrentUser.RequireId(User), ct);
+
+    [HttpPost("~/api/workspaces/{wid:guid}/push/personal/bindings")]
+    public Task<PushChallengeDto> Start(Guid wid, StartPushBinding request, CancellationToken ct)
+        => bindings.StartAsync(wid, CurrentUser.RequireId(User), request, ct);
+
+    [HttpPost("~/api/workspaces/{wid:guid}/push/personal/bindings/telegram")]
+    public Task<bool> Check(Guid wid, PushProof proof, CancellationToken ct)
+        => bindings.CheckTelegramAsync(wid, CurrentUser.RequireId(User), proof.Id, ct);
+
     [HttpGet]
     public Task<List<PushChannelDto>> List(Guid wid, string scope, CancellationToken ct)
         => settings.ListAsync(wid, CurrentUser.RequireId(User), scope, ct);

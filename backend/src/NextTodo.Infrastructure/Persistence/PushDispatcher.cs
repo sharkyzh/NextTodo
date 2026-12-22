@@ -82,8 +82,7 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
         text += $"\n{task.Title}";
         if (task.DueAt is DateTime due)
         {
-            var zone = TimeZoneInfo.TryFindSystemTimeZoneById(channel.TimeZone, out var tz) ? tz : TimeZoneInfo.Utc;
-            var local = TimeZoneInfo.ConvertTime(new DateTimeOffset(DateTime.SpecifyKind(due, DateTimeKind.Utc)), zone);
+            var local = TimeZoneInfo.ConvertTime(new DateTimeOffset(DateTime.SpecifyKind(due, DateTimeKind.Utc)), clock.LocalTimeZone);
             text += $"\n{(english ? "Due" : "截止")} {local:yyyy-MM-dd HH:mm zzz}";
         }
         if (channel.Mode == "detail")

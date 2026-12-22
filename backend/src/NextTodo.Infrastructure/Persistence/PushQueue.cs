@@ -71,6 +71,7 @@ internal static class PushQueue
 
     public static void Configure(ModelBuilder model)
     {
+        PushBindings.Configure(model);
         var channels = model.Entity<PushChannel>();
         channels.ToTable("PushChannels");
         channels.HasOne<Workspace>().WithMany().HasForeignKey(c => c.WorkspaceId).OnDelete(DeleteBehavior.Cascade);

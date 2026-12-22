@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AdminUser } from "@contracts/api";
 import { Building2, Info, RotateCcw } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useSlidingTabs } from "@/lib/useSlidingTabs";
 import { cn } from "@/lib/utils";
 import {
   AdminDialog,
@@ -52,24 +53,7 @@ export function Applications() {
   const [review, setReview] = useState<{ ids: string[]; approve: boolean }>();
   const [rejectReason, setRejectReason] = useState("");
   const selectAllRef = useRef<HTMLInputElement>(null);
-  const reviewTabsRef = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const tabs = reviewTabsRef.current;
-    const active = tabs?.querySelector<HTMLButtonElement>('button[aria-checked="true"]');
-    if (!tabs || !active) return;
-
-    const alignUnderline = () => {
-      tabs.style.setProperty("--review-tab-x", `${active.offsetLeft}px`);
-      tabs.style.setProperty("--review-tab-width", `${active.offsetWidth}px`);
-    };
-    alignUnderline();
-
-    // A preceding tab can shift the active one when its label or count changes.
-    const observer = new ResizeObserver(alignUnderline);
-    tabs.querySelectorAll("button").forEach((button) => observer.observe(button, { box: "border-box" }));
-    return () => observer.disconnect();
-  }, [filter]);
+  const reviewTabsRef = useSlidingTabs(filter);
 
   const tabBuckets = useMemo(() => {
     const pendingList = users.filter((item) => item.status === "pending");
@@ -139,7 +123,7 @@ export function Applications() {
           ref={reviewTabsRef}
           role="radiogroup"
           aria-label={t("admin.reviewTab")}
-          className="underline-tabs review-tabs max-w-full border-b border-border"
+          className="underline-tabs sliding-tabs max-w-full border-b border-border"
         >
           {(["pending", "active", "rejected"] as const).map((status, index, list) => {
             const active = filter === status;

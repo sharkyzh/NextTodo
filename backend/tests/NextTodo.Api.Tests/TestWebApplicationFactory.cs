@@ -13,6 +13,9 @@ public sealed class FakeTimeProvider(DateTimeOffset initialUtcNow) : TimeProvide
 {
     private DateTimeOffset _utcNow = initialUtcNow.ToUniversalTime();
 
+    public TimeZoneInfo ServerTimeZone { get; set; } = TimeZoneInfo.Local;
+    public override TimeZoneInfo LocalTimeZone => ServerTimeZone;
+
     public override DateTimeOffset GetUtcNow() => _utcNow;
 
     public void SetUtcNow(DateTimeOffset utcNow) => _utcNow = utcNow.ToUniversalTime();

@@ -1,0 +1,268 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using NextTodo.Application.Common;
+using NextTodo.Application.Persistence;
+using NextTodo.Application.Workspaces;
+using NextTodo.Domain;
+
+namespace NextTodo.Infrastructure.Persistence;
+
+public sealed record PushAppInfo(string Platform, Guid Revision);
+public sealed record ConfigurePushApp(string Platform, Guid? Revision, bool Enabled, string? AppId, string? Secret, string? AgentId)
+{
+    public override string ToString() => "[redacted]";
+}
+public sealed record StartPushBinding(string Platform, string? Recipient);
+public sealed record PushChallengeDto(Guid Id, string? StartUrl, DateTime ExpiresAt);
+public sealed record PushProof(Guid Id, string? Code)
+{
+    public override string ToString() => "[redacted]";
+}
+
+internal sealed class PushApp
+{
+    public required string Platform { get; set; }
+    public Guid Revision { get; set; }
+    public required string Keys { get; set; }
+    public long Offset { get; set; }
+}
+
+internal sealed class PushChallenge
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid UserId { get; set; }
+    public required string Platform { get; set; }
+    public Guid Revision { get; set; }
+    public required string Target { get; set; }
+    public string? Code { get; set; }
+    public DateTime ExpiresAt { get; set; }
+    public int Attempts { get; set; }
+}
+
+public sealed class PushBindings(NextTodoDbContext db, WorkspaceAccessService access, IUnitOfWork unit,
+    AdministrationService admin, IDataProtectionProvider protection, DirectPushClient client, TimeProvider clock)
+{
+    internal const string SchemaSql = """
+        CREATE TABLE IF NOT EXISTS PushApps (
+            Platform TEXT PRIMARY KEY NOT NULL, Revision TEXT NOT NULL, Keys TEXT NOT NULL, Offset INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS PushChallenges (
+            Id TEXT PRIMARY KEY NOT NULL, WorkspaceId TEXT NOT NULL, UserId TEXT NOT NULL, Platform TEXT NOT NULL,
+            Revision TEXT NOT NULL, Target TEXT NOT NULL, Code TEXT, ExpiresAt TEXT NOT NULL, Attempts INTEGER NOT NULL,
+            FOREIGN KEY (WorkspaceId, UserId) REFERENCES WorkspaceMembers(WorkspaceId, UserId) ON DELETE CASCADE);
+        CREATE UNIQUE INDEX IF NOT EXISTS IX_PushChallenges_WorkspaceId_UserId_Platform
+            ON PushChallenges (WorkspaceId, UserId, Platform);
+        CREATE INDEX IF NOT EXISTS IX_PushChallenges_ExpiresAt ON PushChallenges (ExpiresAt);
+        """;
+
+    internal static void Configure(ModelBuilder model)
+    {
+        var apps = model.Entity<PushApp>();
+        apps.ToTable("PushApps");
+        apps.HasKey(a => a.Platform);
+        var pending = model.Entity<PushChallenge>();
+        pending.ToTable("PushChallenges");
+        pending.HasOne<WorkspaceMember>().WithMany().HasForeignKey(p => new { p.WorkspaceId, p.UserId }).OnDelete(DeleteBehavior.Cascade);
+        pending.HasIndex(p => new { p.WorkspaceId, p.UserId, p.Platform }).IsUnique();
+        pending.HasIndex(p => p.ExpiresAt);
+    }
+
+    private DateTime Now => clock.GetUtcNow().UtcDateTime;
+    private IDataProtector Protector(string purpose) => protection.CreateProtector("NextTodo.DirectPush." + purpose);
+    private PushAppKeys Keys(PushApp app) =>
+        JsonSerializer.Deserialize<PushAppKeys>(Protector("app." + app.Revision).Unprotect(app.Keys))!;
+    private static UseCaseException Invalid() => UseCaseException.InvalidInput("PUSH_APP_INVALID",
+        new("请检查应用配置或个人账号 ID。", "Check the application settings or personal account ID."));
+    private static UseCaseException Expired() => UseCaseException.InvalidInput("PUSH_PROOF_INVALID",
+        new("验证无效或已过期，请检查验证码或重新绑定。", "Invalid or expired verification. Check your code or start again."));
+    private static UseCaseException Unavailable() => UseCaseException.Conflict("PUSH_APP_UNAVAILABLE",
+        new("无法连接推送应用，请检查账号、应用权限及配置。", "Check the account, app permissions and configuration."));
+
+    private async Task RequireRoot(Guid actor, CancellationToken ct)
+    {
+        if (await admin.RequireAdminAsync(actor, true, ct) != "root")
+            throw UseCaseException.Forbidden("ADMIN_REQUIRED", new("需要超级管理员权限。", "Root access required."));
+    }
+
+    public async Task<List<PushAppInfo>> AppsAsync(Guid actor, CancellationToken ct)
+    {
+        await RequireRoot(actor, ct);
+        return await EnabledAsync(ct);
+    }
+
+    public async Task ConfigureAsync(Guid actor, ConfigurePushApp input, CancellationToken ct)
+    {
+        await using var tx = await unit.BeginWriteAsync(ct);
+        await RequireRoot(actor, ct);
+        if (input.Platform is not ("telegram" or "feishu" or "wecom" or "dingtalk")) throw Invalid();
+        var row = await db.Set<PushApp>().SingleOrDefaultAsync(a => a.Platform == input.Platform, ct);
+        if (row?.Revision != input.Revision)
+            throw UseCaseException.Conflict("PUSH_APP_CHANGED", new("应用已变更，请重新打开设置。", "Reopen settings to load the current app."));
+        if (!input.Enabled)
+        {
+            if (row == null) throw Invalid();
+            db.Remove(row);
+        }
+        else
+        {
+            var id = input.Platform == "telegram" ? "" : input.AppId?.Trim() ?? "";
+            var secret = input.Secret?.Trim() ?? "";
+            var agent = input.Platform is "wecom" or "dingtalk" ? input.AgentId?.Trim() : null;
+            if (input.Platform == "telegram")
+            {
+                if (!Regex.IsMatch(secret, @"\A[0-9]{5,20}:[a-zA-Z0-9_-]{20,128}\z")) throw Invalid();
+            }
+            else if (!Regex.IsMatch(id, @"\A[a-zA-Z0-9_-]{2,128}\z") ||
+                secret.Length is < 6 or > 256 || secret.Any(char.IsControl) ||
+                input.Platform == "wecom" && !Regex.IsMatch(agent ?? "", @"\A[1-9][0-9]{0,17}\z") ||
+                input.Platform == "dingtalk" && !Regex.IsMatch(agent ?? "", @"\A[a-zA-Z0-9_-]{2,128}\z"))
+                throw Invalid();
+            if (row == null)
+            {
+                row = new PushApp { Platform = input.Platform, Keys = "" };
+                db.Add(row);
+            }
+            row.Offset = 0;
+            row.Revision = Guid.NewGuid();
+            row.Keys = Protector("app." + row.Revision).Protect(JsonSerializer.Serialize(new PushAppKeys(id, secret, agent)));
+        }
+        await db.Set<PushChallenge>().Where(p => p.Platform == input.Platform).ExecuteDeleteAsync(ct);
+        db.AdminEvents.Add(new AdminEvent { ActorId = actor, Action = "settings", Target = "Push · " + input.Platform,
+            Detail = input.Enabled ? "configured" : "disabled", At = Now });
+        await unit.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
+    internal Task<List<PushAppInfo>> EnabledAsync(CancellationToken ct) =>
+        db.Set<PushApp>().Select(a => new PushAppInfo(a.Platform, a.Revision)).ToListAsync(ct);
+
+    public async Task<PushChallengeDto> StartAsync(Guid wid, Guid user, StartPushBinding input, CancellationToken ct)
+    {
+        await access.RequireMembershipAsync(wid, user, ct);
+        var telegram = input.Platform == "telegram";
+        var target = input.Recipient?.Trim() ?? "";
+        // No lists, @all, departments, group IDs, or user-controlled URLs.
+        if (telegram ? target != "" : !Regex.IsMatch(target, @"\A[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,127}\z") ||
+            input.Platform == "feishu" && target.StartsWith("oc_", StringComparison.OrdinalIgnoreCase))
+            throw Invalid();
+        var code = telegram ? null : RandomNumberGenerator.GetInt32(100000, 1000000).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        PushApp app;
+        PushChallenge pending;
+        await using (var tx = await unit.BeginWriteAsync(ct))
+        {
+            app = await db.Set<PushApp>().AsNoTracking().SingleOrDefaultAsync(a => a.Platform == input.Platform, ct) ?? throw Unavailable();
+            var now = Now;
+            var requests = db.Set<PushChallenge>();
+            await requests.Where(p => p.ExpiresAt <= now).ExecuteDeleteAsync(ct);
+            if (await requests.AnyAsync(p => p.UserId == user && p.Platform == input.Platform && p.ExpiresAt > now.AddMinutes(4), ct))
+                throw UseCaseException.Conflict("PUSH_BIND_LIMIT", new("请在一分钟后再申请验证。", "Wait one minute before requesting another verification."));
+            await requests.Where(p => p.UserId == user && p.WorkspaceId == wid && p.Platform == input.Platform).ExecuteDeleteAsync(ct);
+            pending = new PushChallenge { WorkspaceId = wid, UserId = user, Platform = app.Platform, Revision = app.Revision,
+                Target = "", ExpiresAt = now.AddMinutes(5) };
+            if (code != null)
+            {
+                pending.Target = Protector("target." + pending.Id).Protect(target);
+                pending.Code = Protector("code." + pending.Id).Protect(code);
+            }
+            db.Add(pending);
+            await unit.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+
+        string? url = null;
+        try
+        {
+            var keys = Keys(app);
+            if (telegram)
+            {
+                var bot = await client.BotNameAsync(keys, ct) ?? throw Unavailable();
+                url = $"https://t.me/{bot}?start={pending.Id:N}";
+            }
+            else
+            {
+                var english = await db.Users.Where(u => u.Id == user).Select(u => u.Locale == "en").SingleAsync(ct);
+                var message = english ? $"NextTodo verification code: {code}. Valid for 5 minutes. Do not share it."
+                    : $"NextTodo 绑定验证码 {code}，5 分钟内有效。请勿转发或告知他人。";
+                if ((await client.SendAsync(input.Platform, keys, target, message, ct)).Failure != null) throw Unavailable();
+            }
+        }
+        catch (CryptographicException) { throw Unavailable(); }
+        return new(pending.Id, url, pending.ExpiresAt);
+    }
+
+    private IQueryable<PushChallenge> Pending(Guid wid, Guid user, string platform, Guid id) =>
+        db.Set<PushChallenge>().Where(p => p.Id == id && p.UserId == user && p.WorkspaceId == wid &&
+            p.Platform == platform && p.Attempts < 5 && p.ExpiresAt > Now);
+
+    public async Task<bool> CheckTelegramAsync(Guid wid, Guid user, Guid id, CancellationToken ct)
+    {
+        await access.RequireMembershipAsync(wid, user, ct);
+        var pending = Pending(wid, user, "telegram", id);
+        var row = await pending.AsNoTracking().SingleOrDefaultAsync(ct) ?? throw Expired();
+        if (row.Target != "") return true;
+        var app = await db.Set<PushApp>().AsNoTracking().SingleOrDefaultAsync(a => a.Revision == row.Revision, ct) ?? throw Expired();
+        try
+        {
+            var batch = await client.StartsAsync(Keys(app), app.Offset, ct) ?? throw Unavailable();
+            if (batch.Next == app.Offset) return false;
+            await using var tx = await unit.BeginWriteAsync(ct);
+            if (await db.Set<PushApp>().Where(a => a.Revision == app.Revision && a.Offset == app.Offset)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.Offset, batch.Next), ct) == 1)
+            {
+                foreach (var (challenge, recipient) in batch.Starts)
+                {
+                    var value = Protector("target." + challenge).Protect(recipient);
+                    await db.Set<PushChallenge>().Where(p => p.Id == challenge && p.Revision == app.Revision && p.Target == "" && p.Attempts < 5)
+                        .ExecuteUpdateAsync(s => s.SetProperty(p => p.Target, value), ct);
+                }
+            }
+            await tx.CommitAsync(ct);
+            return await pending.AnyAsync(p => p.Target != "", ct);
+        }
+        catch (CryptographicException) { throw Unavailable(); }
+    }
+
+    // Count guesses separately so a failed channel write cannot roll back the limit.
+    internal async Task CountAttemptAsync(Guid wid, Guid user, string platform, PushProof proof, CancellationToken ct)
+    {
+        await access.RequireMembershipAsync(wid, user, ct);
+        if (await Pending(wid, user, platform, proof.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Attempts, p => p.Attempts + 1), ct) != 1)
+            throw Expired();
+    }
+
+    internal async Task<string> ConsumeAsync(PushChannel channel, PushProof proof, CancellationToken ct)
+    {
+        var now = Now;
+        var row = await db.Set<PushChallenge>().SingleOrDefaultAsync(p => p.Id == proof.Id && p.UserId == channel.UserId &&
+            p.WorkspaceId == channel.WorkspaceId && p.Platform == channel.Platform && p.ExpiresAt > now, ct);
+        if (row == null || row.Target == "" || !await db.Set<PushApp>().AnyAsync(a => a.Revision == row.Revision, ct)) throw Expired();
+        try
+        {
+            if (row.Code != null && Protector("code." + row.Id).Unprotect(row.Code) != proof.Code) throw Expired();
+            var recipient = Protector("target." + row.Id).Unprotect(row.Target);
+            // Retain only the throttle until expiry so a successful bind cannot bypass the send limit.
+            row.Target = "";
+            row.Code = null;
+            row.Attempts = 5;
+            return Prefix(row.Revision) + Protector("channel." + channel.Id + "." + row.Revision).Protect(recipient);
+        }
+        catch (CryptographicException) { throw Expired(); }
+    }
+
+    private static string Prefix(Guid revision) => $"direct:{revision:N}:";
+    internal static bool IsDirect(PushChannel channel) => channel.Credentials.StartsWith("direct:", StringComparison.Ordinal);
+    internal static bool Matches(PushChannel channel, Guid revision) => channel.Credentials.StartsWith(Prefix(revision), StringComparison.Ordinal);
+
+    internal async Task<PushResult> SendAsync(PushChannel channel, string message, CancellationToken ct)
+    {
+        var app = await db.Set<PushApp>().AsNoTracking().SingleOrDefaultAsync(a => a.Platform == channel.Platform, ct);
+        if (app == null || channel.UserId == null || !Matches(channel, app.Revision)) return new("credentials");
+        var recipient = Protector("channel." + channel.Id + "." + app.Revision)
+            .Unprotect(channel.Credentials[Prefix(app.Revision).Length..]);
+        return await client.SendAsync(channel.Platform, Keys(app), recipient, message, ct);
+    }
+}

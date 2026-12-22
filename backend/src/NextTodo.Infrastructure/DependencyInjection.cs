@@ -55,6 +55,8 @@ public static class DependencyInjection
         }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
             new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null });
         services.AddScoped<PushSettings>();
+        services.AddScoped<PushBindings>();
+        services.AddScoped<DirectPushClient>();
         services.AddScoped<PushSender>();
         services.AddScoped<PushDispatcher>();
         services.AddHostedService<PushDeliveryService>();

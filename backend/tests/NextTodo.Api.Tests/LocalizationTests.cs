@@ -482,7 +482,7 @@ public sealed class LocalizationTests
         Assert.Equal("active", user.Status);
         Assert.Equal("none", user.AdminRole);
         Assert.Null(user.Username);
-        Assert.Equal(7L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
+        Assert.Equal(8L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
         Assert.Equal(createdAt, user.CreatedAt);
         Assert.Equal(hasLocale ? "en" : "zh-CN", user.Locale);
         Assert.Equal("system", user.ThemeMode);

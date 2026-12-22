@@ -48,6 +48,7 @@ import type {
   WorkspaceSummaryDto,
 } from "@contracts/api";
 import { apiRequest, getTzOffsetMinutes } from "./client";
+import type { ConfigurePushApp, PersonalPushOverview, PushAppInfo, PushChallengeDto, PushPlatform } from "@contracts/api";
 import type { AdminActions, AdminLogPage, AdminLogQuery, AdminSnapshot, AdminTestMailRequest } from "@contracts/api";
 
 function taskAttachmentsPath(workspaceId: string, taskId: string) {
@@ -56,6 +57,8 @@ function taskAttachmentsPath(workspaceId: string, taskId: string) {
 
 export const api = {
   admin: {
+    pushApps: (signal: AbortSignal) => apiRequest<PushAppInfo[]>("/admin/push-apps", { signal }),
+    configurePushApp: (body: ConfigurePushApp) => apiRequest<void>("/admin/push-apps", { method: "PUT", body }),
     load: (signal?: AbortSignal) => apiRequest<AdminSnapshot>("/admin", { signal }),
     logs: (body: AdminLogQuery, signal?: AbortSignal) =>
       apiRequest<AdminLogPage>("/admin/logs/search", { method: "POST", body, signal }),
@@ -366,6 +369,16 @@ export const api = {
       ),
   },
 
+  personalPush: (wid: string) => {
+    const base = `/workspaces/${wid}/push/personal`;
+    return {
+      overview: (signal: AbortSignal) => apiRequest<PersonalPushOverview>(`${base}/overview`, { signal }),
+      start: (platform: PushPlatform, recipient: string | undefined, signal: AbortSignal) =>
+        apiRequest<PushChallengeDto>(`${base}/bindings`, { method: "POST", body: { platform, recipient }, signal }),
+      check: (id: string, signal: AbortSignal) =>
+        apiRequest<boolean>(`${base}/bindings/telegram`, { method: "POST", body: { id }, signal }),
+    };
+  },
   push: (wid: string, scope: PushScope) => {
     const base = `/workspaces/${wid}/push/${scope}`;
     return {

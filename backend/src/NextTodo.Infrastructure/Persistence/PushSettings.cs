@@ -6,16 +6,18 @@ using NextTodo.Application.Workspaces;
 namespace NextTodo.Infrastructure.Persistence;
 
 public sealed record PushChannelDto(Guid Id, string Platform, string Name, string Mode, string TimeZone, Guid? ProjectId,
-    bool Enabled, bool Reminder, bool Assignment, bool Mention, bool Comment);
+    bool Enabled, bool Reminder, bool Assignment, bool Mention, bool Comment, string Destination);
 
-public sealed record SavePushChannel(Guid? Id, string Platform, string Name, string Mode, string TimeZone,
+public sealed record PersonalPushOverview(List<PushChannelDto> Channels, string[] Platforms);
+
+public sealed record SavePushChannel(Guid? Id, string Platform, string Name, string Mode, string? TimeZone,
     Guid? ProjectId, bool Enabled, bool Reminder, bool Assignment, bool Mention, bool Comment,
-    PushCredentials? Credentials);
+    PushCredentials? Credentials, PushProof? Binding = null);
 
 public sealed record PushLogDto(string Platform, string Kind, DateTime CreatedAt, string State, int Attempts, string? Failure);
 
 public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService access, IUnitOfWork unit,
-    PushSender sender, TimeProvider clock)
+    PushSender sender, TimeProvider clock, PushBindings bindings)
 {
     private async Task<IQueryable<PushChannel>> ChannelsAsync(Guid wid, Guid user, string scope, CancellationToken ct)
     {
@@ -31,28 +33,47 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
     }
 
     private static UseCaseException Invalid() => UseCaseException.InvalidInput("INVALID_PUSH",
-        new("请检查渠道名称、平台、时区及消息设置。", "Check the name, platform, time zone and message settings."));
+        new("请检查渠道名称、平台及消息设置。", "Check the name, platform and message settings."));
 
     private static UseCaseException Missing() => UseCaseException.NotFound("PUSH_NOT_FOUND",
         new("渠道不存在，请刷新后重试。", "Channel not found. Refresh and try again."));
 
-    private static PushChannelDto ToDto(PushChannel c) => new(c.Id, c.Platform, c.Name, c.Mode, c.TimeZone, c.ProjectId,
-        c.Enabled, c.Reminder, c.Assignment, c.Mention, c.Comment);
+    private PushChannelDto ToDto(PushChannel c, List<PushAppInfo> apps)
+    {
+        var destination = c.UserId != null && c.Platform == "telegram" ? "manual" : "group";
+        if (PushBindings.IsDirect(c))
+            destination = apps.Any(a => a.Platform == c.Platform && PushBindings.Matches(c, a.Revision)) ? "direct" : "rebind";
+        return new(c.Id, c.Platform, c.Name, c.Mode, clock.LocalTimeZone.Id, c.ProjectId,
+            c.Enabled, c.Reminder, c.Assignment, c.Mention, c.Comment, destination);
+    }
+
+    public async Task<PersonalPushOverview> OverviewAsync(Guid wid, Guid user, CancellationToken ct)
+    {
+        var channels = await ChannelsAsync(wid, user, "personal", ct);
+        var apps = await bindings.EnabledAsync(ct);
+        var rows = await channels.AsNoTracking().ToListAsync(ct);
+        return new(rows.ConvertAll(c => ToDto(c, apps)), apps.Select(a => a.Platform).ToArray());
+    }
 
     public async Task<List<PushChannelDto>> ListAsync(Guid wid, Guid user, string scope, CancellationToken ct)
     {
         var channels = await ChannelsAsync(wid, user, scope, ct);
-        return (await channels.AsNoTracking().ToListAsync(ct)).ConvertAll(ToDto);
+        var apps = scope == "personal" ? await bindings.EnabledAsync(ct) : [];
+        return (await channels.AsNoTracking().ToListAsync(ct)).ConvertAll(c => ToDto(c, apps));
     }
 
     public async Task<PushChannelDto> SaveAsync(Guid wid, Guid user, string scope, SavePushChannel input, CancellationToken ct)
     {
+        if (input.Binding != null)
+        {
+            if (scope != "personal" || input.Credentials != null) throw Invalid();
+            await bindings.CountAttemptAsync(wid, user, input.Platform, input.Binding, ct);
+        }
         await using var tx = await unit.BeginWriteAsync(ct);
         var channels = await ChannelsAsync(wid, user, scope, ct);
         if (input.Platform is not ("telegram" or "feishu" or "wecom" or "dingtalk")
             || input.Mode is not ("private" or "brief" or "detail")
             || string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 60 || input.Name.Any(char.IsControl)
-            || input.TimeZone is not { Length: > 0 and <= 128 } || !TimeZoneInfo.TryFindSystemTimeZoneById(input.TimeZone, out _)
             || scope != "team" && input.ProjectId != null)
             throw Invalid();
         await access.ValidateProjectInWorkspaceAsync(wid, input.ProjectId, ct);
@@ -60,7 +81,7 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
         if (input.Id != null && channel?.Id != input.Id) throw Missing();
         if (channel == null)
         {
-            if (input.Credentials == null) throw Invalid();
+            if (input.Credentials == null && input.Binding == null) throw Invalid();
             channel = new PushChannel { Id = Guid.NewGuid(), Platform = input.Platform, WorkspaceId = wid,
                 UserId = scope == "personal" ? user : null };
             db.Add(channel);
@@ -68,13 +89,18 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
         else if (input.Id == null)
             throw UseCaseException.Conflict("PUSH_EXISTS", new("此平台已配置。", "This platform is already configured."));
 
-        if (input.Credentials != null)
+        if (input.Binding != null)
+            channel.Credentials = await bindings.ConsumeAsync(channel, input.Binding, ct);
+        else if (input.Credentials != null)
         {
+            // Legacy personal webhooks can be kept or migrated, never created or redirected.
+            if (scope == "personal" && (channel.Platform != "telegram" || PushBindings.IsDirect(channel) ||
+                await db.Set<PushApp>().AnyAsync(a => a.Platform == "telegram", ct))) throw Invalid();
             input.Credentials.Validate(channel.Platform, scope == "team");
             channel.Credentials = sender.Protect(channel.Id, input.Credentials);
         }
         // A pending notification must never be redirected to a new destination or gain more detail.
-        var cancelAll = input.Credentials != null || input.ProjectId != channel.ProjectId ||
+        var cancelAll = input.Credentials != null || input.Binding != null || input.ProjectId != channel.ProjectId ||
             input.Mode != channel.Mode || !input.Enabled;
         if (input.Id != null)
         {
@@ -86,15 +112,16 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
         channel.Name = input.Name.Trim();
         channel.ProjectId = input.ProjectId;
         channel.Mode = input.Mode;
-        channel.TimeZone = input.TimeZone;
+        channel.TimeZone = clock.LocalTimeZone.Id;
         channel.Enabled = input.Enabled;
         channel.Reminder = input.Reminder;
         channel.Assignment = input.Assignment;
         channel.Mention = input.Mention;
         channel.Comment = input.Comment;
         await unit.SaveChangesAsync(ct);
+        var result = ToDto(channel, PushBindings.IsDirect(channel) ? await bindings.EnabledAsync(ct) : []);
         await tx.CommitAsync(ct);
-        return ToDto(channel);
+        return result;
     }
 
     public async Task RemoveAsync(Guid wid, Guid user, string scope, Guid id, CancellationToken ct)

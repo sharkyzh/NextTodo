@@ -506,6 +506,7 @@ input[type="checkbox"]:focus-visible {
 }
 
 .underline-tabs {
+  --tab-inset: 0.5rem;
   display: flex;
   gap: 0.25rem;
   overflow-x: auto;
@@ -529,8 +530,8 @@ input[type="checkbox"]:focus-visible {
   font-weight: 600;
 }
 
-.underline-tabs:not(.review-tabs) > button:is([aria-checked="true"], [data-state="active"])::after,
-.review-tabs::after {
+.underline-tabs:not(.sliding-tabs) > button:is([aria-checked="true"], [data-state="active"])::after,
+.sliding-tabs::after {
   content: "";
   position: absolute;
   inset: auto 0.5rem 0;
@@ -539,23 +540,24 @@ input[type="checkbox"]:focus-visible {
   background: currentColor;
 }
 
-.review-tabs {
+.sliding-tabs {
   position: relative;
 }
 
-.review-tabs::after {
+.sliding-tabs::after {
+  left: var(--tab-inset, 0px);
   right: auto;
-  width: calc(var(--review-tab-width) - 1rem);
+  width: calc(var(--sliding-tab-width) - 2 * var(--tab-inset, 0px));
   background: var(--primary);
   pointer-events: none;
-  transform: translateX(var(--review-tab-x));
+  transform: translateX(var(--sliding-tab-x));
   transition-property: transform, width;
   transition-duration: 220ms;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .review-tabs::after {
+  .sliding-tabs::after {
     transition-property: none;
   }
 }

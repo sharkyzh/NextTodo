@@ -1,0 +1,139 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace NextTodo.Infrastructure.Persistence;
+
+internal sealed record PushAppKeys(string AppId, string Secret, string? AgentId)
+{
+    public override string ToString() => "[redacted]";
+}
+
+// Only fixed provider endpoints are allowed. The named client suppresses URL logging and redirects.
+public sealed class DirectPushClient(IHttpClientFactory clients)
+{
+    private sealed class ProviderError(string reason) : Exception
+    {
+        public string Reason => reason;
+    }
+
+    private static async Task<JsonElement> Request(HttpClient client, string url, object? body, CancellationToken ct)
+    {
+        using var response = body == null ? await client.GetAsync(url, ct) : await client.PostAsJsonAsync(url, body, ct);
+        if ((int)response.StatusCode == 429) throw new ProviderError("limited");
+        if ((int)response.StatusCode >= 500 || (int)response.StatusCode == 408) throw new ProviderError("network");
+        if (!response.IsSuccessStatusCode) throw new ProviderError("rejected");
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (json.ValueKind != JsonValueKind.Object) throw new ProviderError("rejected");
+        return json;
+    }
+
+    private static void Check(JsonElement json, string key)
+    {
+        var code = json.GetProperty(key).GetInt32();
+        if (code != 0) throw new ProviderError(code is 45009 or 45033 or 9499 or 130101 ? "limited" : "rejected");
+    }
+
+    private static string Token(JsonElement json, string key) =>
+        json.GetProperty(key).GetString() is { Length: > 0 } token ? token : throw new ProviderError("credentials");
+
+    private static async Task<PushResult> Attempt(Func<Task> action, CancellationToken ct)
+    {
+        try { await action(); return new(); }
+        catch (ProviderError e) { return new(e.Reason); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new("network"); }
+        catch (HttpRequestException) { return new("network"); }
+        catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException or JsonException
+            or FormatException or NotSupportedException or ArgumentException) { return new("rejected"); }
+    }
+
+    internal Task<PushResult> SendAsync(string platform, PushAppKeys keys, string recipient, string text, CancellationToken ct)
+        => Attempt(async () =>
+        {
+            using var client = clients.CreateClient("push");
+            switch (platform)
+            {
+                case "telegram":
+                    var sent = await Request(client, $"https://api.telegram.org/bot{keys.Secret}/sendMessage",
+                        new { chat_id = recipient, text, link_preview_options = new { is_disabled = true } }, ct);
+                    if (!sent.GetProperty("ok").GetBoolean()) throw new ProviderError("rejected");
+                    break;
+                case "feishu":
+                    var tenant = await Request(client, "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+                        new { app_id = keys.AppId, app_secret = keys.Secret }, ct);
+                    Check(tenant, "code");
+                    client.DefaultRequestHeaders.Authorization = new("Bearer", Token(tenant, "tenant_access_token"));
+                    var idType = recipient.StartsWith("ou_", StringComparison.Ordinal) ? "open_id" : "user_id";
+                    var message = await Request(client, $"https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type={idType}",
+                        new { receive_id = recipient, msg_type = "text", content = JsonSerializer.Serialize(new {
+                            text = text.Replace("<at", "＜at", StringComparison.OrdinalIgnoreCase) }) }, ct);
+                    Check(message, "code");
+                    break;
+                case "wecom":
+                    const string wx = "https://qyapi.weixin.qq.com/cgi-bin/";
+                    var auth = await Request(client, wx + $"gettoken?corpid={keys.AppId}&corpsecret={Uri.EscapeDataString(keys.Secret)}", null, ct);
+                    Check(auth, "errcode");
+                    var result = await Request(client, wx + "message/send?access_token=" + Uri.EscapeDataString(Token(auth, "access_token")),
+                        new { touser = recipient, msgtype = "text", agentid = long.Parse(keys.AgentId!, System.Globalization.CultureInfo.InvariantCulture),
+                            text = new { content = text } }, ct);
+                    Check(result, "errcode");
+                    if (result.TryGetProperty("invaliduser", out var invalid) && !string.IsNullOrEmpty(invalid.GetString()) ||
+                        result.TryGetProperty("unlicenseduser", out var unlicensed) && !string.IsNullOrEmpty(unlicensed.GetString()))
+                        throw new ProviderError("rejected");
+                    break;
+                case "dingtalk":
+                    var ding = await Request(client, "https://api.dingtalk.com/v1.0/oauth2/accessToken",
+                        new { appKey = keys.AppId, appSecret = keys.Secret }, ct);
+                    client.DefaultRequestHeaders.Add("x-acs-dingtalk-access-token", Token(ding, "accessToken"));
+                    var receipt = await Request(client, "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend",
+                        new { robotCode = keys.AgentId, userIds = new[] { recipient }, msgKey = "sampleText",
+                            msgParam = JsonSerializer.Serialize(new { content = text }) }, ct);
+                    if (string.IsNullOrEmpty(receipt.GetProperty("processQueryKey").GetString()) ||
+                        receipt.TryGetProperty("invalidStaffIdList", out var staff) && staff.GetArrayLength() != 0 ||
+                        receipt.TryGetProperty("flowControlledStaffIdList", out var limited) && limited.GetArrayLength() != 0)
+                        throw new ProviderError("rejected");
+                    break;
+                default: throw new ProviderError("credentials");
+            }
+        }, ct);
+
+    internal async Task<string?> BotNameAsync(PushAppKeys keys, CancellationToken ct)
+    {
+        string? name = null;
+        await Attempt(async () =>
+        {
+            using var client = clients.CreateClient("push");
+            var me = await Request(client, $"https://api.telegram.org/bot{keys.Secret}/getMe", new { }, ct);
+            if (me.GetProperty("ok").GetBoolean()) name = me.GetProperty("result").GetProperty("username").GetString();
+        }, ct);
+        return name != null && Regex.IsMatch(name, @"\A[A-Za-z0-9_]{5,32}\z") ? name : null;
+    }
+
+    // Each installation uses a dedicated bot. Acknowledge updates only after all matching starts are persisted.
+    internal async Task<(long Next, Dictionary<Guid, string> Starts)?> StartsAsync(PushAppKeys keys, long offset, CancellationToken ct)
+    {
+        var starts = new Dictionary<Guid, string>();
+        var next = offset;
+        var result = await Attempt(async () =>
+        {
+            using var client = clients.CreateClient("push");
+            var response = await Request(client, $"https://api.telegram.org/bot{keys.Secret}/getUpdates",
+                new { offset, limit = 10, timeout = 0, allowed_updates = new[] { "message" } }, ct);
+            if (!response.GetProperty("ok").GetBoolean()) throw new ProviderError("rejected");
+            foreach (var update in response.GetProperty("result").EnumerateArray())
+            {
+                next = update.GetProperty("update_id").GetInt64() + 1;
+                if (!update.TryGetProperty("message", out var msg) || !msg.TryGetProperty("text", out var field) ||
+                    field.GetString() is not { } text || !text.StartsWith("/start ", StringComparison.Ordinal) ||
+                    !Guid.TryParseExact(text[7..], "N", out var id)) continue;
+                var chat = msg.GetProperty("chat");
+                if (chat.GetProperty("type").GetString() != "private" || !msg.TryGetProperty("from", out var from) ||
+                    from.GetProperty("is_bot").GetBoolean()) continue;
+                var user = from.GetProperty("id").GetInt64();
+                if (user > 0 && chat.GetProperty("id").GetInt64() == user)
+                    starts.TryAdd(id, user.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }, ct);
+        return result.Failure == null ? (next, starts) : null;
+    }
+}

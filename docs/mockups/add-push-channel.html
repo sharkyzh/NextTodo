@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'">
+  <link rel="icon" href="data:,">
+  <title>NextTodo · 添加推送渠道样稿</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: light-dark(#e9eef3, #10151e);
+      --surface: light-dark(#fff, #1c2430);
+      --ink: light-dark(#152133, #f4f7fb);
+      --text: light-dark(#314054, #dae1ec);
+      --muted: light-dark(#657489, #adb9cc);
+      --line: light-dark(#d9e0e8, #414d5e);
+      --subtle: light-dark(#e8edf2, #333e4e);
+      --soft: light-dark(#f5f7fa, #141c27);
+      --accent: light-dark(#0f766e, #60d9c6);
+      --active: light-dark(#0d9488, #57caba);
+      --tint: light-dark(#effbf8, #163937);
+      --on-accent: light-dark(white, #0a2d2a);
+      background: var(--canvas);
+      color: var(--ink);
+      font: 14px/1.5 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    }
+    :root.dark { color-scheme: dark }
+    * { box-sizing: border-box }
+    body, h1, p, input { margin: 0 }
+    body { min-height: 100dvh; display: grid; place-items: center }
+    button, input { color: inherit; font: inherit }
+    button, .options label { cursor: pointer; user-select: none }
+    button {
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 8px; border: 1px solid transparent; background: none;
+      height: 38px; padding: 0 18px; font-weight: 500;
+    }
+    button, .options label, input { transition: background-color .15s, border-color .15s, box-shadow .15s }
+    button:focus-visible, .options label:has(:focus-visible) { outline: 2px solid var(--active); outline-offset: 2px }
+    svg { display: block; flex: none; width: 18px; height: 18px }
+    .line { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+    .icon { padding: 0; color: var(--muted); width: 32px; height: 32px }
+    .icon:hover, .cancel:hover { background: var(--soft); color: var(--ink) }
+    .primary { color: var(--on-accent); background: var(--accent); font-weight: 600 }
+    .primary:hover { background: color-mix(in srgb, var(--accent) 90%, var(--ink)) }
+    .cancel { border-color: var(--line); color: var(--text) }
+    main { text-align: center }
+    main p { margin-bottom: 16px; color: var(--text) }
+    dialog {
+      --pad: 26px;
+      padding: 0; border: 0; border-radius: 18px; color: inherit; background: var(--surface);
+      width: min(520px, 100% - 24px); max-width: none; max-height: calc(100dvh - 28px);
+      box-shadow: 0 24px 70px -18px #14284140, 0 4px 14px #1129430a, 0 0 0 1px #1428410a;
+    }
+    dialog[open] { display: flex; flex-direction: column }
+    dialog::backdrop { background: var(--canvas) }
+    header, footer, .meta, .hint, .subscription, .preview-head, .actions { display: flex; align-items: center }
+    header { padding: 22px var(--pad) 18px; align-items: start; justify-content: space-between }
+    h1 { font-size: 20px; line-height: 28px; outline: none }
+    .meta { gap: 7px; margin-top: 5px; font-size: 13px; color: var(--muted) }
+    .meta svg, .hint svg, .subscription svg { width: 15px; height: 15px }
+    .meta span::before { content: "·"; margin-right: 7px }
+    header .actions { gap: 4px; margin: -3px -7px 0 0 }
+    .scroll { padding: 4px var(--pad) 20px; overflow: auto; scrollbar-width: thin; min-height: 0 }
+    .options { display: grid; gap: 10px; grid-template-columns: repeat(4,minmax(0,1fr)) }
+    .options label { position: relative; display: grid; place-content: center; justify-items: center; color: var(--text) }
+    .options input { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; opacity: 0 }
+    .channels label { height: 80px; gap: 6px; border: 1px solid var(--line); border-radius: 11px; font-weight: 500 }
+    .channels label:hover { border-color: var(--active) }
+    .channels svg { width: 31px; height: 31px }
+    .channels label:has(:checked) {
+      border-color: var(--active); color: var(--accent); background: var(--tint);
+      box-shadow: inset 0 0 0 .5px var(--active); font-weight: 600;
+    }
+    .channels label:has(:checked)::before, .channels label:has(:checked)::after {
+      content: ""; position: absolute; pointer-events: none;
+    }
+    .channels label:has(:checked)::before {
+      right: 7px; top: 7px; width: 15px; height: 15px; background: var(--accent); border-radius: 50%;
+    }
+    .channels label:has(:checked)::after {
+      width: 6px; height: 3px; border: solid var(--on-accent); border-width: 0 0 2px 2px;
+      transform: rotate(-45deg); right: 10.5px; top: 11px;
+    }
+    .field { margin-top: 16px }
+    .channels + .field { margin-top: 21px }
+    .field > label, .field > .caption { display: block; font-weight: 600; margin-bottom: 7px }
+    .field label span { color: var(--muted); font-weight: 400; margin-left: 6px; font-size: 13px }
+    .control { position: relative }
+    .control button { position: absolute; right: 5px; top: 50%; transform: translateY(-50%) }
+    .entry {
+      display: block; width: 100%; height: 40px; padding: 0 12px; border-radius: 8px;
+      background: var(--surface); border: 1px solid var(--line);
+    }
+    .control .entry { padding-right: 44px }
+    .entry::placeholder { color: light-dark(#8895a7, #93a1b5) }
+    .entry:hover { border-color: var(--muted) }
+    .entry:focus { outline: none; border-color: var(--active); box-shadow: 0 0 0 3px color-mix(in srgb,var(--active) 14%,transparent) }
+    .hint, .subscription { gap: 6px; font-size: 12px; color: var(--muted) }
+    .hint { margin-top: 7px; align-items: start }
+    .hint svg { margin-top: 2px }
+    .modes { grid-template-columns: repeat(3,1fr); padding: 4px; gap: 4px; border-radius: 9px; background: var(--soft) }
+    .modes label { min-height: 32px; border-radius: 6px; font-size: 13px }
+    .modes label:hover { color: var(--accent) }
+    .modes label:has(:checked) {
+      color: var(--accent); font-weight: 600; background: var(--surface);
+      box-shadow: 0 1px 4px #12294112, 0 0 0 1px #8295ad21;
+    }
+    .preview { background: var(--soft); padding: 14px 16px; border-radius: 11px; margin-top: 12px }
+    .preview-head { gap: 7px; color: var(--muted); font-size: 12px; margin-bottom: 8px }
+    .preview-head span:last-child { margin-left: auto }
+    .preview strong { font-size: 14px }
+    .preview p { color: var(--text); font-size: 13px; margin-top: 3px; white-space: pre-line }
+    footer { border-top: 1px solid var(--subtle); padding: 16px var(--pad); gap: 8px; justify-content: space-between }
+    footer .actions { gap: 10px }
+    [hidden], .dark .moon, :root:not(.dark) .sun, .reveal[aria-pressed=false] .slash { display: none }
+    @media (max-height: 790px) {
+      header { padding-block: 16px 12px }
+      .channels label { height: 70px }
+      .field, .channels + .field { margin-top: 12px }
+      .field > label, .field > .caption { margin-bottom: 5px }
+      .scroll { padding-bottom: 14px }
+      footer { padding-block: 12px }
+    }
+    @media (max-width: 520px) {
+      dialog { --pad: 17px; border-radius: 16px; width: calc(100% - 16px); max-height: calc(100dvh - 16px) }
+      h1 { font-size: 18px }
+      header { padding-block: 16px 12px }
+      header .actions { gap: 0; margin-block-start: -7px }
+      .icon, .entry, footer button { height: 44px }
+      .icon { width: 44px }
+      .control button { right: 1px }
+      .channels { gap: 6px }
+      .channels label { font-size: 12px; height: 70px }
+      .channels svg { width: 26px; height: 26px }
+      .channels label:has(:checked)::before { top: 3px; right: 3px }
+      .channels label:has(:checked)::after { top: 7px; right: 6.5px }
+      .field, .channels + .field { margin-top: 13px }
+      .modes label { min-height: 38px }
+      footer { padding-block: 12px }
+      footer button { padding-inline: 13px }
+      footer .actions { gap: 7px }
+    }
+    @media (max-width: 355px) {
+      dialog { --pad: 12px }
+      .channels { gap: 4px }
+      .channels label { font-size: 11px }
+      .subscription svg { display: none }
+      footer button { padding-inline: 9px }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+  </style>
+</head>
+<body>
+  <main>
+    <p role="status">NextTodo · 个人推送样稿</p>
+    <button class="primary" id="open">添加推送渠道</button>
+  </main>
+  <dialog aria-labelledby="title">
+    <header>
+      <div>
+        <h1 id="title" tabindex="-1" autofocus>添加推送渠道</h1>
+        <p class="meta">
+          <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+          admin 的工作区<span>个人推送</span>
+        </p>
+      </div>
+      <div class="actions">
+        <button class="icon" id="theme" aria-label="深色模式" aria-pressed="false">
+          <svg class="line moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg>
+          <svg class="line sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+        </button>
+        <button class="icon" id="close" aria-label="关闭">
+          <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+        </button>
+      </div>
+    </header>
+    <form class="scroll" id="channel" autocomplete="off">
+      <div class="channels options" role="radiogroup" aria-label="推送渠道">
+          <label>
+            <input type="radio" name="platform" value="telegram" checked>
+            <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" fill="#239fdf"/><path fill="#fff" d="M8 19.3 29 11q2-.7 1.5 2l-3.4 16q-.5 2.4-2.4 1l-7.3-5.5 8.3-8q.9-1-.5-.3l-10.4 6.3L8 20.8q-1.8-.6 0-1.5"/></svg>
+            <span>Telegram</span>
+          </label>
+          <label>
+            <input type="radio" name="platform" value="feishu">
+            <svg viewBox="0 0 40 40" aria-hidden="true"><path fill="#14c7ae" d="M4 4q9 2 16 11l-7 8Q6 18 4 4"/><path fill="#3375f6" d="M2 20q11 7 20-6 5-8 12-7l5 2-5 2Q29 35 15 35 6 32 2 20"/><path fill="#00b4ef" d="M2 20q11 7 20-6 5-8 12-7l5 2Q24 13 18 24 9 30 2 20"/></svg>
+            <span>飞书</span>
+          </label>
+          <label>
+            <input type="radio" name="platform" value="wecom">
+            <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="10" fill="#3285fa"/><path fill="#fff" d="M8 12Q16 4 26 10L15 20l-4-3 3 6q1 2 3 0l12-11Q39 25 24 30q-5 2-10 0l-5 2 1-5q-9-7-2-15"/><path fill="#ffc83a" d="m19 16 11-8-6 6z"/></svg>
+            <span>企业微信</span>
+          </label>
+          <label>
+            <input type="radio" name="platform" value="dingtalk">
+            <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="10" fill="#168aff"/><path fill="#fff" d="m7 7 24 5q3 1 1 4L23 28h4l-11 9 3-10h-4q-2 0-4-5l9 .3-8-2q-3-1-4-6l14 3-11-5Q8 11 7 7"/></svg>
+            <span>钉钉</span>
+          </label>
+      </div>
+      <div class="field">
+        <label for="alias" id="alias-label">接收人备注</label>
+        <input class="entry" id="alias" required maxlength="60" placeholder="例如：我的 Telegram">
+      </div>
+      <div class="field">
+        <label for="address" id="address-label">机器人令牌<span>Bot Token</span></label>
+        <div class="control">
+          <input class="entry" id="address" type="password" autocomplete="new-password" maxlength="256" required placeholder="输入 BotFather 提供的令牌">
+          <button type="button" class="icon reveal" aria-label="显示令牌或地址" aria-pressed="false">
+            <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="m3 3 18 18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="field" id="chat-field">
+        <label for="chat">聊天 ID<span>Chat ID</span></label>
+        <input class="entry" id="chat" inputmode="numeric" required pattern="[1-9][0-9]{0,18}" placeholder="输入私聊的 Chat ID" aria-describedby="chat-hint">
+        <p class="hint" id="chat-hint">
+          <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.5"/></svg>
+          请先与机器人开始对话，再填写私聊的正数 ID。
+        </p>
+      </div>
+      <div class="field" id="secret-field" hidden>
+        <label for="secret">签名密钥<span>选填</span></label>
+        <div class="control">
+          <input class="entry" id="secret" type="password" autocomplete="new-password" maxlength="256" placeholder="启用签名校验时填写">
+          <button type="button" class="icon reveal" aria-label="显示签名密钥" aria-pressed="false">
+            <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="m3 3 18 18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="field">
+        <p class="caption" id="content">消息内容</p>
+        <div class="modes options" role="radiogroup" aria-labelledby="content">
+          <label><input type="radio" name="mode" value="private" checked>仅提示</label>
+          <label><input type="radio" name="mode" value="brief">简要内容</label>
+          <label><input type="radio" name="mode" value="detail">详细内容</label>
+        </div>
+      </div>
+      <section class="preview" aria-live="polite" aria-atomic="true">
+        <div class="preview-head"><span id="mark"></span><span id="caption"></span><span>现在</span></div>
+        <strong>NextTodo · 任务提醒</strong>
+        <p id="sample"></p>
+      </section>
+      <p class="hint" id="timezone" hidden>截止时间按服务器时区显示。</p>
+      <p class="hint" id="warning" hidden>群内所有成员都能看到推送，请确认他们有权查看所选内容。</p>
+    </form>
+    <footer>
+      <span class="subscription">
+        <svg class="line" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.5 9a6.5 6.5 0 0 0-13 0c0 5-2.5 6-2.5 8h18c0-2-2.5-3-2.5-8M10 20q2 3 4 0"/></svg>
+        默认订阅任务提醒
+      </span>
+      <div class="actions">
+        <button class="cancel" id="cancel">取消</button>
+        <button class="primary" type="submit" form="channel">保存渠道</button>
+      </div>
+    </footer>
+  </dialog>
+  <script>
+    const byId = id => document.getElementById(id);
+    const modal = document.querySelector("dialog");
+    const form = byId("channel");
+    const messages = {
+      private: "请登录 NextTodo 查看详情。",
+      brief: "确认新版首页设计稿\n截止 17:30",
+      detail: "确认新版首页设计稿\n截止 17:30\n项目 · 产品设计\n负责人 · 林夏\n优先级 · 高"
+    };
+    function preview() {
+      const mode = form.elements.mode.value;
+      byId("sample").textContent = messages[mode];
+      byId("timezone").hidden = mode === "private";
+    }
+    function showValue(button, visible) {
+      button.setAttribute("aria-pressed", String(visible));
+      button.previousElementSibling.type = visible ? "text" : "password";
+    }
+    function switchChannel() {
+      const platform = form.elements.platform.value;
+      const choice = form.querySelector(".channels input:checked").parentElement;
+      const telegram = platform === "telegram";
+      byId("mark").replaceChildren(choice.querySelector("svg").cloneNode(true));
+      byId("caption").textContent = choice.textContent.trim() + " 消息预览";
+      byId("alias-label").textContent = telegram ? "接收人备注" : "群聊名称";
+      byId("alias").placeholder = telegram ? "例如：我的 Telegram" : "例如：产品设计群";
+      byId("address-label").innerHTML = telegram ? "机器人令牌<span>Bot Token</span>" : "Webhook 地址";
+      byId("address").placeholder = telegram ? "输入 BotFather 提供的令牌" : "输入群机器人的 Webhook 地址";
+      byId("chat-field").hidden = byId("chat").disabled = !telegram;
+      byId("secret-field").hidden = byId("secret").disabled = telegram || platform === "wecom";
+      byId("warning").hidden = telegram;
+      for (const field of form.querySelectorAll(".entry")) field.value = "";
+      for (const button of form.querySelectorAll(".reveal")) showValue(button, false);
+      form.elements.mode.value = "private";
+      preview();
+      form.scrollTop = 0;
+    }
+    for (const button of form.querySelectorAll(".reveal")) {
+      button.onclick = () => showValue(button, button.getAttribute("aria-pressed") !== "true");
+    }
+    form.onchange = event => {
+      if (event.target.name === "platform") switchChannel();
+      if (event.target.name === "mode") {
+        preview();
+        form.scrollTop = form.scrollHeight;
+      }
+    };
+    byId("theme").onclick = event => {
+      const dark = document.documentElement.classList.toggle("dark");
+      event.currentTarget.setAttribute("aria-pressed", String(dark));
+    };
+    byId("open").onclick = () => {
+      switchChannel();
+      modal.showModal();
+    };
+    byId("close").onclick = byId("cancel").onclick = () => modal.close();
+    form.onsubmit = event => {
+      event.preventDefault();
+      modal.close("demo");
+    };
+    modal.onclose = () => {
+      document.querySelector("main p").textContent = modal.returnValue === "demo"
+        ? "已模拟保存。样稿不会保存凭据或发送推送。" : "NextTodo · 个人推送样稿";
+      modal.returnValue = "";
+      form.reset();
+      byId("open").focus();
+    };
+    byId("open").click();
+  </script>
+</body>
+</html>

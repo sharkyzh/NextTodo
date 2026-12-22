@@ -11,7 +11,7 @@ namespace NextTodo.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    public const int SchemaVersion = 7;
+    public const int SchemaVersion = 8;
 
     public static string ResolveConnectionString(string? configuredConnectionString, string contentRootPath)
     {
@@ -206,6 +206,10 @@ public static class DatabaseInitializer
         if (version < 7)
         {
             await db.Database.ExecuteSqlRawAsync(PushQueue.SchemaSql, ct);
+        }
+        if (version < 8)
+        {
+            await db.Database.ExecuteSqlRawAsync(PushBindings.SchemaSql, ct);
         }
 
         command.CommandText = """SELECT "StorageId" FROM "AttachmentStorage" WHERE "Id" = 1;""";

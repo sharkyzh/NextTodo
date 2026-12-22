@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { PushApps } from "./PushApps";
 import { ConfirmDialog, LimitField, MailTestForm, StatusBadge, useAdmin, type Limit } from "./AdminControls";
 
 const NUMBER_KEYS = [
@@ -598,6 +599,7 @@ export function AdminSettings({
             </Fragment>
           );
         })}
+        {root && <PushApps className={settingsNavItemClass(false)} />}
       </nav>
 
       <SettingsPane section={current.id} label={t(`admin.settingsNav.${current.id}`)}>

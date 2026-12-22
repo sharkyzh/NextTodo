@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,18 +17,166 @@ public sealed class PushTests
         public List<(Uri Url, JsonElement Body)> Requests { get; } = [];
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         public string Response { get; set; } = """{"ok":true,"errcode":0,"code":0}""";
+        public Func<Uri, string>? Reply { get; set; }
         public HttpClient CreateClient(string name) => new(this, false);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            Requests.Add((request.RequestUri!, JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(ct))));
-            return new HttpResponseMessage(Status) { Content = new StringContent(Response) };
+            Requests.Add((request.RequestUri!, JsonSerializer.Deserialize<JsonElement>(request.Content == null ? "{}" : await request.Content.ReadAsStringAsync(ct))));
+            return new HttpResponseMessage(Status) { Content = new StringContent(Reply?.Invoke(request.RequestUri!) ?? Response) };
         }
     }
 
+    private static SavePushChannel Personal() => Setup("telegram") with
+    {
+        Credentials = new PushCredentials("123456:" + Guid.NewGuid().ToString("N"), "10000")
+    };
+
     private static SavePushChannel Setup(string platform = "wecom") => new(null, platform, "Group", "private",
-        "Asia/Shanghai", null, true, true, true, true, true,
+        null, null, true, true, true, true, true,
         new PushCredentials("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + Guid.NewGuid().ToString("N")));
+
+    [Theory]
+    [InlineData("telegram")]
+    [InlineData("wecom")]
+    [InlineData("feishu")]
+    [InlineData("dingtalk")]
+    public async Task DirectBinding_IsScopedSingleUseAndStopsWhenAppChanges(string platform)
+    {
+        var http = new Stub();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var root = new TestApiClient(app.CreateClient());
+        var member = new TestApiClient(app.CreateClient());
+        var account = await root.RegisterAsync("setup@push.test", Guid.NewGuid().ToString("N"), "Setup");
+        var ws = account.Workspaces[0];
+        var other = (await member.RegisterAsync("bind@push.test", Guid.NewGuid().ToString("N"), "Member")).Workspaces[0];
+        (await member.PostJsonAsync("/api/workspaces/join", new { inviteCode = ws.InviteCode })).EnsureSuccessStatusCode();
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        await db.Users.Where(u => u.Id == account.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.AdminRole, "root"));
+        var path = $"/api/workspaces/{ws.Id}/push/personal";
+        const string apps = "/api/admin/push-apps";
+        var secret = (platform == "telegram" ? "123456:" : "") + Guid.NewGuid().ToString("N");
+        var config = new ConfigurePushApp(platform, null, true, "demo_app", secret, "123");
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PutJsonAsync(apps, config)).StatusCode);
+        (await root.PutJsonAsync(apps, config)).EnsureSuccessStatusCode();
+        var settings = await root.GetAsync(apps);
+        Assert.DoesNotContain(secret, await settings.Content.ReadAsStringAsync());
+        var revision = Assert.Single(await TestApiClient.ReadJsonAsync<PushAppInfo[]>(settings)).Revision;
+        Assert.DoesNotContain(secret, await db.Database.SqlQueryRaw<string>("SELECT Keys AS Value FROM PushApps").SingleAsync());
+        var recipient = platform == "feishu" ? "ou_demo" : "member01";
+        http.Reply = url => url.AbsolutePath switch
+        {
+            "/cgi-bin/gettoken" => """{"errcode":0,"access_token":"temporary"}""",
+            "/open-apis/auth/v3/tenant_access_token/internal" => """{"code":0,"tenant_access_token":"temporary"}""",
+            "/v1.0/oauth2/accessToken" => """{"accessToken":"temporary"}""",
+            "/v1.0/robot/oToMessages/batchSend" => """{"processQueryKey":"delivery"}""",
+            _ when url.AbsolutePath.EndsWith("/getMe") => """{"ok":true,"result":{"username":"DemoBot"}}""",
+            _ => http.Response
+        };
+        foreach (var invalid in new[] { "@all", "first|second", "-123" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await member.PostJsonAsync(path + "/bindings", new StartPushBinding(platform, invalid))).StatusCode);
+        Assert.Empty(http.Requests);
+        var start = new StartPushBinding(platform, platform == "telegram" ? null : recipient);
+        var challenge = await TestApiClient.ReadJsonAsync<PushChallengeDto>(await member.PostJsonAsync(path + "/bindings", start));
+        Assert.Equal(HttpStatusCode.Conflict, (await member.PostJsonAsync(path + "/bindings", start)).StatusCode);
+        var save = Setup(platform) with { Credentials = null, Binding = new(challenge.Id, "000000") };
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path, save)).StatusCode);
+        if (platform == "telegram")
+        {
+            Assert.Equal("https://t.me/DemoBot?start=" + challenge.Id.ToString("N"), challenge.StartUrl);
+            var update = new { text = "/start " + challenge.Id.ToString("N"), from = new { id = 123, is_bot = false },
+                chat = new { id = 123, type = "private" } };
+            http.Response = JsonSerializer.Serialize(new { ok = true, result = new[] {
+                new { update_id = 1, message = update with { chat = new { id = -123, type = "group" } } } } });
+            Assert.False(await TestApiClient.ReadJsonAsync<bool>(await member.PostJsonAsync(path + "/bindings/telegram", save.Binding!)));
+            http.Response = JsonSerializer.Serialize(new { ok = true, result = new[] { new { update_id = 2, message = update } } });
+            Assert.True(await TestApiClient.ReadJsonAsync<bool>(await member.PostJsonAsync(path + "/bindings/telegram", save.Binding!)));
+            http.Response = """{"ok":true}""";
+        }
+        else
+        {
+            var code = System.Text.RegularExpressions.Regex.Match(http.Requests.Last().Body.ToString(), @"[1-9][0-9]{5}").Value;
+            Assert.Equal(6, code.Length);
+            save = save with { Binding = new(challenge.Id, code) };
+        }
+        Assert.Equal(HttpStatusCode.BadRequest, (await root.PutJsonAsync(path, save)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync($"/api/workspaces/{other.Id}/push/personal", save)).StatusCode);
+        var channel = await TestApiClient.ReadJsonAsync<PushChannelDto>(await member.PutJsonAsync(path, save));
+        Assert.Equal("direct", channel.Destination);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path, save with { Id = channel.Id })).StatusCode);
+        var test = $"{path}/{channel.Id}/test";
+        Assert.Equal("sent", (await TestApiClient.ReadJsonAsync<PushLogDto>(await member.PostEmptyAsync(test))).State);
+        var body = http.Requests.Last().Body;
+        if (platform == "telegram") Assert.Equal("123", body.GetProperty("chat_id").GetString());
+        if (platform == "feishu") Assert.Equal(recipient, body.GetProperty("receive_id").GetString());
+        if (platform == "wecom") Assert.Equal(recipient, body.GetProperty("touser").GetString());
+        if (platform == "dingtalk") Assert.Equal(recipient, Assert.Single(body.GetProperty("userIds").EnumerateArray()).GetString());
+        var count = http.Requests.Count;
+        (await root.PutJsonAsync(apps, config with { Revision = revision })).EnsureSuccessStatusCode();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal("credentials", (await TestApiClient.ReadJsonAsync<PushLogDto>(await member.PostEmptyAsync(test))).Failure);
+        Assert.Equal(count, http.Requests.Count);
+        var stale = await TestApiClient.ReadJsonAsync<PushChallengeDto>(await member.PostJsonAsync(path + "/bindings", start));
+        clock.Advance(TimeSpan.FromMinutes(6));
+        var expired = System.Text.RegularExpressions.Regex.Match(http.Requests.Last().Body.ToString(), @"[1-9][0-9]{5}").Value;
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path, save with { Id = channel.Id, Binding = new(stale.Id, expired) })).StatusCode);
+        if (platform == "wecom")
+        {
+            var fresh = await TestApiClient.ReadJsonAsync<PushChallengeDto>(await member.PostJsonAsync(path + "/bindings", start));
+            var valid = System.Text.RegularExpressions.Regex.Match(http.Requests.Last().Body.ToString(), @"[1-9][0-9]{5}").Value;
+            Assert.Equal(6, valid.Length);
+            foreach (var attempt in Enumerable.Repeat("000000", 5).Append(valid))
+                Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path,
+                    save with { Id = channel.Id, Binding = new(fresh.Id, attempt) })).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task VersionSevenGroup_RemainsVisibleUntilVerifiedMigrationAndKeepsSubscriptions()
+    {
+        var http = new Stub { Reply = url => url.AbsolutePath.EndsWith("gettoken")
+            ? """{"errcode":0,"access_token":"temporary"}""" : """{"errcode":0}""" };
+        await using var factory = new TestWebApplicationFactory();
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var client = new TestApiClient(app.CreateClient());
+        var account = await client.RegisterAsync("legacy@push.test", Guid.NewGuid().ToString("N"), "Legacy");
+        var wid = account.Workspaces[0].Id;
+        var id = Guid.NewGuid();
+        var path = $"/api/workspaces/{wid}/push/personal";
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        var credentials = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>()
+            .CreateProtector("NextTodo.Push." + id).Protect(JsonSerializer.Serialize(Setup().Credentials));
+        await db.Database.ExecuteSqlRawAsync("DROP TABLE PushChallenges; DROP TABLE PushApps; PRAGMA user_version=7;");
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO PushChannels (Id, WorkspaceId, UserId, Platform, Name, Credentials, Mode, TimeZone,
+                Enabled, Reminder, Assignment, Mention, Comment)
+            VALUES ({id}, {wid}, {account.User.Id}, 'wecom', 'Legacy', {credentials}, 'private', 'UTC', 1, 1, 1, 1, 1);
+            """);
+        await DatabaseInitializer.InitializeAsync(app.Services, db.Database.GetConnectionString()!, false);
+        var overview = await TestApiClient.ReadJsonAsync<PersonalPushOverview>(await client.GetAsync(path + "/overview"));
+        Assert.Equal("group", Assert.Single(overview.Channels).Destination);
+        Assert.Empty(overview.Platforms);
+        var legacy = Setup() with { Id = id, Credentials = null };
+        (await client.PutJsonAsync(path, legacy)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutJsonAsync(path, Setup() with { Id = id })).StatusCode);
+        await db.Users.Where(u => u.Id == account.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.AdminRole, "root"));
+        (await client.PutJsonAsync("/api/admin/push-apps", new ConfigurePushApp("wecom", null, true, "demo",
+            Guid.NewGuid().ToString("N"), "123"))).EnsureSuccessStatusCode();
+        var challenge = await TestApiClient.ReadJsonAsync<PushChallengeDto>(
+            await client.PostJsonAsync(path + "/bindings", new StartPushBinding("wecom", "one")));
+        var code = System.Text.RegularExpressions.Regex.Match(http.Requests.Last().Body.ToString(), @"[1-9][0-9]{5}").Value;
+        var migrated = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(path,
+            legacy with { Binding = new(challenge.Id, code) }));
+        Assert.Equal(id, migrated.Id);
+        Assert.Equal("direct", migrated.Destination);
+        Assert.True(migrated.Assignment && migrated.Reminder && migrated.Comment && migrated.Mention);
+        (await client.DeleteAsync(path + "/" + id)).EnsureSuccessStatusCode();
+        Assert.Empty(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await client.GetAsync(path)));
+    }
 
     [Fact]
     public async Task UpgradeFromSix_PreservesUserAndAllowsEmptyChannelList()
@@ -42,7 +191,7 @@ public sealed class PushTests
         Assert.True(await db.Users.AnyAsync(u => u.Id == auth.User.Id));
         Assert.Empty(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(
             await client.GetAsync($"/api/workspaces/{auth.Workspaces[0].Id}/push/personal")));
-        Assert.Equal(7L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
+        Assert.Equal(8L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
     }
 
     [Fact]
@@ -66,13 +215,15 @@ public sealed class PushTests
             request.Credentials!.Address + "&redirect=anything" })
             Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path + "personal",
                 request with { Credentials = new PushCredentials(url) })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path + "personal", request)).StatusCode);
+        request = Personal();
         var response = await member.PutJsonAsync(path + "personal", request);
         var channel = await TestApiClient.ReadJsonAsync<PushChannelDto>(response);
         Assert.DoesNotContain("credentials", await response.Content.ReadAsStringAsync());
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
         var stored = await db.Database.SqlQueryRaw<string>("SELECT Credentials AS Value FROM PushChannels").SingleAsync();
-        Assert.DoesNotContain(request.Credentials.Address, stored);
+        Assert.DoesNotContain(request.Credentials!.Address, stored);
         Assert.Empty(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await owner.GetAsync(path + "personal")));
         Assert.Equal(HttpStatusCode.NotFound, (await owner.DeleteAsync(path + "personal/" + channel.Id)).StatusCode);
         (await member.DeleteAsync(path + "personal/" + channel.Id)).EnsureSuccessStatusCode();
@@ -90,7 +241,7 @@ public sealed class PushTests
         await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
         var client = new TestApiClient(app.CreateClient());
         var ws = (await client.RegisterAsync("send@push.test", Guid.NewGuid().ToString("N"), "Sender")).Workspaces[0];
-        var path = $"/api/workspaces/{ws.Id}/push/personal";
+        var path = $"/api/workspaces/{ws.Id}/push/" + (platform == "telegram" ? "personal" : "team");
         var key = Guid.NewGuid().ToString("N");
         var request = Setup(platform);
         var credentials = platform switch
@@ -112,20 +263,49 @@ public sealed class PushTests
         Assert.DoesNotContain("sensitive", await (await client.GetAsync(path + "/history")).Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task SaveChannel_UsesServerTimeZoneWhenClientOmitsIt()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow)
+        {
+            ServerTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Shanghai")
+        };
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
+        var client = factory.CreateApiClient();
+        var ws = (await client.RegisterAsync("zone@push.test", Guid.NewGuid().ToString("N"), "User")).Workspaces[0];
+        var request = new
+        {
+            platform = "wecom", name = "Group", mode = "detail", enabled = true, reminder = true,
+            assignment = false, mention = false, comment = false, credentials = Setup().Credentials
+        };
+        var response = await client.PutJsonAsync($"/api/workspaces/{ws.Id}/push/team", request);
+        Assert.Equal(clock.LocalTimeZone.Id, (await TestApiClient.ReadJsonAsync<PushChannelDto>(response)).TimeZone);
+    }
+
     [Theory]
     [InlineData("Asia/Shanghai", "2027-01-01T00:00:00Z", "2027-01-01 08:00 +08:00")]
+    [InlineData("Asia/Shanghai", "2027-01-31T16:00:00Z", "2027-02-01 00:00 +08:00")]
     [InlineData("America/New_York", "2027-01-01T00:00:00Z", "2026-12-31 19:00 -05:00")]
+    [InlineData("America/New_York", "2027-03-14T06:59:00Z", "2027-03-14 01:59 -05:00")]
     [InlineData("America/New_York", "2027-03-14T07:00:00Z", "2027-03-14 03:00 -04:00")]
-    public async Task Reminder_RetriesOnceAndRespectsTimeZone(string zone, string dueAt, string expected)
+    public async Task Reminder_RetriesOnceAndUsesCurrentServerTimeZone(string zone, string dueAt, string expected)
     {
-        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow)
+        {
+            ServerTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles")
+        };
         var http = new Stub { Status = HttpStatusCode.ServiceUnavailable };
         await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
         await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
         var client = new TestApiClient(app.CreateClient());
         var ws = (await client.RegisterAsync("retry@push.test", Guid.NewGuid().ToString("N"), "User")).Workspaces[0];
         var path = $"/api/workspaces/{ws.Id}";
-        (await client.PutJsonAsync(path + "/push/personal", Setup() with { Mode = "brief", TimeZone = zone })).EnsureSuccessStatusCode();
+        var saved = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(
+            path + "/push/personal", Personal() with { Mode = "brief", TimeZone = "UTC" }));
+        Assert.Equal(clock.LocalTimeZone.Id, saved.TimeZone);
+
+        // An existing channel must follow the server after a move to another time zone.
+        clock.ServerTimeZone = TimeZoneInfo.FindSystemTimeZoneById(zone);
         (await client.PostJsonAsync(path + "/tasks", new { title = "Reminder", dueAt, remindAt = clock.GetUtcNow().AddMinutes(-1) })).EnsureSuccessStatusCode();
         using var scope = app.Services.CreateScope();
         var scanner = scope.ServiceProvider.GetRequiredService<IReminderScanner>();
@@ -134,7 +314,9 @@ public sealed class PushTests
         Assert.Equal(0, await scanner.ScanDueRemindersAsync());
         await dispatcher.DispatchAsync(default);
         await dispatcher.DispatchAsync(default);
-        Assert.Contains(expected, Assert.Single(http.Requests).Body.GetProperty("text").GetProperty("content").GetString());
+        Assert.Contains(expected, Assert.Single(http.Requests).Body.GetProperty("text").GetString());
+        var channels = await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await client.GetAsync(path + "/push/personal"));
+        Assert.Equal(clock.LocalTimeZone.Id, Assert.Single(channels).TimeZone);
         http.Status = HttpStatusCode.OK;
         clock.Advance(TimeSpan.FromMinutes(1));
         await dispatcher.DispatchAsync(default);
@@ -157,7 +339,7 @@ public sealed class PushTests
         var client = new TestApiClient(app.CreateClient());
         var ws = (await client.RegisterAsync("cancel@push.test", Guid.NewGuid().ToString("N"), "User")).Workspaces[0];
         var path = $"/api/workspaces/{ws.Id}";
-        var request = Setup();
+        var request = Personal();
         var channel = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(path + "/push/personal", request));
         var task = await TestApiClient.ReadJsonAsync<TaskDto>(await client.PostJsonAsync(path + "/tasks",
             new { title = "Later", remindAt = clock.GetUtcNow().AddMinutes(-1) }));
@@ -171,7 +353,7 @@ public sealed class PushTests
         {
             "snooze" => await client.PostJsonAsync($"{path}/tasks/{task.Id}/snooze", new { minutes = 30 }),
             "delete" => await client.DeleteAsync($"{path}/tasks/{task.Id}"),
-            "replace" => await client.PutJsonAsync(path + "/push/personal", Setup() with { Id = channel.Id }),
+            "replace" => await client.PutJsonAsync(path + "/push/personal", Personal() with { Id = channel.Id }),
             _ => await client.PutJsonAsync(path + "/push/personal", request with { Id = channel.Id, Credentials = null, Reminder = false })
         };
         response.EnsureSuccessStatusCode();
@@ -206,7 +388,7 @@ public sealed class PushTests
             (await account.PostJsonAsync("/api/workspaces/join", new { inviteCode = workspace.InviteCode })).EnsureSuccessStatusCode();
         var path = $"/api/workspaces/{workspace.Id}";
         (await owner.PutJsonAsync(path + "/push/team", Setup())).EnsureSuccessStatusCode();
-        (await member.PutJsonAsync(path + "/push/personal", Setup() with { Comment = false })).EnsureSuccessStatusCode();
+        (await member.PutJsonAsync(path + "/push/personal", Personal() with { Comment = false })).EnsureSuccessStatusCode();
         var task = await TestApiClient.ReadJsonAsync<TaskDto>(await owner.PostJsonAsync(path + "/tasks", new { title = "Private", assigneeId = user.Id }));
         (await author.PostJsonAsync($"{path}/tasks/{task.Id}/discussion", new { text = "Private", mentions = new[] { user.Id } })).EnsureSuccessStatusCode();
         (await owner.PatchJsonAsync($"{path}/tasks/{task.Id}", new { assigneeId = (Guid?)null })).EnsureSuccessStatusCode();

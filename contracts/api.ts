@@ -662,7 +662,20 @@ export type PushPlatform = "telegram" | "feishu" | "wecom" | "dingtalk";
 export type PushEvent = "reminder" | "assignment" | "mention" | "comment";
 export type PushMode = "private" | "brief" | "detail";
 
+export interface PushAppInfo { platform: PushPlatform; revision: string }
+export interface ConfigurePushApp {
+  platform: PushPlatform;
+  revision?: string;
+  enabled: boolean;
+  appId?: string;
+  secret?: string;
+  agentId?: string;
+}
+export interface PushChallengeDto { id: string; startUrl: string | null; expiresAt: string }
+export interface PersonalPushOverview { channels: PushChannelDto[]; platforms: PushPlatform[] }
+
 export interface PushChannelDto extends Record<PushEvent, boolean> {
+  destination: "direct" | "manual" | "group" | "rebind";
   id: string;
   platform: PushPlatform;
   name: string;
@@ -672,8 +685,11 @@ export interface PushChannelDto extends Record<PushEvent, boolean> {
   enabled: boolean;
 }
 
-export interface SavePushChannel extends Omit<PushChannelDto, "id"> {
+export interface SavePushChannel extends Omit<PushChannelDto, "id" | "timeZone" | "destination"> {
+  binding?: { id: string; code?: string };
   id?: string;
+  /** Legacy clients may send this value. The server always uses its local time zone. */
+  timeZone?: string;
   /** Omit to keep the existing encrypted destination. */
   credentials?: { address: string; chatId?: string; secret?: string };
 }

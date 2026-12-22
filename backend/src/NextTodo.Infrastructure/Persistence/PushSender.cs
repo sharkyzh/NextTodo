@@ -37,7 +37,7 @@ public sealed record PushCredentials(string Address, string? ChatId = null, stri
 
 internal sealed record PushResult(string? Failure = null, TimeSpan? RetryAfter = null);
 
-public sealed class PushSender(IHttpClientFactory clients, IDataProtectionProvider protection, TimeProvider clock)
+public sealed class PushSender(IHttpClientFactory clients, IDataProtectionProvider protection, TimeProvider clock, PushBindings bindings)
 {
     private IDataProtector Protector(Guid id) => protection.CreateProtector("NextTodo.Push." + id);
     internal string Protect(Guid id, PushCredentials credentials)
@@ -50,6 +50,7 @@ public sealed class PushSender(IHttpClientFactory clients, IDataProtectionProvid
     {
         try
         {
+            if (PushBindings.IsDirect(channel)) return await bindings.SendAsync(channel, message, ct);
             var credentials = JsonSerializer.Deserialize<PushCredentials>(Protector(channel.Id).Unprotect(channel.Credentials))!;
             var now = clock.GetUtcNow();
             var url = credentials.Address;
