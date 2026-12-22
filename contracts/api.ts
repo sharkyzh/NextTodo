@@ -145,6 +145,8 @@ export interface AuthConfigResponse {
   maintenance?: boolean;
 }
 
+export const USERNAME_PATTERN = /^[a-zA-Z0-9_\u4e00-\u9fff-]{2,32}$/;
+
 export interface RegisterRequest {
   reason?: string;
   email: string;
@@ -382,6 +384,7 @@ export interface UpdateUserPreferencesRequest {
  * At least one field must be provided; omitted fields remain unchanged.
  */
 export interface UpdateProfileRequest {
+  username?: string;
   displayName?: string;
   avatarColor?: string;
 }

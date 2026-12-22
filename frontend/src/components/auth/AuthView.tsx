@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { AuthConfigResponse, AuthResponse, WorkspaceRole } from "@contracts/api";
+import { USERNAME_PATTERN, type AuthConfigResponse, type AuthResponse, type WorkspaceRole } from "@contracts/api";
 import {
   AlertCircle,
   Check,
@@ -156,7 +156,7 @@ export function AuthView({
       setErrorState({ kind: "key", key: "auth.errorLoginId" });
       return;
     }
-    if (registering && !/^[a-zA-Z0-9_\u4e00-\u9fff-]{2,32}$/.test(trimmedUsername)) {
+    if (registering && !USERNAME_PATTERN.test(trimmedUsername)) {
       setErrorState({ kind: "key", key: "auth.errorUsername" });
       return;
     }

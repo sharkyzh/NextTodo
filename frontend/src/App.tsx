@@ -254,8 +254,8 @@ function AppContent() {
   const desiredPrefsRef = useRef<SyncedUserPreferences | null>(null);
   const dirtyPrefKeysRef = useRef<Set<PrefKey>>(new Set());
   const prefEditSeqRef = useRef<PrefEditSeqMap>(createZeroPrefEditSeqs());
-  const profileFieldSeqRef = useRef({ displayName: 0, avatarColor: 0 });
-  const profileConfirmedSeqRef = useRef({ displayName: 0, avatarColor: 0 });
+  const profileFieldSeqRef = useRef({ username: 0, displayName: 0, avatarColor: 0 });
+  const profileConfirmedSeqRef = useRef({ username: 0, displayName: 0, avatarColor: 0 });
   const prefSyncInFlightRef = useRef(false);
   const prefSyncLoopGenRef = useRef<number | null>(null);
   const prefAbortControllerRef = useRef<AbortController | null>(null);
@@ -526,8 +526,8 @@ function AppContent() {
     desiredPrefsRef.current = null;
     dirtyPrefKeysRef.current.clear();
     prefEditSeqRef.current = createZeroPrefEditSeqs();
-    profileFieldSeqRef.current = { displayName: 0, avatarColor: 0 };
-    profileConfirmedSeqRef.current = { displayName: 0, avatarColor: 0 };
+    profileFieldSeqRef.current = { username: 0, displayName: 0, avatarColor: 0 };
+    profileConfirmedSeqRef.current = { username: 0, displayName: 0, avatarColor: 0 };
     prefAbortControllerRef.current?.abort();
     prefAbortControllerRef.current = null;
     prefSyncInFlightRef.current = false;
@@ -982,6 +982,7 @@ function AppContent() {
   const handleUserUpdated = useCallback((updatedUser: UserDto) => {
     // Merge ONLY profile fields onto existing user; never touch confirmedPrefsRef / desiredPrefsRef
     const profilePatch = {
+      username: updatedUser.username,
       displayName: updatedUser.displayName,
       avatarColor: updatedUser.avatarColor,
     };
@@ -1004,6 +1005,8 @@ function AppContent() {
 
       const sessionGen = authSessionGenRef.current;
       const expectedUserId = userRef.current.id;
+      const sentUsernameSeq =
+        patch.username !== undefined ? ++profileFieldSeqRef.current.username : null;
       const sentDisplayNameSeq =
         patch.displayName !== undefined
           ? ++profileFieldSeqRef.current.displayName
@@ -1031,8 +1034,15 @@ function AppContent() {
           throw new DOMException("Stale profile update ignored", "AbortError");
         }
 
-        const profilePatch: Partial<Pick<UserDto, "displayName" | "avatarColor">> =
+        const profilePatch: Partial<Pick<UserDto, keyof UpdateProfileRequest>> =
           {};
+        if (
+          sentUsernameSeq !== null &&
+          sentUsernameSeq > profileConfirmedSeqRef.current.username
+        ) {
+          profileConfirmedSeqRef.current.username = sentUsernameSeq;
+          profilePatch.username = updatedUser.username;
+        }
         if (
           sentDisplayNameSeq !== null &&
           sentDisplayNameSeq > profileConfirmedSeqRef.current.displayName

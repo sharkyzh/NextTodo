@@ -117,10 +117,7 @@ public sealed class AccountUseCases(
                 user.ReviewedAt = null;
             }
 
-            var owner = await users.FindUserByUsernameAsync(username, cancellationToken);
-            if (username.Equals("admin", StringComparison.OrdinalIgnoreCase) || (owner is not null && owner.Id != user.Id))
-                throw UseCaseException.Conflict("USERNAME_ALREADY_EXISTS", BackendMessages.UsernameAlreadyExists);
-            user.Username = username;
+            await SetUsernameAsync(user, username, cancellationToken);
 
             var team = inviteOnly
                 ? await workspaces.FindWorkspaceByInviteCodeAsync(inviteCode, cancellationToken)
@@ -350,17 +347,33 @@ public sealed class AccountUseCases(
         return user.ToDto();
     }
 
+    private async Task SetUsernameAsync(User user, string username, CancellationToken cancellationToken)
+    {
+        if (user.Email == "admin")
+            throw UseCaseException.ValidationField("username", BackendMessages.BuiltInUsernameFixed);
+
+        var owner = await users.FindUserByUsernameAsync(username, cancellationToken);
+        if (username.Equals("admin", StringComparison.OrdinalIgnoreCase) || (owner is not null && owner.Id != user.Id))
+            throw UseCaseException.Conflict("USERNAME_ALREADY_EXISTS", BackendMessages.UsernameAlreadyExists);
+        user.Username = username;
+    }
+
     public async Task<(UserDto User, bool DisplayNameChanged)> UpdateProfileAsync(
         Guid? userId, UpdateProfileRequest? request, CancellationToken cancellationToken)
     {
-        if (request is null || !(request.DisplayName.HasValue || request.AvatarColor.HasValue))
+        if (request is null || !(request.Username.HasValue || request.DisplayName.HasValue || request.AvatarColor.HasValue))
         {
             throw UseCaseException.ValidationField("profile", BackendMessages.AtLeastOneProfileFieldRequired);
         }
 
         var errors = new Dictionary<string, List<BackendMessage>>();
+        var username = request.Username.Value?.Trim() ?? string.Empty;
         var displayName = request.DisplayName.Value?.Trim() ?? string.Empty;
         var avatarColor = request.AvatarColor.Value?.Trim() ?? string.Empty;
+        if (request.Username.HasValue && !UsernamePattern.IsMatch(username))
+        {
+            InputValidation.AddError(errors, "username", BackendMessages.InvalidUsername);
+        }
         if (request.DisplayName.HasValue && displayName.Length is < 1 or > 100)
         {
             InputValidation.AddError(errors, "displayName", BackendMessages.InvalidDisplayName);
@@ -373,6 +386,11 @@ public sealed class AccountUseCases(
         InputValidation.ThrowIfErrors(errors);
 
         var user = await GetTrackedUserAsync(userId, cancellationToken);
+        var usernameChanged = request.Username.HasValue && user.Username != username;
+        if (usernameChanged)
+        {
+            await SetUsernameAsync(user, username, cancellationToken);
+        }
         var displayNameChanged = request.DisplayName.HasValue
             && !string.Equals(user.DisplayName, displayName, StringComparison.Ordinal);
         if (displayNameChanged)
@@ -384,7 +402,14 @@ public sealed class AccountUseCases(
             user.AvatarColor = avatarColor.ToUpperInvariant();
         }
 
-        await SaveTrackedUserOrThrowUnauthorizedAsync(user.Id, cancellationToken);
+        try
+        {
+            await SaveTrackedUserOrThrowUnauthorizedAsync(user.Id, cancellationToken);
+        }
+        catch (StoreConstraintException) when (usernameChanged)
+        {
+            throw UseCaseException.Conflict("USERNAME_ALREADY_EXISTS", BackendMessages.UsernameAlreadyExists);
+        }
         return (user.ToDto(), displayNameChanged);
     }
 

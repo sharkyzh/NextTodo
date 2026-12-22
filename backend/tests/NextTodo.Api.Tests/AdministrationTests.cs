@@ -32,6 +32,16 @@ public sealed class AdministrationTests
         return (root, account);
     }
 
+    [Fact]
+    public async Task BuiltInAdmin_KeepsReservedLoginName()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, account) = await BootstrapAsync(factory);
+        using var response = await root.PatchJsonAsync("/api/auth/me/profile", new { username = "renamed" });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(account.User.Id, (await root.LoginAsync("admin", Password)).User.Id);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

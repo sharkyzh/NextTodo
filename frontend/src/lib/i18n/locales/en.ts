@@ -1090,7 +1090,9 @@ export const en: TranslationDictionary = {
     "One or more selected preference values are invalid. Previous settings were restored.",
   "settings.profile.title": "Profile",
   "settings.profile.description":
-    "Manage your display name, avatar color, and account security.",
+    "Manage your display name, username, avatar color, and account security.",
+  "settings.profile.usernameHint": "Once saved, you can sign in with your username or email. Usernames are case-insensitive.",
+  "settings.profile.fixedUsername": "The built-in administrator always signs in as admin.",
   "settings.profile.joinedOn": "Joined {date}",
   "settings.profile.displayName": "Display name",
   "settings.profile.displayNamePlaceholder": "Enter your display name",

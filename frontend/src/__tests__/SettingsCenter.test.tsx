@@ -382,6 +382,56 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     });
   });
 
+  it("lets a legacy user set a login username, retry a conflict and cancel a later rename", async () => {
+    const user = userEvent.setup();
+    const payloads: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/auth/me") {
+        return okJson({ user: { ...BASE_USER, username: null }, workspaces: [WORKSPACE_1] });
+      }
+      if (url === "/api/auth/me/profile" && init?.method === "PATCH") {
+        payloads.push(JSON.parse(String(init.body)));
+        if (payloads.length === 1) {
+          return new Response(JSON.stringify({
+            error: { code: "USERNAME_ALREADY_EXISTS", message: "此用户名已被使用。" },
+          }), { status: 409, headers: { "Content-Type": "application/json" } });
+        }
+        return okJson({ ...BASE_USER, username: "林_Alex-1" });
+      }
+      if (url.includes("/summary")) return okJson(SUMMARY);
+      if (url.includes("/members")) return okJson({ items: MEMBERS });
+      return okJson({ items: [], unreadCount: 0 });
+    });
+    window.history.replaceState(null, "", "#/settings/profile");
+    render(<App />);
+    const username = await screen.findByLabelText("用户名");
+    expect(username).toHaveValue("");
+    const save = () => user.click(screen.getByRole("button", { name: "保存修改" }));
+    await user.type(username, "not.allowed");
+    await save();
+    expect(await screen.findByText(/用户名需为/)).toBeVisible();
+    expect(payloads).toEqual([]);
+    await user.clear(username);
+    await user.type(username, "taken");
+    await save();
+    expect(await screen.findByText("此用户名已被使用。")).toBeVisible();
+    expect(username).toHaveValue("taken");
+    await user.clear(username);
+    await user.type(username, "  林_Alex-1  ");
+    await save();
+    expect(await screen.findByText("用户名 · 林_Alex-1")).toBeVisible();
+    expect(payloads).toEqual([{ username: "taken" }, { username: "林_Alex-1" }]);
+    await user.click(screen.getByRole("button", { name: "外观与语言" }));
+    await user.click(screen.getByRole("button", { name: "个人资料" }));
+    const saved = screen.getByLabelText("用户名");
+    expect(saved).toHaveValue("林_Alex-1");
+    expect(screen.getByLabelText("显示名称")).toHaveValue(BASE_USER.displayName);
+    await user.clear(saved);
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(saved).toHaveValue("林_Alex-1");
+  });
+
   it("updates profile displayName & avatarColor via PATCH /api/auth/me/profile, suppresses single-key shortcuts while typing, and propagates immediately to Sidebar, tasks, and members", async () => {
     const user = userEvent.setup();
     const profilePayloads: unknown[] = [];
@@ -2822,6 +2872,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     // 2. Remount ProfileSection and start avatar color ("#10B981")
     await user.click(screen.getByRole("button", { name: "外观与语言" }));
     await user.click(screen.getByRole("button", { name: "个人资料" }));
+    await user.type(screen.getByLabelText("用户名"), "_new");
     await user.click(screen.getByRole("radio", { name: "头像颜色 #10B981" }));
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
@@ -2829,6 +2880,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     standaloneColorReq.resolve(
       okJson({
         ...BASE_USER,
+        username: "lin_wan_new",
         displayName: BASE_USER.displayName,
         avatarColor: "#10B981",
       }),
@@ -2848,6 +2900,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
         name: "打开账户菜单（Standalone Renamed）",
       }),
     ).toBeInTheDocument();
+    expect(screen.getByLabelText("用户名")).toHaveValue("lin_wan_new");
     expect(screen.getByTestId("profile-live-avatar")).toHaveStyle({
       backgroundColor: "rgb(16, 185, 129)",
     });

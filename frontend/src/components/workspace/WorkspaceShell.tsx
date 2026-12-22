@@ -323,10 +323,12 @@ export function WorkspaceShell({
 
   const [standaloneUser, setStandaloneUser] = useState<UserDto>(user);
   const standaloneProfileFieldSeqRef = useRef({
+    username: 0,
     displayName: 0,
     avatarColor: 0,
   });
   const standaloneProfileConfirmedSeqRef = useRef({
+    username: 0,
     displayName: 0,
     avatarColor: 0,
   });
@@ -334,8 +336,9 @@ export function WorkspaceShell({
     setStandaloneUser(user);
   }, [user]);
   useEffect(() => {
-    standaloneProfileFieldSeqRef.current = { displayName: 0, avatarColor: 0 };
+    standaloneProfileFieldSeqRef.current = { username: 0, displayName: 0, avatarColor: 0 };
     standaloneProfileConfirmedSeqRef.current = {
+      username: 0,
       displayName: 0,
       avatarColor: 0,
     };
@@ -2215,6 +2218,7 @@ export function WorkspaceShell({
           prev.id === updatedUser.id
             ? {
                 ...prev,
+                username: updatedUser.username,
                 displayName: updatedUser.displayName,
                 avatarColor: updatedUser.avatarColor,
               }
@@ -2237,6 +2241,10 @@ export function WorkspaceShell({
       }
 
       const expectedUserId = userRef.current.id;
+      const sentUsernameSeq =
+        patch.username !== undefined
+          ? ++standaloneProfileFieldSeqRef.current.username
+          : null;
       const sentDisplayNameSeq =
         patch.displayName !== undefined
           ? ++standaloneProfileFieldSeqRef.current.displayName
@@ -2251,8 +2259,15 @@ export function WorkspaceShell({
         return updated;
       }
 
-      const profilePatch: Partial<Pick<UserDto, "displayName" | "avatarColor">> =
+      const profilePatch: Partial<Pick<UserDto, keyof UpdateProfileRequest>> =
         {};
+      if (
+        sentUsernameSeq !== null &&
+        sentUsernameSeq > standaloneProfileConfirmedSeqRef.current.username
+      ) {
+        standaloneProfileConfirmedSeqRef.current.username = sentUsernameSeq;
+        profilePatch.username = updated.username;
+      }
       if (
         sentDisplayNameSeq !== null &&
         sentDisplayNameSeq > standaloneProfileConfirmedSeqRef.current.displayName

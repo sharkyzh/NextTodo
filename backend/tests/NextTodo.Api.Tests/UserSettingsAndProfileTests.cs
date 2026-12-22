@@ -206,6 +206,63 @@ public sealed class UserSettingsAndProfileTests
     }
 
     [Fact]
+    public async Task Profile_LegacyAccountCanSetAndRenameUsernameWithoutChangingEmailOrDisplayName()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var account = await client.RegisterAsync(AccountEmail, OriginalPassword, OriginalName);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+            var legacy = await db.Users.SingleAsync(u => u.Id == account.User.Id);
+            legacy.Username = null;
+            await db.SaveChangesAsync();
+        }
+
+        var login = factory.CreateApiClient();
+        Assert.Null((await login.LoginAsync(AccountEmail, OriginalPassword)).User.Username);
+        using var added = await client.PatchJsonAsync(ProfilePath, new { username = "  林_Alex-1  " });
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        Assert.False(added.Headers.Contains(HeaderNames.SetCookie));
+        var expected = account.User with { Username = "林_Alex-1" };
+        Assert.Equal(expected, await TestApiClient.ReadJsonAsync<UserDto>(added));
+        Assert.Equal(expected, (await login.LoginAsync("林_alex-1", OriginalPassword)).User);
+
+        using var casing = await client.PatchJsonAsync(ProfilePath, new { username = "林_ALEX-1" });
+        Assert.Equal(HttpStatusCode.OK, casing.StatusCode);
+        Assert.Equal("林_ALEX-1", (await ReadMeAsync(client)).Username);
+        using var renamed = await client.PatchJsonAsync(ProfilePath, new { username = "new_name" });
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        expected = expected with { Username = "new_name" };
+        Assert.Equal(expected, (await login.LoginAsync("NEW_NAME", OriginalPassword)).User);
+        Assert.Equal(expected, (await login.LoginAsync(AccountEmail, OriginalPassword)).User);
+        using var old = await login.PostJsonAsync("/api/auth/login", new { email = "林_Alex-1", password = OriginalPassword });
+        Assert.Equal(HttpStatusCode.Unauthorized, old.StatusCode);
+    }
+
+    [Fact]
+    public async Task Profile_RejectsInvalidOrTakenUsernameWithoutSavingOtherFields()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var account = await client.RegisterAsync(AccountEmail, OriginalPassword, OriginalName);
+        await factory.CreateApiClient().RegisterAsync("other@example.com", OriginalPassword, "Other", "Taken");
+        client.Http.DefaultRequestHeaders.AcceptLanguage.ParseAdd(English);
+        foreach (var username in new[] { null, " ", "a", "a.b", "a@b", new string('x', 33) })
+        {
+            using var invalid = await client.PatchJsonAsync(ProfilePath, new { username, displayName = "Invalid" });
+            await AssertValidationAsync(invalid, English, ("username", BackendMessages.InvalidUsername));
+        }
+        foreach (var username in new[] { "  TAKEN ", "Admin" })
+        {
+            using var conflict = await client.PatchJsonAsync(ProfilePath, new { username, displayName = "Conflict" });
+            Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+            Assert.Equal("USERNAME_ALREADY_EXISTS", (await TestApiClient.ReadErrorAsync(conflict)).Error.Code);
+        }
+        Assert.Equal(account.User, await ReadMeAsync(client));
+    }
+
+    [Fact]
     public async Task Profile_NormalizesValuesAndRefreshesCookieMembersAndTaskAssignees()
     {
         await using var factory = new TestWebApplicationFactory();

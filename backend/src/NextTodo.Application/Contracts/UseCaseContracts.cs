@@ -72,6 +72,7 @@ public sealed class UpdateUserPreferencesRequest
 
 public sealed class UpdateProfileRequest
 {
+    public Optional<string?> Username { get; set; }
     public Optional<string?> DisplayName { get; set; }
     public Optional<string?> AvatarColor { get; set; }
 }

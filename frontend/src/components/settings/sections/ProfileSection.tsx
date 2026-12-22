@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   AVATAR_COLORS,
+  USERNAME_PATTERN,
   type ChangePasswordRequest,
   type UpdateProfileRequest,
   type UserDto,
@@ -69,41 +70,56 @@ export function ProfileSection({
   }, []);
 
   // Committed baseline state (keeps standalone C6 mode accurate even without parent onUserUpdated)
+  const username = user.username ?? "";
+  const fixedUsername = user.email === "admin";
   const [committedProfile, setCommittedProfile] = useState(() => ({
+    username,
     displayName: user.displayName,
     avatarColor: user.avatarColor,
   }));
 
   // Profile form state
+  const [draftUsername, setDraftUsername] = useState(username);
   const [draftName, setDraftName] = useState(user.displayName);
   const [draftAvatarColor, setDraftAvatarColor] = useState(user.avatarColor);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [prevUserSnapshot, setPrevUserSnapshot] = useState(() => ({
     id: user.id,
+    username,
     displayName: user.displayName,
     avatarColor: user.avatarColor,
   }));
 
   if (
     prevUserSnapshot.id !== user.id ||
+    prevUserSnapshot.username !== username ||
     prevUserSnapshot.displayName !== user.displayName ||
     prevUserSnapshot.avatarColor !== user.avatarColor
   ) {
     setPrevUserSnapshot({
       id: user.id,
+      username,
       displayName: user.displayName,
       avatarColor: user.avatarColor,
     });
     if (prevUserSnapshot.id !== user.id) {
       setCommittedProfile({
+        username,
         displayName: user.displayName,
         avatarColor: user.avatarColor,
       });
+      setDraftUsername(username);
       setDraftName(user.displayName);
       setDraftAvatarColor(user.avatarColor);
       setProfileError(null);
     } else {
+      if (prevUserSnapshot.username !== username) {
+        setCommittedProfile((curr) => ({ ...curr, username }));
+        setDraftUsername((curr) =>
+          curr === prevUserSnapshot.username ? username : curr,
+        );
+      }
       if (prevUserSnapshot.displayName !== user.displayName) {
         setCommittedProfile((curr) => ({
           ...curr,
@@ -150,12 +166,15 @@ export function ProfileSection({
 
   const swatchRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
+  const trimmedUsername = draftUsername.trim();
+  const usernameChanged = trimmedUsername !== committedProfile.username;
   const trimmedDraftName = draftName.trim();
   const nameChanged = trimmedDraftName !== committedProfile.displayName;
   const colorChanged =
     draftAvatarColor.toUpperCase() !==
     committedProfile.avatarColor.toUpperCase();
-  const isProfileDirty = nameChanged || colorChanged;
+  const changeCount = Number(usernameChanged) + Number(nameChanged) + Number(colorChanged);
+  const isProfileDirty = changeCount > 0;
 
   const liveDisplayName = trimmedDraftName || committedProfile.displayName;
   const joinedFormatted = formatJoinedDate(user.createdAt, locale);
@@ -166,6 +185,7 @@ export function ProfileSection({
   const focusableSwatchIndex = activeSwatchIndex >= 0 ? activeSwatchIndex : 0;
 
   const handleResetProfile = () => {
+    setDraftUsername(committedProfile.username);
     setDraftName(committedProfile.displayName);
     setDraftAvatarColor(committedProfile.avatarColor);
     setProfileError(null);
@@ -174,6 +194,11 @@ export function ProfileSection({
   const handleProfileSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!isProfileDirty || profileSaving) return;
+
+    if (usernameChanged && !USERNAME_PATTERN.test(trimmedUsername)) {
+      setProfileError(t("auth.errorUsername"));
+      return;
+    }
 
     if (
       nameChanged &&
@@ -184,6 +209,9 @@ export function ProfileSection({
     }
 
     const patch: UpdateProfileRequest = {};
+    if (usernameChanged) {
+      patch.username = trimmedUsername;
+    }
     if (nameChanged) {
       patch.displayName = trimmedDraftName;
     }
@@ -199,9 +227,11 @@ export function ProfileSection({
         : await api.auth.updateProfile(patch);
       if (!isMountedRef.current) return;
       setCommittedProfile({
+        username: updated.username ?? "",
         displayName: updated.displayName,
         avatarColor: updated.avatarColor,
       });
+      setDraftUsername(updated.username ?? "");
       setDraftName(updated.displayName);
       setDraftAvatarColor(updated.avatarColor);
       if (!onUpdateProfile) {
@@ -215,6 +245,7 @@ export function ProfileSection({
       if (!isMountedRef.current || isAbortError(err)) return;
       if (err instanceof ApiError && err.details) {
         const fieldMsg =
+          err.details.username?.[0] ??
           err.details.displayName?.[0] ??
           err.details.avatarColor?.[0] ??
           err.details.profile?.[0];
@@ -389,8 +420,8 @@ export function ProfileSection({
               )}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              {user.username && (
-                <span className="truncate">{t("auth.username")} · {user.username}</span>
+              {committedProfile.username && (
+                <span className="truncate">{t("auth.username")} · {committedProfile.username}</span>
               )}
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 <Mail className="h-3.5 w-3.5 shrink-0" />
@@ -408,7 +439,15 @@ export function ProfileSection({
           </div>
         </div>
 
-        <form onSubmit={handleProfileSubmit} className="space-y-5">
+        <form
+          onSubmit={handleProfileSubmit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+              event.preventDefault();
+            }
+          }}
+          className="space-y-5"
+        >
           {profileError && (
             <div
               role="alert"
@@ -438,6 +477,31 @@ export function ProfileSection({
             />
             <p className="text-xs text-text-secondary">
               {t("settings.profile.displayNameHint")}
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="settings-username" className="text-sm">
+              {t("auth.username")}
+            </Label>
+            <Input
+              id="settings-username"
+              aria-describedby="settings-username-hint"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={draftUsername}
+              readOnly={fixedUsername}
+              disabled={profileSaving}
+              placeholder={t("auth.usernamePlaceholder")}
+              onChange={(e) => {
+                setDraftUsername(e.target.value);
+                if (profileError) setProfileError(null);
+              }}
+              className="bg-background max-lg:h-11"
+            />
+            <p id="settings-username-hint" className="text-xs text-text-secondary">
+              {t(fixedUsername ? "settings.profile.fixedUsername" : "settings.profile.usernameHint")}
             </p>
           </div>
 
@@ -494,13 +558,13 @@ export function ProfileSection({
           {(isProfileDirty || profileSaving) && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
               <span role="status" className="text-xs text-text-secondary tabular-nums">
-                {t("settings.profile.unsaved", { count: Number(nameChanged) + Number(colorChanged) })}
+                {t("settings.profile.unsaved", { count: changeCount })}
               </span>
               <div className="ml-auto flex items-center gap-2">
-                <Button variant="outline" size="md" disabled={profileSaving} onClick={handleResetProfile}>
+                <Button variant="outline" size="md" className="max-lg:h-11" disabled={profileSaving} onClick={handleResetProfile}>
                   {t("common.cancel")}
                 </Button>
-                <Button type="submit" size="md" disabled={profileSaving}>
+                <Button type="submit" size="md" className="max-lg:h-11" disabled={profileSaving}>
                   {profileSaving && <Loader2 className="size-4 motion-safe:animate-spin" />}
                   {t("common.saveChanges")}
                 </Button>
