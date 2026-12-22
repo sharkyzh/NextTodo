@@ -709,6 +709,9 @@ function UserDetails({ user }: { user: AdminUser }) {
   const { id, email, status } = user;
   const [role, setRole] = useState(user.role);
   const [password, setPassword] = useState("");
+  const trimmedPassword = password.trim();
+  const passwordTooShort = password.length > 0 && trimmedPassword.length < 8;
+  const canSetPassword = !busy && trimmedPassword.length >= 8 && password.length <= 128;
   const editable =
     canEdit && current.id !== id && (root || user.role === "none");
   const active = status === "active";
@@ -809,50 +812,64 @@ function UserDetails({ user }: { user: AdminUser }) {
                 run={() => save("user", { id, action: "logout" })}
               />
             )}
-            {root && active && (
-              <>
+          </div>
+          {root && active && (
+            <>
+              <form
+                className="space-y-1.5"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!canSetPassword) return;
+                  void save("user", { id, action: "password", password: trimmedPassword }, {
+                    onCommitted: () => setPassword(""),
+                  });
+                }}
+              >
+                <label htmlFor="admin-new-password" className="text-xs font-medium text-text-secondary">
+                  {t("admin.newPassword")}
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <Input
+                    id="admin-new-password"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={t("admin.newPasswordPlaceholder")}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    minLength={8}
+                    maxLength={128}
+                    disabled={busy}
+                    aria-invalid={passwordTooShort}
+                    aria-describedby={passwordTooShort ? "admin-password-error" : undefined}
+                    className="min-w-0 flex-[1_1_12rem] max-lg:h-11 pointer-coarse:h-11"
+                  />
+                  <Button
+                    variant="outline"
+                    type="submit"
+                    disabled={!canSetPassword}
+                    className="h-9 max-lg:h-11 pointer-coarse:h-11"
+                  >
+                    {t("admin.setPassword")}
+                  </Button>
+                </div>
+                {passwordTooShort && (
+                  <p id="admin-password-error" role="alert" className="text-xs text-danger-text">
+                    {t("admin.newPasswordTooShort")}
+                  </p>
+                )}
+              </form>
+              <div className="space-y-1.5 pt-1 max-lg:[&>button]:min-h-11 pointer-coarse:[&>button]:min-h-11">
                 <Confirm
                   disabled={!diagnostics.mailConfigured}
                   label={t("admin.reset")}
                   target={email}
                   run={() => save("user", { id, action: "reset" })}
                 />
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void save("user", { id, action: "password", password: password.trim() });
-                  }}
-                >
-                  <Button
-                    variant="outline"
-                    type="submit"
-                    disabled={password.trim().length < 8 || password.length > 128 || busy}
-                  >
-                    {t("admin.setPassword")}
-                  </Button>
-                </form>
-              </>
-            )}
-          </div>
-          {root && active && !diagnostics.mailConfigured && (
-            <p className="text-xs text-muted-foreground">{t("admin.resetRequiresMail")}</p>
-          )}
-          {root && !diagnostics.mailConfigured && (
-            <p className="text-xs text-muted-foreground">{t("admin.smtpConfigHint")}</p>
-          )}
-          {root && active && (
-            <label className="flex items-center gap-2 text-xs text-text-secondary">
-              <span className="shrink-0">{t("admin.newPassword")}</span>
-              <Input
-                type="password"
-                autoComplete="new-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                minLength={8}
-                maxLength={128}
-                className="h-8 max-w-56"
-              />
-            </label>
+                {!diagnostics.mailConfigured && (
+                  <p className="text-xs text-muted-foreground">{t("admin.resetRequiresMail")}</p>
+                )}
+              </div>
+            </>
           )}
         </div>
       )}

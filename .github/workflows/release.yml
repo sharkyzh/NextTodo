@@ -29,6 +29,19 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: node Deploy/release-plan.cjs
+      - name: Test changelog generation offline
+        if: steps.plan.outputs.version
+        run: node --test Deploy/changelog.test.cjs
+      - name: Find published stable versions
+        if: steps.plan.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tags = @(gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read published versions.' }
+          $path = Join-Path $env:RUNNER_TEMP 'stable-tags.txt'
+          [IO.File]::WriteAllLines($path, [string[]]$tags)
+          "NEXTTODO_RELEASE_TAGS=$path" >> $env:GITHUB_ENV
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.plan.outputs.version
         with:
@@ -64,6 +77,7 @@ jobs:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           ./Deploy/package-release.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA -Channel $env:GITHUB_REF_NAME -OutputDirectory "$env:RUNNER_TEMP/release"
+          Copy-Item -LiteralPath Deploy/dist/release-notes.md -Destination "$env:RUNNER_TEMP/release/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outputs.version
         with:
@@ -141,5 +155,42 @@ jobs:
             exit 1
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "NextTodo $tag" --generate-notes "${args[@]}" \
+            --title "NextTodo $tag" --notes-file release-notes.md "${args[@]}" \
             ./nexttodo-*.zip ./nexttodo-*.zip.sha256 ./manifest.json ./manifest-linux-x64.json
+
+  sync-stable-tag:
+    needs: [build, publish]
+    if: github.ref_name == 'master' && needs.build.outputs.version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Mirror only the published stable tag to Gitea
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          GITEA_URL: ${{ secrets.GITEA_REPO_URL }}
+          GITEA_USER: ${{ secrets.GITEA_USERNAME }}
+          GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$GITEA_URL$GITEA_USER$GITEA_TOKEN" ]]; then
+            echo "::warning::Gitea tag sync is not configured. See Deploy/README.md."
+            exit 0
+          fi
+          [[ "$GITEA_URL" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\.git$ ]]
+          [[ -n "$GITEA_USER" && -n "$GITEA_TOKEN" && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          export GIT_ASKPASS="$RUNNER_TEMP/gitea-askpass" GIT_TERMINAL_PROMPT=0
+          cat > "$GIT_ASKPASS" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            Username*) printf '%s\n' "$GITEA_USER" ;;
+            Password*) printf '%s\n' "$GITEA_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+          chmod 700 "$GIT_ASKPASS"
+          git -c http.followRedirects=false push --no-follow-tags "$GITEA_URL" "$GITHUB_SHA:refs/tags/v$VERSION"

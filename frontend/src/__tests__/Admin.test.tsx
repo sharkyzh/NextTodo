@@ -858,6 +858,36 @@ describe("site administration", () => {
     expect(await screen.findByText("已更新全站公告")).toBeVisible();
   });
 
+  it("explains short passwords and allows direct password changes without SMTP", async () => {
+    const user = await openAdmin("root", session.user, snapshot("root"), "/admin/users?id=member");
+    const dialog = within(await screen.findByRole("dialog", { name: "Chen" }));
+    const input = dialog.getByLabelText("新密码");
+    const submit = dialog.getByRole("button", { name: "设置新密码" });
+    expect(input).toHaveAttribute("placeholder", "请输入 8～128 个字符");
+    expect(submit).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "邮件发送重置码" })).toBeDisabled();
+    expect(dialog.getByText(/SMTP/)).toHaveTextContent("仍可直接设置新密码");
+
+    await user.type(input, " " + "a".repeat(7));
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription("密码至少需要 8 个字符，首尾空格不计入长度。");
+    expect(submit).toBeDisabled();
+    await user.keyboard("{Enter}");
+    expect(api.admin.save).not.toHaveBeenCalled();
+
+    await user.type(input, "a");
+    expect(input).toBeValid();
+    expect(dialog.queryByText(/密码至少需要/)).toBeNull();
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    expect(api.admin.save).toHaveBeenCalledWith("user", {
+      id: "member",
+      action: "password",
+      password: "a".repeat(8),
+    });
+    await waitFor(() => expect(input).toHaveValue(""));
+  });
+
   it("resets UserDetails state when switching between users via key", async () => {
     const base = snapshot("root");
     const extraUser: AdminUser = {
@@ -1071,7 +1101,7 @@ describe("site administration", () => {
     const confirmSpy = vi.spyOn(window, "confirm");
     const user = await openAdmin("root", session.user, undefined, "/admin/users?id=member");
     const userSheet = within(await screen.findByRole("dialog", { name: "Chen" }));
-    expect(userSheet.getByText(/请先配置 SMTP 邮件服务/)).toBeVisible();
+    expect(userSheet.getByText(/未配置 SMTP，无法通过邮件发送重置码/)).toBeVisible();
 
     await user.click(userSheet.getByRole("button", { name: "Engineering" }));
     const teamSheet = within(await screen.findByRole("dialog", { name: "Engineering" }));

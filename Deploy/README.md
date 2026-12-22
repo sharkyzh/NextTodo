@@ -10,6 +10,27 @@ Linux x64 的 systemd + Nginx 和 Docker Compose 部署步骤见 Linux 包根目
 - `node Deploy/version.cjs` 可预览当前版本。前端「设置 → 关于 NextTodo」显示静态页面的构建版本，`/api/health` 的 `version`、后台诊断和系统更新显示运行中的后端版本。单独发布一个组件后两者可能不同。
 - 在线更新只检测已发布的安装包。正式版需要改变基础版本号，Beta 版随推送发布。同一提交在不同通道产生不同版本时也可安装。程序集的产品版本包含完整 Git 提交号，用于校验构建来源。
 
+## 更新日志
+
+在「个人设置 → 关于 NextTodo」查看当前构建携带的日志，可切换全部、正式版或 Beta 版。查看时无需连接 GitHub。管理后台的更新记录仍用于排查安装结果。
+
+在仓库根目录运行 `node Deploy/install-changelog-hook.cjs`，为当前克隆安装一次本地 `post-commit` 钩子。安装器不会覆盖已有钩子。已使用自定义钩子时，在现有 `post-commit` 中调用 `node Deploy/changelog.cjs` 即可。每次提交后自动更新 `Deploy/dist/changelog.json` 和 `Deploy/dist/release-notes.md`，两者均不纳入 Git。可手动运行生成命令预览。启动前端开发服务和构建时都会重新生成，已有开发服务需重启以载入新版本。
+
+- `Dev` 按第一父提交链分配 Beta 编号，合并带入的变更归入该次合并。一次推送多次提交只发布末尾版本的安装包和说明，软件内保留中间版本。Beta 包可查看提交短号及工程变动。
+- 正式版汇总上一个已发布且可达的正式标签之后的变更，包括升级基础版本号之前尚未发布的功能。首次发布汇总全部可达历史。CI 从 GitHub 取得非草稿正式发布列表，本地预览仅依据已获取的正式标签。没有标签时本地无法还原已发布的正式版边界。正式包按公开规则过滤所有条目，隐藏提交短号。
+- 提交标题使用 `类型(范围): 摘要`。正式版默认收录 `feat`、`fix`、`perf`、`ui`、`security`、带 `!` 或 `BREAKING CHANGE:` 的重要变更，以及 `frontend`、`ui` 范围的 `style` 和 `refactor`。一般文档、测试、构建和内部维护仅在 Beta 展示。同版本相同描述合并一次。
+- 可在提交正文单独写一行 `Changelog: 自定义摘要` 或用下列连续列表替代标题，也可用 `Changelog: skip` 隐藏该提交的描述。其他正文段落不会写入日志。标题及自定义描述可能公开，请勿包含敏感信息。
+
+```text
+feat(notifications): 支持个人通知
+
+Changelog:
+- 支持接收个人任务提醒
+- 支持验证通知账号
+```
+
+运行 `node --test Deploy/changelog.test.cjs` 可在临时 Git 仓库中验证生成和钩子行为。
+
 ## GitHub Actions 自动发布
 
 Gitea 继续作为开发仓库。分支推送同步至 [sharkyzh/NextTodo](https://github.com/sharkyzh/NextTodo) 后，由 `.github/workflows/release.yml` 在 GitHub 执行。无需在服务器保存 GitHub Token。
@@ -24,6 +45,20 @@ Gitea 继续作为开发仓库。分支推送同步至 [sharkyzh/NextTodo](https
 2. Windows 构建任务以只读权限检出完整历史，执行类型检查、前后端测试和离线升级测试，再运行 `Deploy/package-release.ps1`。任一检查失败都不会进入发布任务。前端测试进程使用纽约时区以覆盖夏令时跳变。
 3. Ubuntu 任务校验两个包的 SHA256，用临时数据启动 Linux 包中的 Docker Compose，检查 API 版本和前端路由。通过后独立发布任务使用 GitHub 自带的 `GITHUB_TOKEN` 创建标签和 [Release](https://github.com/sharkyzh/NextTodo/releases)，上传两个完整 ZIP、各自的 `.sha256` 和清单。Windows 更新器继续读取 `manifest.json`，Linux 使用 `manifest-linux-x64.json`。禁止复用已有标签。发布前请确认包内不含服务器配置、真实数据和密钥。公开仓库发布的附件对所有人可见。
 4. 在 [Actions](https://github.com/sharkyzh/NextTodo/actions/workflows/release.yml) 查看结果。首次正式发布时把基础版本提升至未发布的新版本并同步到 `master`。没有正式版时，正式通道会提示暂无发布包，不会自动改用 Beta。
+
+### 同步正式版标签到 Gitea
+
+GitHub Release 使用本次构建生成的 Markdown 说明，超长内容会提示查看软件内的完整日志。GitHub 正式发布成功后，独立任务 `sync-stable-tag` 会将同一提交的 `vX.Y.Z` 标签推送到 Gitea。Beta 标签仅保留在 GitHub。请让镜像只同步分支，避免覆盖两端标签。
+
+在 GitHub 仓库的 Settings → Secrets and variables → Actions 中配置以下三个仓库密钥。运行器须能直接通过 HTTPS 访问 Gitea。
+
+| 密钥 | 内容 |
+| --- | --- |
+| `GITEA_REPO_URL` | 目标仓库的 HTTPS 克隆地址，以 `.git` 结尾，不含用户名或凭据 |
+| `GITEA_USERNAME` | 有权创建正式版标签的专用账号 |
+| `GITEA_TOKEN` | 该账号具备目标仓库写权限的访问令牌，尽量限制授权范围 |
+
+全部未配置时会警告并跳过。配置不完整、网络失败或同名标签指向其他提交时，同步任务会失败，已完成的 GitHub 发布保留。修复后仅重跑失败任务。同一标签已指向同一提交时可安全重试，不会强制推送。
 
 ## 构建 ZIP
 

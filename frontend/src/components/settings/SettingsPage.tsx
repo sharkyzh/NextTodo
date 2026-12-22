@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Ref } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type Ref } from "react";
 import {
   DEFAULT_LIST_DENSITY,
   DEFAULT_SMART_VIEW,
@@ -61,6 +61,8 @@ import { NotificationTabs } from "./sections/PushNotifications";
 import { TeamsSection } from "./sections/TeamsSection";
 
 export type { SettingsSectionId };
+
+const Changelog = lazy(() => import("./sections/Changelog"));
 
 interface SettingsPageProps {
   taskDetailsPlacement?: TaskDetailsPlacement;
@@ -413,6 +415,9 @@ export function SettingsPage({
                 <span className="text-sm text-text-secondary">{t("admin.version")}</span>
                 <span className="font-medium tabular-nums">v{import.meta.env.VITE_APP_VERSION}</span>
               </SettingsCard>
+              <Suspense fallback={null}>
+                <Changelog />
+              </Suspense>
             </div>
           )}
 
