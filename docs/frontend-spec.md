@@ -182,7 +182,7 @@ NextTodo 采用「明暗模式 × 配色方案 × 液态玻璃开关」三正交
 | --- | --- | --- |
 | 2 项等宽视图 / 范围切换 | `role="group"` + `data-glass-surface="segmented"` + `inline-grid grid-cols-2` + 子按钮 `aria-pressed` | 列表/看板、工作台个人/团队、7天/30天 |
 | 3 项及以上单选条 | `role="radiogroup"` + `data-glass-surface="admin-pill-bar"`（或 `data-glass-surface="segmented" data-segmented-count="multi"`）+ `role="radio"` + `aria-checked` + 方向键 roving `tabIndex` | 后台趋势 7/14/30 天、看板分组切换 |
-| 页内下划线主标签页 | Radix `Tabs` + `TabsList` 添加 `.underline-tabs.sliding-tabs` 并绑定 `useSlidingTabs(activeTab)`（[useSlidingTabs.ts](../frontend/src/lib/useSlidingTabs.ts)） | 设置页通知分组（本地 / 个人推送 / 团队推送） |
+| 页内下划线主标签页 | Radix `Tabs` + `TabsList` 添加 `.underline-tabs.sliding-tabs` 并绑定 `useSlidingTabs(activeTab)`（[useSlidingTabs.ts](../frontend/src/lib/useSlidingTabs.ts)） | 设置页通知分组（本机通知 / 个人推送）。[团队推送](guide/notifications.md#配置团队群推送)位于团队设置中 |
 | 局部胶囊标签页 | 默认 `Tabs` + `TabsList` + `TabsTrigger`（[tabs.tsx](../frontend/src/components/ui/tabs.tsx)） | 弹窗与检查器内部分区 |
 
 ### 5.4 浮层、确认框、反馈提示与 `z-index` 层级
