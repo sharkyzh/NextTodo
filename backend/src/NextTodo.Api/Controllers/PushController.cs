@@ -13,6 +13,13 @@ public sealed class PushController(PushSettings settings, PushBindings bindings)
     [HttpGet("~/api/admin/push-apps")]
     public Task<List<PushAppInfo>> Apps(CancellationToken ct) => bindings.AppsAsync(CurrentUser.RequireId(User), ct);
 
+    [HttpPost("~/api/admin/push-apps/test")]
+    public async Task<IActionResult> TestApp(PushAppInfo request, CancellationToken ct)
+    {
+        await bindings.TestAppAsync(CurrentUser.RequireId(User), request, ct);
+        return NoContent();
+    }
+
     [HttpPut("~/api/admin/push-apps")]
     public async Task<IActionResult> Configure(ConfigurePushApp request, CancellationToken ct)
     {

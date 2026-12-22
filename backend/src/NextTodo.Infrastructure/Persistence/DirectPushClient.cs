@@ -47,6 +47,37 @@ public sealed class DirectPushClient(IHttpClientFactory clients)
             or FormatException or NotSupportedException or ArgumentException) { return new("rejected"); }
     }
 
+    private const string WeComApi = "https://qyapi.weixin.qq.com/cgi-bin/";
+
+    private static async Task<string> AccessTokenAsync(HttpClient client, string platform, PushAppKeys keys, CancellationToken ct)
+    {
+        switch (platform)
+        {
+            case "feishu":
+                var tenant = await Request(client, "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+                    new { app_id = keys.AppId, app_secret = keys.Secret }, ct);
+                Check(tenant, "code");
+                return Token(tenant, "tenant_access_token");
+            case "wecom":
+                var auth = await Request(client, WeComApi + $"gettoken?corpid={keys.AppId}&corpsecret={Uri.EscapeDataString(keys.Secret)}", null, ct);
+                Check(auth, "errcode");
+                return Token(auth, "access_token");
+            case "dingtalk":
+                var ding = await Request(client, "https://api.dingtalk.com/v1.0/oauth2/accessToken",
+                    new { appKey = keys.AppId, appSecret = keys.Secret }, ct);
+                return Token(ding, "accessToken");
+            default: throw new ProviderError("credentials");
+        }
+    }
+
+    internal async Task<bool> CanAuthenticateAsync(string platform, PushAppKeys keys, CancellationToken ct)
+    {
+        if (platform == "telegram") return await BotNameAsync(keys, ct) != null;
+        using var client = clients.CreateClient("push");
+        var result = await Attempt(() => AccessTokenAsync(client, platform, keys, ct), ct);
+        return result.Failure == null;
+    }
+
     internal Task<PushResult> SendAsync(string platform, PushAppKeys keys, string recipient, string text, CancellationToken ct)
         => Attempt(async () =>
         {
@@ -59,10 +90,7 @@ public sealed class DirectPushClient(IHttpClientFactory clients)
                     if (!sent.GetProperty("ok").GetBoolean()) throw new ProviderError("rejected");
                     break;
                 case "feishu":
-                    var tenant = await Request(client, "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
-                        new { app_id = keys.AppId, app_secret = keys.Secret }, ct);
-                    Check(tenant, "code");
-                    client.DefaultRequestHeaders.Authorization = new("Bearer", Token(tenant, "tenant_access_token"));
+                    client.DefaultRequestHeaders.Authorization = new("Bearer", await AccessTokenAsync(client, platform, keys, ct));
                     var idType = recipient.StartsWith("ou_", StringComparison.Ordinal) ? "open_id" : "user_id";
                     var message = await Request(client, $"https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type={idType}",
                         new { receive_id = recipient, msg_type = "text", content = JsonSerializer.Serialize(new {
@@ -70,10 +98,8 @@ public sealed class DirectPushClient(IHttpClientFactory clients)
                     Check(message, "code");
                     break;
                 case "wecom":
-                    const string wx = "https://qyapi.weixin.qq.com/cgi-bin/";
-                    var auth = await Request(client, wx + $"gettoken?corpid={keys.AppId}&corpsecret={Uri.EscapeDataString(keys.Secret)}", null, ct);
-                    Check(auth, "errcode");
-                    var result = await Request(client, wx + "message/send?access_token=" + Uri.EscapeDataString(Token(auth, "access_token")),
+                    var token = await AccessTokenAsync(client, platform, keys, ct);
+                    var result = await Request(client, WeComApi + "message/send?access_token=" + Uri.EscapeDataString(token),
                         new { touser = recipient, msgtype = "text", agentid = long.Parse(keys.AgentId!, System.Globalization.CultureInfo.InvariantCulture),
                             text = new { content = text } }, ct);
                     Check(result, "errcode");
@@ -82,9 +108,7 @@ public sealed class DirectPushClient(IHttpClientFactory clients)
                         throw new ProviderError("rejected");
                     break;
                 case "dingtalk":
-                    var ding = await Request(client, "https://api.dingtalk.com/v1.0/oauth2/accessToken",
-                        new { appKey = keys.AppId, appSecret = keys.Secret }, ct);
-                    client.DefaultRequestHeaders.Add("x-acs-dingtalk-access-token", Token(ding, "accessToken"));
+                    client.DefaultRequestHeaders.Add("x-acs-dingtalk-access-token", await AccessTokenAsync(client, platform, keys, ct));
                     var receipt = await Request(client, "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend",
                         new { robotCode = keys.AgentId, userIds = new[] { recipient }, msgKey = "sampleText",
                             msgParam = JsonSerializer.Serialize(new { content = text }) }, ct);

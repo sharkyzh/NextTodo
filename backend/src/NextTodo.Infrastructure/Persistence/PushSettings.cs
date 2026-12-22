@@ -71,6 +71,8 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
         }
         await using var tx = await unit.BeginWriteAsync(ct);
         var channels = await ChannelsAsync(wid, user, scope, ct);
+        // Existing personal destinations may be retained, but changes require verified binding.
+        if (scope == "personal" && input.Credentials != null) throw Invalid();
         if (input.Platform is not ("telegram" or "feishu" or "wecom" or "dingtalk")
             || input.Mode is not ("private" or "brief" or "detail")
             || string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 60 || input.Name.Any(char.IsControl)
@@ -93,10 +95,7 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
             channel.Credentials = await bindings.ConsumeAsync(channel, input.Binding, ct);
         else if (input.Credentials != null)
         {
-            // Legacy personal webhooks can be kept or migrated, never created or redirected.
-            if (scope == "personal" && (channel.Platform != "telegram" || PushBindings.IsDirect(channel) ||
-                await db.Set<PushApp>().AnyAsync(a => a.Platform == "telegram", ct))) throw Invalid();
-            input.Credentials.Validate(channel.Platform, scope == "team");
+            input.Credentials.ValidateGroup(channel.Platform);
             channel.Credentials = sender.Protect(channel.Id, input.Credentials);
         }
         // A pending notification must never be redirected to a new destination or gain more detail.

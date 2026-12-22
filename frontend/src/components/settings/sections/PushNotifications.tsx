@@ -39,7 +39,6 @@ export function NotificationTabs({ workspace, children }: { workspace?: Workspac
   const [pointerFocus, setPointerFocus] = useState(false);
   const tabsRef = useSlidingTabs(workspace ? activeTab : undefined);
   if (!workspace) return children;
-  const scopes: PushScope[] = workspace.role === "admin" ? ["personal", "team"] : ["personal"];
   const tabStyle = cn("shrink-0 px-1 py-0 leading-normal min-[360px]:px-2 sm:px-3", pointerFocus && "outline-none!");
   return (
     <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-5">
@@ -57,14 +56,12 @@ export function NotificationTabs({ workspace, children }: { workspace?: Workspac
         onBlur={() => setPointerFocus(false)}
       >
         <TabsTrigger className={tabStyle} value="local">{t("push.local")}</TabsTrigger>
-        {scopes.map(scope => <TabsTrigger className={tabStyle} key={scope} value={scope}>{t(`push.${scope}`)}</TabsTrigger>)}
+        <TabsTrigger className={tabStyle} value="personal">{t("push.personal")}</TabsTrigger>
       </TabsList>
       <TabsContent value="local">{children}</TabsContent>
-      {scopes.map(scope => (
-        <TabsContent key={scope} value={scope}>
-          <PushNotifications key={workspace.id} workspace={workspace} scope={scope} />
-        </TabsContent>
-      ))}
+      <TabsContent value="personal">
+        <PushNotifications key={workspace.id} workspace={workspace} scope="personal" />
+      </TabsContent>
     </Tabs>
   );
 }
@@ -75,7 +72,7 @@ type Panel =
   | { kind: "remove" | "test"; channel: PushChannelDto }
   | { kind: "history"; logs: PushLogDto[] };
 
-function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDto; scope: PushScope }) {
+export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDto; scope: PushScope }) {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
   const [channels, setChannels] = useState<PushChannelDto[]>();
@@ -172,7 +169,7 @@ function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDt
   ) : <p role="status">{t("push.loading")}</p>;
 
   const find = (p: PushPlatform) => channels.find(c => c.platform === p);
-  const canAdd = (p: PushPlatform) => !find(p) && (team || p === "telegram" || apps.includes(p));
+  const canAdd = (p: PushPlatform) => !find(p) && (team || apps.includes(p));
   const available = platforms.filter(canAdd);
   const configured = platforms.flatMap(p => channels.filter(c => c.platform === p));
   const name = (platform: PushPlatform) => t(`push.${platform}`);
@@ -185,8 +182,8 @@ function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDt
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">{t("settings.nav.notifications")}</h2>
-        <Button variant="outline" disabled={busy} onClick={() => {
+        <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">{t(team ? "push.team" : "settings.nav.notifications")}</h2>
+        <Button variant="outline" className="max-sm:h-11" disabled={busy} onClick={() => {
           const button = document.activeElement;
           void run(async () => {
             const logs = await client.history();
@@ -205,7 +202,7 @@ function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDt
               <p className="mt-1 text-xs text-danger-text">{t("push.dmHint")}</p>}
             <p className="mt-1 text-xs break-words text-muted-foreground">{t(team ? "push.teamHint" : "push.personalHint", { workspace: workspace.name })}</p>
           </div>
-          {available.length > 0 && <Button disabled={busy} onClick={() => open({ kind: "add", platform: available[0] })}><Plus className="size-4" />{t("push.add")}</Button>}
+          {team && available.length > 0 && <Button className="max-sm:h-11" disabled={busy} onClick={() => open({ kind: "add", platform: available[0] })}><Plus className="size-4" />{t("push.add")}</Button>}
         </div>
         {platforms.map(platform => {
           const channel = find(platform);
@@ -223,7 +220,7 @@ function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDt
                 </div>
                 <p className="mt-1 text-xs break-words text-muted-foreground">
                   {channel ? [channel.name, team && project, t(`push.${channel.mode}`)].filter(Boolean).join(" · ")
-                    : t(team ? "push.bot" : !canAdd(platform) ? "push.notEnabled" : apps.includes(platform) ? "push.bindHelp" : "push.dm")}
+                    : t(team ? "push.bot" : canAdd(platform) ? "push.bindHelp" : "push.notEnabled")}
                   {channel && !team && <span className={cn("mt-1 block", (channel.destination === "group" || channel.destination === "rebind") && "font-semibold text-danger-text")}>
                     {t(channel.destination === "group" ? "push.legacy" : channel.destination === "rebind" ? "push.needsBinding" :
                       channel.destination === "direct" ? "push.verified" : "push.dm")}
@@ -231,17 +228,17 @@ function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDt
                 </p>
               </div>
               {channel ? (
-                <div className="flex items-center gap-2 sm:gap-4">
-                  <Button className="max-sm:px-2" variant="outline" disabled={busy} aria-label={t("push.test") + " " + label}
+                <div className="flex items-center gap-1 sm:gap-4">
+                  <Button className="max-sm:size-11 max-sm:px-2" variant="outline" disabled={busy} aria-label={t("push.test") + " " + label}
                     onClick={() => open({ kind: "test", channel })}><Send className="size-4" /><span className="max-sm:hidden">{t("push.testButton")}</span></Button>
                   <Switch aria-label={label} disabled={busy} checked={channel.enabled} onCheckedChange={enabled => save({ ...channel, enabled })} />
-                  <Button variant="ghost" className="size-8 p-0" disabled={busy} aria-label={t("push.edit") + " " + label}
+                  <Button variant="ghost" className="size-11 p-0 sm:size-8" disabled={busy} aria-label={t("push.edit") + " " + label}
                     onClick={() => open({ kind: "edit", channel })}><Pencil className="size-4" /></Button>
                 </div>
               ) : (
-                <Button variant="ghost" size="sm" className="text-primary" disabled={busy || !canAdd(platform)}
-                  aria-label={t(apps.includes(platform) ? "push.bind" : "push.connect") + " " + label}
-                  onClick={() => open({ kind: "add", platform })}><Plus className="size-4" />{t(apps.includes(platform) ? "push.bind" : "push.connect")}</Button>
+                <Button variant="ghost" size="sm" className="text-primary max-sm:h-11" disabled={busy || !canAdd(platform)}
+                  aria-label={t(team ? "push.connect" : "push.bind") + " " + label}
+                  onClick={() => open({ kind: "add", platform })}><Plus className="size-4" />{t(team ? "push.connect" : "push.bind")}</Button>
               )}
             </div>
           );
@@ -262,7 +259,7 @@ function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDt
                   {configured.map(c => (
                     <th scope="col" key={c.id} className="w-[17%] min-w-8 font-medium last:rounded-r-lg" title={name(c.platform)}>
                       <div className={cn("flex items-center justify-center gap-1", !c.enabled && "opacity-60")}>
-                        <PlatformIcon platform={c.platform} small /><span className="max-md:sr-only">{name(c.platform)}</span>
+                        <PlatformIcon platform={c.platform} small /><span className={team ? "sr-only" : "max-md:sr-only"}>{name(c.platform)}</span>
                       </div>
                     </th>
                   ))}
@@ -310,7 +307,7 @@ function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDt
               : "max-h-[90dvh] overflow-y-auto max-sm:gap-2"}>
             <DialogTitle ref={configuring ? formTitle : undefined} tabIndex={configuring ? -1 : undefined}
               className={configuring ? "pt-4 pr-14 pl-4 text-lg leading-7 outline-none sm:pl-6 sm:text-xl" : "pr-8"}>
-              {panel.kind === "add" ? t("push.addTitle") : t(`push.${panel.kind}`)}
+              {panel.kind === "add" ? t(team ? "push.addTitle" : "push.bind") : t(`push.${panel.kind}`)}
               {"channel" in panel && " · " + name(panel.channel.platform)}
             </DialogTitle>
             <DialogDescription className={configuring ? "mt-1 flex items-center gap-1.5 px-4 pb-3 text-[13px] sm:px-6" : "break-words"}>
@@ -465,7 +462,7 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
   const telegram = platform === "telegram";
   const direct = !team && apps.includes(platform);
   const group = team || (channel?.destination === "group" && !replace);
-  const canReplace = team || direct || channel?.destination === "manual";
+  const canReplace = team || direct;
   const migrating = !team && channel?.destination === "group";
   return (
     <form className="flex min-h-0 flex-col" autoComplete="off" onSubmit={e => {
@@ -475,12 +472,12 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
       const mode = modes.find(value => value === read("mode"));
       if (!mode) return;
       const binding = read("binding");
-      if (direct && replace && !binding) return setError(t("push.noBinding"));
+      if (!team && replace && (!direct || !binding)) return setError(t("push.noBinding"));
       save({
         ...(channel ?? { enabled: true, reminder: true, assignment: false, comment: false, mention: false }),
         name: read("name"), platform, mode, projectId: read("project") || null,
         binding: direct && replace ? { id: binding, code: read("code") || undefined } : undefined,
-        credentials: replace && !direct ? {
+        credentials: replace && team ? {
           address: read("address"), chatId: read("chatId") || undefined, secret: read("secret") || undefined,
         } : undefined,
       });
@@ -506,20 +503,20 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
           {channel && canReplace && (
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-primary"
               checked={replace} onChange={e => { setError(""); setReplace(e.target.checked); }} />
-              {t(migrating ? "push.migrate" : direct ? "push.rebind" : "push.replace")}
+              {t(team ? "push.replace" : migrating || channel.destination === "manual" ? "push.migrate" : "push.rebind")}
             </label>
           )}
           {replace && direct && <PushBindingFields workspaceId={workspaceId} platform={platform} setError={setError} />}
-          {replace && !direct && (
+          {replace && team && (
             <>
               {channel && <p className="text-xs text-muted-foreground">{t("push.replaceHint")}</p>}
               <CredentialField name="address" label={t(telegram ? "push.botToken" : "push.webhook")}
                 placeholder={t(telegram ? "push.botTokenPlaceholder" : "push.webhookPlaceholder")} />
-              {telegram && <label className={fieldStyle}>{t(team ? "push.chatId" : "push.personalId")}
-                <Input className={inputStyle} name="chatId" required pattern={team ? "-[1-9][0-9]{0,18}" : "[1-9][0-9]{0,18}"}
-                  placeholder={t(team ? "push.groupChatPlaceholder" : "push.chatPlaceholder")} />
+              {telegram && <label className={fieldStyle}>{t("push.chatId")}
+                <Input className={inputStyle} name="chatId" required pattern="-[1-9][0-9]{0,18}"
+                  placeholder={t("push.groupChatPlaceholder")} />
                 <span className="flex items-start gap-1.5 text-xs leading-5 font-normal text-muted-foreground">
-                  <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />{t(team ? "push.groupChat" : "push.privateChat")}
+                  <Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />{t("push.groupChat")}
                 </span>
               </label>}
               {(platform === "feishu" || platform === "dingtalk") &&

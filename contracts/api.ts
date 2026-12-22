@@ -689,11 +689,12 @@ export interface PushChannelDto extends Record<PushEvent, boolean> {
 }
 
 export interface SavePushChannel extends Omit<PushChannelDto, "id" | "timeZone" | "destination"> {
+  /** Personal only. Required to create or redirect a private destination. */
   binding?: { id: string; code?: string };
   id?: string;
   /** Legacy clients may send this value. The server always uses its local time zone. */
   timeZone?: string;
-  /** Omit to keep the existing encrypted destination. */
+  /** Team only. Omit to keep the existing encrypted destination. */
   credentials?: { address: string; chatId?: string; secret?: string };
 }
 

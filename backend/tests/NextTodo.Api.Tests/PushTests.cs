@@ -36,6 +36,42 @@ public sealed class PushTests
         null, null, true, true, true, true, true,
         new PushCredentials("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + Guid.NewGuid().ToString("N")));
 
+    // Simulate an upgraded installation. The public API no longer creates manual personal channels.
+    private static async Task<SavePushChannel> SeedLegacyAsync(IServiceProvider services, Guid wid, Guid user, SavePushChannel request)
+    {
+        using var scope = services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        var id = Guid.NewGuid();
+        var credentials = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>()
+            .CreateProtector("NextTodo.Push." + id).Protect(JsonSerializer.Serialize(request.Credentials));
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO PushChannels (Id, WorkspaceId, UserId, Platform, Name, Credentials, Mode, TimeZone,
+                Enabled, Reminder, Assignment, Mention, Comment)
+            VALUES ({id}, {wid}, {user}, {request.Platform}, {request.Name}, {credentials}, {request.Mode}, 'UTC',
+                {request.Enabled}, {request.Reminder}, {request.Assignment}, {request.Mention}, {request.Comment});
+            """);
+        return request with { Id = id, Credentials = null };
+    }
+
+    [Theory]
+    [InlineData("operator")]
+    [InlineData("auditor")]
+    public async Task SiteStaffCannotManagePushAppsEvenAsWorkspaceAdmin(string role)
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var account = await client.RegisterAsync("staff@push.test", Guid.NewGuid().ToString("N"), "Staff");
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        await db.Users.Where(u => u.Id == account.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.AdminRole, role));
+        const string apps = "/api/admin/push-apps";
+        var config = new ConfigurePushApp("telegram", null, true, null, Personal().Credentials!.Address, null);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(apps)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PutJsonAsync(apps, config)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostJsonAsync(apps + "/test", new PushAppInfo("telegram", Guid.NewGuid()))).StatusCode);
+        (await client.PutJsonAsync($"/api/workspaces/{account.Workspaces[0].Id}/push/team", Setup())).EnsureSuccessStatusCode();
+    }
+
     [Theory]
     [InlineData("telegram")]
     [InlineData("wecom")]
@@ -61,6 +97,7 @@ public sealed class PushTests
         var secret = (platform == "telegram" ? "123456:" : "") + Guid.NewGuid().ToString("N");
         var config = new ConfigurePushApp(platform, null, true, "demo_app", secret, "123");
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PutJsonAsync(apps, config)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await root.PutJsonAsync($"/api/workspaces/{other.Id}/push/team", Setup())).StatusCode);
         (await root.PutJsonAsync(apps, config)).EnsureSuccessStatusCode();
         var settings = await root.GetAsync(apps);
         Assert.DoesNotContain(secret, await settings.Content.ReadAsStringAsync());
@@ -79,6 +116,19 @@ public sealed class PushTests
         foreach (var invalid in new[] { "@all", "first|second", "-123" })
             Assert.Equal(HttpStatusCode.BadRequest, (await member.PostJsonAsync(path + "/bindings", new StartPushBinding(platform, invalid))).StatusCode);
         Assert.Empty(http.Requests);
+        var probe = new PushAppInfo(platform, revision);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PostJsonAsync(apps + "/test", probe)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(apps + "/test", probe with { Revision = Guid.NewGuid() })).StatusCode);
+        Assert.Empty(http.Requests);
+        (await root.PostJsonAsync(apps + "/test", probe)).EnsureSuccessStatusCode();
+        var check = Assert.Single(http.Requests);
+        Assert.EndsWith(platform switch
+        {
+            "telegram" => "/getMe", "wecom" => "/gettoken", "feishu" => "/tenant_access_token/internal", _ => "/accessToken"
+        }, check.Url.AbsolutePath, StringComparison.Ordinal);
+        http.Status = HttpStatusCode.Unauthorized;
+        Assert.Equal(HttpStatusCode.Conflict, (await root.PostJsonAsync(apps + "/test", probe)).StatusCode);
+        http.Status = HttpStatusCode.OK;
         var start = new StartPushBinding(platform, platform == "telegram" ? null : recipient);
         var challenge = await TestApiClient.ReadJsonAsync<PushChallengeDto>(await member.PostJsonAsync(path + "/bindings", start));
         Assert.Equal(HttpStatusCode.Conflict, (await member.PostJsonAsync(path + "/bindings", start)).StatusCode);
@@ -144,23 +194,16 @@ public sealed class PushTests
         var client = new TestApiClient(app.CreateClient());
         var account = await client.RegisterAsync("legacy@push.test", Guid.NewGuid().ToString("N"), "Legacy");
         var wid = account.Workspaces[0].Id;
-        var id = Guid.NewGuid();
         var path = $"/api/workspaces/{wid}/push/personal";
         using var scope = app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
-        var credentials = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>()
-            .CreateProtector("NextTodo.Push." + id).Protect(JsonSerializer.Serialize(Setup().Credentials));
         await db.Database.ExecuteSqlRawAsync("DROP TABLE PushChallenges; DROP TABLE PushApps; PRAGMA user_version=7;");
-        await db.Database.ExecuteSqlAsync($"""
-            INSERT INTO PushChannels (Id, WorkspaceId, UserId, Platform, Name, Credentials, Mode, TimeZone,
-                Enabled, Reminder, Assignment, Mention, Comment)
-            VALUES ({id}, {wid}, {account.User.Id}, 'wecom', 'Legacy', {credentials}, 'private', 'UTC', 1, 1, 1, 1, 1);
-            """);
+        var legacy = await SeedLegacyAsync(app.Services, wid, account.User.Id, Setup());
+        var id = legacy.Id!.Value;
         await DatabaseInitializer.InitializeAsync(app.Services, db.Database.GetConnectionString()!, false);
         var overview = await TestApiClient.ReadJsonAsync<PersonalPushOverview>(await client.GetAsync(path + "/overview"));
         Assert.Equal("group", Assert.Single(overview.Channels).Destination);
         Assert.Empty(overview.Platforms);
-        var legacy = Setup() with { Id = id, Credentials = null };
         (await client.PutJsonAsync(path, legacy)).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PutJsonAsync(path, Setup() with { Id = id })).StatusCode);
         await db.Users.Where(u => u.Id == account.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.AdminRole, "root"));
@@ -201,7 +244,8 @@ public sealed class PushTests
         var owner = factory.CreateApiClient();
         var member = factory.CreateApiClient();
         var ws = (await owner.RegisterAsync("owner@push.test", Guid.NewGuid().ToString("N"), "Owner")).Workspaces[0];
-        var other = (await member.RegisterAsync("member@push.test", Guid.NewGuid().ToString("N"), "Member")).Workspaces[0];
+        var account = await member.RegisterAsync("member@push.test", Guid.NewGuid().ToString("N"), "Member");
+        var other = account.Workspaces[0];
         var path = $"/api/workspaces/{ws.Id}/push/";
         var request = Setup();
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(path + "personal")).StatusCode);
@@ -213,12 +257,19 @@ public sealed class PushTests
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "team", request with { ProjectId = project.Id })).StatusCode);
         foreach (var url in new[] { "http://localhost/", "https://qyapi.weixin.qq.com.evil.test/cgi-bin/webhook/send?key=aaaaaaaa",
             request.Credentials!.Address + "&redirect=anything" })
-            Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path + "personal",
+            Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "team",
                 request with { Credentials = new PushCredentials(url) })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path + "personal", request)).StatusCode);
         request = Personal();
-        var response = await member.PutJsonAsync(path + "personal", request);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path + "personal", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "personal", request)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "team", request)).StatusCode);
+        var legacy = await SeedLegacyAsync(factory.Services, ws.Id, account.User.Id, request);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path + "personal", Personal() with { Id = legacy.Id })).StatusCode);
+        var response = await member.PutJsonAsync(path + "personal", legacy with { Assignment = false });
         var channel = await TestApiClient.ReadJsonAsync<PushChannelDto>(response);
+        Assert.Equal("manual", channel.Destination);
+        Assert.False(channel.Assignment);
         Assert.DoesNotContain("credentials", await response.Content.ReadAsStringAsync());
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
@@ -241,12 +292,12 @@ public sealed class PushTests
         await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
         var client = new TestApiClient(app.CreateClient());
         var ws = (await client.RegisterAsync("send@push.test", Guid.NewGuid().ToString("N"), "Sender")).Workspaces[0];
-        var path = $"/api/workspaces/{ws.Id}/push/" + (platform == "telegram" ? "personal" : "team");
+        var path = $"/api/workspaces/{ws.Id}/push/team";
         var key = Guid.NewGuid().ToString("N");
         var request = Setup(platform);
         var credentials = platform switch
         {
-            "telegram" => new PushCredentials("123456:" + key, "10000"),
+            "telegram" => new PushCredentials("123456:" + key, "-10000"),
             "feishu" => new PushCredentials($"https://{host}/open-apis/bot/v2/hook/{key}", Secret: key),
             "dingtalk" => new PushCredentials($"https://{host}/robot/send?access_token={key}", Secret: key),
             _ => request.Credentials
@@ -259,7 +310,7 @@ public sealed class PushTests
         Assert.Equal(host, sent.Url.Host);
         if (platform == "feishu") Assert.NotEmpty(sent.Body.GetProperty("sign").GetString()!);
         if (platform == "dingtalk") Assert.Contains("&sign=", sent.Url.Query);
-        if (platform == "telegram") Assert.Equal("10000", sent.Body.GetProperty("chat_id").GetString());
+        if (platform == "telegram") Assert.Equal("-10000", sent.Body.GetProperty("chat_id").GetString());
         Assert.DoesNotContain("sensitive", await (await client.GetAsync(path + "/history")).Content.ReadAsStringAsync());
     }
 
@@ -298,10 +349,12 @@ public sealed class PushTests
         await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
         await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
         var client = new TestApiClient(app.CreateClient());
-        var ws = (await client.RegisterAsync("retry@push.test", Guid.NewGuid().ToString("N"), "User")).Workspaces[0];
+        var account = await client.RegisterAsync("retry@push.test", Guid.NewGuid().ToString("N"), "User");
+        var ws = account.Workspaces[0];
         var path = $"/api/workspaces/{ws.Id}";
+        var legacy = await SeedLegacyAsync(app.Services, ws.Id, account.User.Id, Personal());
         var saved = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(
-            path + "/push/personal", Personal() with { Mode = "brief", TimeZone = "UTC" }));
+            path + "/push/personal", legacy with { Mode = "brief", TimeZone = "UTC" }));
         Assert.Equal(clock.LocalTimeZone.Id, saved.TimeZone);
 
         // An existing channel must follow the server after a move to another time zone.
@@ -337,10 +390,30 @@ public sealed class PushTests
         await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
         await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
         var client = new TestApiClient(app.CreateClient());
-        var ws = (await client.RegisterAsync("cancel@push.test", Guid.NewGuid().ToString("N"), "User")).Workspaces[0];
+        var account = await client.RegisterAsync("cancel@push.test", Guid.NewGuid().ToString("N"), "User");
+        var ws = account.Workspaces[0];
         var path = $"/api/workspaces/{ws.Id}";
-        var request = Personal();
-        var channel = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(path + "/push/personal", request));
+        var request = await SeedLegacyAsync(app.Services, ws.Id, account.User.Id, Personal());
+        if (change == "replace")
+        {
+            using var setup = app.Services.CreateScope();
+            var db = setup.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+            await db.Users.Where(u => u.Id == account.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.AdminRole, "root"));
+            (await client.PutJsonAsync("/api/admin/push-apps", new ConfigurePushApp("telegram", null, true,
+                null, Personal().Credentials!.Address, null))).EnsureSuccessStatusCode();
+            http.Status = HttpStatusCode.OK;
+            http.Response = """{"ok":true,"result":{"username":"DemoBot"}}""";
+            var challenge = await TestApiClient.ReadJsonAsync<PushChallengeDto>(await client.PostJsonAsync(
+                path + "/push/personal/bindings", new StartPushBinding("telegram", null)));
+            var update = new { text = "/start " + challenge.Id.ToString("N"), from = new { id = 456, is_bot = false },
+                chat = new { id = 456, type = "private" } };
+            http.Response = JsonSerializer.Serialize(new { ok = true, result = new[] { new { update_id = 1, message = update } } });
+            request = request with { Binding = new(challenge.Id, null) };
+            Assert.True(await TestApiClient.ReadJsonAsync<bool>(await client.PostJsonAsync(
+                path + "/push/personal/bindings/telegram", request.Binding!)));
+            http.Requests.Clear();
+            http.Status = HttpStatusCode.TooManyRequests;
+        }
         var task = await TestApiClient.ReadJsonAsync<TaskDto>(await client.PostJsonAsync(path + "/tasks",
             new { title = "Later", remindAt = clock.GetUtcNow().AddMinutes(-1) }));
         using var scope = app.Services.CreateScope();
@@ -353,8 +426,8 @@ public sealed class PushTests
         {
             "snooze" => await client.PostJsonAsync($"{path}/tasks/{task.Id}/snooze", new { minutes = 30 }),
             "delete" => await client.DeleteAsync($"{path}/tasks/{task.Id}"),
-            "replace" => await client.PutJsonAsync(path + "/push/personal", Personal() with { Id = channel.Id }),
-            _ => await client.PutJsonAsync(path + "/push/personal", request with { Id = channel.Id, Credentials = null, Reminder = false })
+            "replace" => await client.PutJsonAsync(path + "/push/personal", request),
+            _ => await client.PutJsonAsync(path + "/push/personal", request with { Reminder = false })
         };
         response.EnsureSuccessStatusCode();
         var log = Assert.Single(await TestApiClient.ReadJsonAsync<PushLogDto[]>(await client.GetAsync(path + "/push/personal/history")));
@@ -388,7 +461,7 @@ public sealed class PushTests
             (await account.PostJsonAsync("/api/workspaces/join", new { inviteCode = workspace.InviteCode })).EnsureSuccessStatusCode();
         var path = $"/api/workspaces/{workspace.Id}";
         (await owner.PutJsonAsync(path + "/push/team", Setup())).EnsureSuccessStatusCode();
-        (await member.PutJsonAsync(path + "/push/personal", Personal() with { Comment = false })).EnsureSuccessStatusCode();
+        await SeedLegacyAsync(app.Services, workspace.Id, user.Id, Personal() with { Comment = false });
         var task = await TestApiClient.ReadJsonAsync<TaskDto>(await owner.PostJsonAsync(path + "/tasks", new { title = "Private", assigneeId = user.Id }));
         (await author.PostJsonAsync($"{path}/tasks/{task.Id}/discussion", new { text = "Private", mentions = new[] { user.Id } })).EnsureSuccessStatusCode();
         (await owner.PatchJsonAsync($"{path}/tasks/{task.Id}", new { assigneeId = (Guid?)null })).EnsureSuccessStatusCode();

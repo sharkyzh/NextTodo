@@ -3,6 +3,8 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PushChannelDto, WorkspaceSummaryDto } from "@contracts/api";
 import { NotificationTabs } from "@/components/settings/sections/PushNotifications";
+import { TeamSettingsModal } from "@/components/modals/TeamSettingsModal";
+import { PushApps } from "@/components/admin/PushApps";
 import { I18nProvider } from "@/lib/i18n";
 import { ToastProvider } from "@/components/ui/ToastProvider";
 
@@ -23,6 +25,23 @@ function page(ws = workspace) {
     </I18nProvider>
   );
 }
+
+function teamSettings(ws: WorkspaceSummaryDto) {
+  return (
+    <I18nProvider>
+      <ToastProvider>
+        <TeamSettingsModal open initialTab="general" workspace={ws} members={[]}
+          user={{ id: "user", email: "user@example.test", displayName: "User", avatarColor: "#123456",
+            locale: "zh-CN", themeMode: "system", themePalette: "indigo", liquidGlassEnabled: false,
+            taskDetailsPlacement: "center", taskDetailsWidth: "standard", listDensity: "comfortable",
+            defaultView: "inbox", createdAt: ws.createdAt }}
+          onClose={vi.fn()} onWorkspaceUpdated={vi.fn()} onWorkspaceCreatedOrJoined={vi.fn()}
+          onLeftWorkspace={vi.fn()} onMembersChanged={async () => {}} />
+      </ToastProvider>
+    </I18nProvider>
+  );
+}
+
 afterEach(() => { vi.restoreAllMocks(); });
 
 it("isolates member channels, keeps saved credentials out of edits and restores focus on Escape", async () => {
@@ -36,6 +55,7 @@ it("isolates member channels, keeps saved credentials out of edits and restores 
   expect(String(fetch.mock.calls[0][0])).toContain("/workspaces/design/push/personal");
   await user.click(edit);
   expect(screen.queryByLabelText(/Bot Token/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: "更换连接凭证" })).not.toBeInTheDocument();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(edit).toHaveFocus());
   const box = screen.getByRole("checkbox", { name: "Telegram · 指派给我" });
@@ -65,14 +85,59 @@ it("keeps the last confirmed subscription after a failed save, and confirms test
   expect(String(fetch.mock.calls[2][0])).toContain("/personal/first/test");
 });
 
+it("keeps team credentials out of personal settings and hides group controls after demotion", async () => {
+  const user = userEvent.setup();
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ channels: [], platforms: [] }))
+    .mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json({ items: [] }));
+  const admin = { ...workspace, role: "admin" } satisfies WorkspaceSummaryDto;
+  const view = render(page(admin));
+  expect(screen.queryByRole("tab", { name: "团队推送" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "个人推送" }));
+  expect(await screen.findByRole("button", { name: "绑定账号 Telegram" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "添加渠道" })).not.toBeInTheDocument();
+  view.rerender(teamSettings(workspace));
+  expect(screen.queryByRole("tab", { name: "团队推送" })).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  view.rerender(teamSettings(admin));
+  await user.click(screen.getByRole("tab", { name: "团队推送" }));
+  await user.click(await screen.findByRole("button", { name: "添加渠道" }));
+  expect(screen.getByLabelText(/Bot Token/, { selector: "input" })).toBeVisible();
+  view.rerender(teamSettings(workspace));
+  expect(screen.queryByLabelText(/Bot Token/)).not.toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "工作区", selected: true })).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "团队推送" })).not.toBeInTheDocument();
+});
+
+it("tests only the saved application revision without submitting a draft secret", async () => {
+  const user = userEvent.setup();
+  const app = { platform: "telegram", revision: "original" };
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json([app]))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  render(<I18nProvider><ToastProvider><PushApps className="" /></ToastProvider></I18nProvider>);
+  const opener = screen.getByRole("button", { name: "通知服务" });
+  await user.click(opener);
+  await user.type(await screen.findByLabelText(/Bot Token/), "draft");
+  await user.click(screen.getByRole("button", { name: "测试已保存的连接" }));
+  expect(String(fetch.mock.calls[1][0])).toContain("/admin/push-apps/test");
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual(app);
+  await user.click(screen.getByRole("button", { name: "飞书" }));
+  expect(screen.queryByRole("button", { name: "测试已保存的连接" })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(opener).toHaveFocus());
+});
+
 it("resets credentials on platform change and sends a team project only to its workspace", async () => {
   const user = userEvent.setup();
   const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(Response.json({ items: [{ id: "p1", name: "Design brief" }] }))
     .mockResolvedValueOnce(Response.json({ ...channel, platform: "wecom", projectId: "p1" }));
-  render(page({ ...workspace, role: "admin" }));
+  render(teamSettings({ ...workspace, role: "admin" }));
   await user.click(screen.getByRole("tab", { name: "团队推送" }));
-  await user.click(await screen.findByRole("button", { name: "添加渠道" }));
+  const add = await screen.findByRole("button", { name: "添加渠道" });
+  await user.click(add);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(add).toHaveFocus());
+  await user.click(add);
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByRole("heading", { name: "添加推送渠道" })).toHaveFocus();
   const token = dialog.getByLabelText(/Bot Token/, { selector: "input" });
@@ -116,7 +181,7 @@ it("migrates a visible legacy group only with a private message code and keeps t
   render(page());
   await user.click(screen.getByRole("tab", { name: "个人推送" }));
   expect(await screen.findByText(/旧版群机器人/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "连接 飞书" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "绑定账号 飞书" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "编辑渠道 企业微信" }));
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.queryByLabelText(/Webhook/)).not.toBeInTheDocument();
@@ -164,7 +229,7 @@ it("does not display late responses from another workspace", async () => {
   await user.click(screen.getByRole("tab", { name: "个人推送" }));
   view.rerender(page({ ...workspace, id: "other" }));
   await user.click(screen.getByRole("tab", { name: "个人推送" }));
-  await screen.findByRole("button", { name: "连接 Telegram" });
+  expect(await screen.findByRole("button", { name: "绑定账号 Telegram" })).toBeDisabled();
   await act(async () => finish(Response.json({ channels: [channel], platforms: [] })));
   expect(screen.queryByText(/Chat ·/)).not.toBeInTheDocument();
 });

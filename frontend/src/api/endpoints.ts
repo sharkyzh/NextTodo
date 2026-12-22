@@ -58,6 +58,7 @@ function taskAttachmentsPath(workspaceId: string, taskId: string) {
 export const api = {
   admin: {
     pushApps: (signal: AbortSignal) => apiRequest<PushAppInfo[]>("/admin/push-apps", { signal }),
+    testPushApp: (body: PushAppInfo) => apiRequest<void>("/admin/push-apps/test", { method: "POST", body }),
     configurePushApp: (body: ConfigurePushApp) => apiRequest<void>("/admin/push-apps", { method: "PUT", body }),
     load: (signal?: AbortSignal) => apiRequest<AdminSnapshot>("/admin", { signal }),
     logs: (body: AdminLogQuery, signal?: AbortSignal) =>

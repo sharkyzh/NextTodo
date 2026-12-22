@@ -84,7 +84,7 @@ public sealed class PushBindings(NextTodoDbContext db, WorkspaceAccessService ac
     private async Task RequireRoot(Guid actor, CancellationToken ct)
     {
         if (await admin.RequireAdminAsync(actor, true, ct) != "root")
-            throw UseCaseException.Forbidden("ADMIN_REQUIRED", new("需要超级管理员权限。", "Root access required."));
+            throw UseCaseException.Forbidden("ADMIN_REQUIRED", new("需要系统管理员权限。", "Root access required."));
     }
 
     public async Task<List<PushAppInfo>> AppsAsync(Guid actor, CancellationToken ct)
@@ -93,14 +93,28 @@ public sealed class PushBindings(NextTodoDbContext db, WorkspaceAccessService ac
         return await EnabledAsync(ct);
     }
 
+    private static UseCaseException AppChanged() => UseCaseException.Conflict("PUSH_APP_CHANGED",
+        new("应用已变更，请重新打开设置。", "Reopen settings to load the current app."));
+
+    public async Task TestAppAsync(Guid actor, PushAppInfo input, CancellationToken ct)
+    {
+        await RequireRoot(actor, ct);
+        var app = await db.Set<PushApp>().AsNoTracking().SingleOrDefaultAsync(a => a.Platform == input.Platform, ct);
+        if (app == null || app.Revision != input.Revision) throw AppChanged();
+        try
+        {
+            if (!await client.CanAuthenticateAsync(app.Platform, Keys(app), ct)) throw Unavailable();
+        }
+        catch (CryptographicException) { throw Unavailable(); }
+    }
+
     public async Task ConfigureAsync(Guid actor, ConfigurePushApp input, CancellationToken ct)
     {
         await using var tx = await unit.BeginWriteAsync(ct);
         await RequireRoot(actor, ct);
         if (input.Platform is not ("telegram" or "feishu" or "wecom" or "dingtalk")) throw Invalid();
         var row = await db.Set<PushApp>().SingleOrDefaultAsync(a => a.Platform == input.Platform, ct);
-        if (row?.Revision != input.Revision)
-            throw UseCaseException.Conflict("PUSH_APP_CHANGED", new("应用已变更，请重新打开设置。", "Reopen settings to load the current app."));
+        if (row?.Revision != input.Revision) throw AppChanged();
         if (!input.Enabled)
         {
             if (row == null) throw Invalid();

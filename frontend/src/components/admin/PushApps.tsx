@@ -19,6 +19,7 @@ export function PushApps({ className }: { className: string }) {
   const [platform, setPlatform] = useState<PushPlatform>("telegram");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const current = apps?.find(a => a.platform === platform);
   const telegram = platform === "telegram";
 
@@ -34,6 +35,17 @@ export function PushApps({ className }: { className: string }) {
     });
     return () => controller.abort();
   }, [open, t]);
+
+  async function testConnection(app: PushAppInfo) {
+    setTesting(true);
+    setError("");
+    try {
+      await api.admin.testPushApp(app);
+      pushToast({ title: t("push.appConnected"), tone: "success" });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : t("push.error"));
+    } finally { setTesting(false); }
+  }
 
   async function save(form: HTMLFormElement, enabled: boolean) {
     if (busy || !apps) return;
@@ -54,22 +66,27 @@ export function PushApps({ className }: { className: string }) {
   }
 
   return (
-    <Dialog open={open} onOpenChange={next => { if (!busy) setOpen(next); }}>
+    <Dialog open={open} onOpenChange={next => { if (!busy && !testing) setOpen(next); }}>
       <DialogTrigger asChild>
         <button type="button" className={className}><Send className="hidden size-4 md:block" />{t("push.appTitle")}</button>
       </DialogTrigger>
-      <DialogContent showCloseButton={!busy} closeLabel={t("common.close")} className="max-h-[92dvh] overflow-auto">
+      <DialogContent showCloseButton={!busy && !testing} closeLabel={t("common.close")} className="max-h-[92dvh] overflow-auto">
         <DialogTitle className="text-lg">{t("push.appTitle")}</DialogTitle>
         <DialogDescription>{t("push.appHint")}</DialogDescription>
         {apps ? <>
-          <div className="grid grid-cols-4 gap-1">
-            {platforms.map(p => <Button key={p} className="px-0" disabled={busy} aria-pressed={p === platform}
+          <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+            {platforms.map(p => <Button key={p} className="px-0 max-sm:h-11" disabled={busy || testing} aria-pressed={p === platform}
               variant={p === platform ? "default" : "outline"} onClick={() => { setPlatform(p); setError(""); }}>
               {t(`push.${p}`)}
             </Button>)}
           </div>
+          {current && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/60 p-3">
+            <span className="text-sm text-success-text">{t("push.enabled")}</span>
+            <Button variant="outline" className="max-sm:h-11" disabled={busy || testing} aria-busy={testing}
+              onClick={() => void testConnection(current)}>{t(testing ? "push.testingApp" : "push.testApp")}</Button>
+          </div>}
           <form key={platform} autoComplete="off" onSubmit={e => { e.preventDefault(); void save(e.currentTarget, true); }}>
-            <fieldset disabled={busy} className="grid gap-3 text-sm">
+            <fieldset disabled={busy || testing} className="grid gap-3 text-sm">
               {telegram ? <p className="text-xs text-muted-foreground">{t("push.managedBot")}</p> :
                 <label>{t(platform === "wecom" ? "push.corp" : "push.appKey")}
                   <Input name="appId" required maxLength={128} />

@@ -596,10 +596,10 @@ export function AdminSettings({
                 {t(`admin.settingsNav.${id}`)}
                 {!!count && <span aria-hidden="true" className="absolute right-1.5 size-1.5 rounded-full bg-primary" />}
               </button>
+              {root && id === "smtp" && <PushApps className={settingsNavItemClass(false)} />}
             </Fragment>
           );
         })}
-        {root && <PushApps className={settingsNavItemClass(false)} />}
       </nav>
 
       <SettingsPane section={current.id} label={t(`admin.settingsNav.${current.id}`)}>

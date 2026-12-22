@@ -9,6 +9,7 @@ import { TeamUsage, useSiteAccess } from "@/components/admin/SiteAccess";
 import {
   AlertCircle,
   ArrowUpRight,
+  Bell,
   Check,
   Copy,
   KeyRound,
@@ -63,6 +64,7 @@ import { useI18n } from "@/lib/i18n";
 import { getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { cn } from "@/lib/utils";
 import type { SettingsSectionId } from "@/components/settings/settingsNav";
+import { PushNotifications } from "@/components/settings/sections/PushNotifications";
 
 export type TeamModalTab = "general" | "members" | "create" | "join";
 
@@ -102,7 +104,7 @@ export function TeamSettingsModal({
   const { teamCreated, atCapacity } = useSiteAccess();
   const { locale, t } = useI18n();
   const { pushToast } = useToast();
-  const [tab, setTab] = useState<TeamModalTab>(initialTab);
+  const [tab, setTab] = useState<TeamModalTab | "push">(initialTab);
   const [workspaceName, setWorkspaceName] = useState(workspace.name);
   const [newTeamName, setNewTeamName] = useState("");
   const [inviteInput, setInviteInput] = useState("");
@@ -381,9 +383,10 @@ export function TeamSettingsModal({
           </div>
 
           <Tabs
-            value={tab}
+            value={tab === "push" && !isAdmin ? "general" : tab}
             onValueChange={(next) => {
-              setTab(next as TeamModalTab);
+              if (next !== "general" && next !== "members" && next !== "create" && next !== "join" && next !== "push") return;
+              setTab(next);
               setError(null);
               setPendingRemovalUserId(null);
             }}
@@ -401,6 +404,12 @@ export function TeamSettingsModal({
                     {t("teamModal.tabMembers", { count: members.length })}
                   </span>
                 </TabsTrigger>
+                {isAdmin && (
+                  <TabsTrigger value="push" className="shrink-0">
+                    <Bell className="h-3.5 w-3.5" />
+                    <span>{t("push.team")}</span>
+                  </TabsTrigger>
+                )}
                 <TabsTrigger value="create" className="shrink-0">
                   <Plus className="h-3.5 w-3.5" />
                   <span>{t("teamModal.tabCreate")}</span>
@@ -686,6 +695,12 @@ export function TeamSettingsModal({
                   );
                 })}
               </TabsContent>
+
+              {isAdmin && (
+                <TabsContent value="push">
+                  <PushNotifications key={`${user.id}:${workspace.id}`} workspace={workspace} scope="team" />
+                </TabsContent>
+              )}
 
               <TabsContent value="create">
                 <form onSubmit={handleCreateWorkspace} className="space-y-4">

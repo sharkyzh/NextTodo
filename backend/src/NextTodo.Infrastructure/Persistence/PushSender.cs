@@ -12,7 +12,7 @@ public sealed record PushCredentials(string Address, string? ChatId = null, stri
 {
     public override string ToString() => "[redacted]";
 
-    internal void Validate(string platform, bool team)
+    internal void ValidateGroup(string platform)
     {
         var pattern = platform switch
         {
@@ -24,7 +24,7 @@ public sealed record PushCredentials(string Address, string? ChatId = null, stri
         };
         if (Address is not { Length: > 0 and <= 256 } || !Regex.IsMatch(Address, @"\A" + pattern + @"\z")
             || (platform == "telegram"
-                ? !Regex.IsMatch(ChatId ?? "", team ? @"\A-[1-9][0-9]{0,18}\z" : @"\A[1-9][0-9]{0,18}\z")
+                ? !Regex.IsMatch(ChatId ?? "", @"\A-[1-9][0-9]{0,18}\z")
                 : ChatId != null)
             || Secret != null && (platform is "telegram" or "wecom" || string.IsNullOrWhiteSpace(Secret)
                 || Secret.Length > 256 || Secret.Any(char.IsControl)))
