@@ -12,9 +12,7 @@ import {
   ListChecks,
   Loader2,
   Mail,
-  Menu,
   Palette,
-  PanelLeftOpen,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
@@ -24,8 +22,8 @@ import {
 import type { AdminActions, AdminLogEntry, AdminLogPage, AdminLogQuery, AdminSnapshot, UpdateUserPreferencesRequest } from "@contracts/api";
 import { ApiError, getErrorMessage, isAbortError } from "@/api/client";
 import { api } from "@/api/endpoints";
-import { AppHeader, AppMain, AppShell, toggleSidebar } from "@/components/AppShell";
-import { settingsGridClass, settingsHeadingClass } from "@/components/settings/SettingsLayout";
+import { AppHeader, AppMain, AppShell } from "@/components/AppShell";
+import { settingsGridClass } from "@/components/settings/SettingsLayout";
 import { AppearanceSection } from "@/components/settings/sections/AppearanceSection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -634,43 +632,12 @@ export default function AdminPage({
   }, [section]);
 
   const showSettings = section === "settings" && allowed && !!data && !!current;
-  const settingsTitle = (
-    <div className="flex min-w-0 flex-1 items-center gap-2 lg:px-2.5">
-      <Button
-        ref={mobileMenuRef}
-        variant="ghost"
-        size="icon"
-        data-viewport-only="mobile"
-        onClick={() => setMobileOpen(true)}
-        aria-label={t("header.openNavAria")}
-        className="size-11 lg:hidden"
-      >
-        <Menu className="size-4" />
-      </Button>
-      {sidebarHidden && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          data-viewport-only="desktop"
-          data-sidebar-trigger="expand"
-          onClick={() => toggleSidebar(() => setCollapsed(false), "collapse")}
-          aria-label={t("header.expandSidebar")}
-          className="max-lg:hidden"
-        >
-          <PanelLeftOpen className="size-4" />
-        </Button>
-      )}
-      <h1 className="text-xl leading-tight font-semibold tracking-tight text-foreground">
-        {t("admin.settings")}
-      </h1>
-    </div>
-  );
   const backLink = (
     <Button
       asChild
       variant="ghost"
       size="sm"
-      className={showSettings ? "h-11 px-2 lg:mt-1 lg:h-7" : "h-9 text-[13px] max-md:size-11 max-md:p-0"}
+      className="h-9 text-[13px] max-md:size-11 max-md:p-0"
     >
       <a
         href="/"
@@ -683,21 +650,18 @@ export default function AdminPage({
         }}
       >
         <ArrowLeft className="size-3.5" />
-        <span className={showSettings ? undefined : "hidden md:inline"}>{t("admin.back")}</span>
+        <span className="hidden md:inline">{t("admin.back")}</span>
       </a>
     </Button>
   );
   const actions = (
-    <div className={cn(
-      "ml-auto flex shrink-0 items-center md:gap-2",
-      showSettings ? "gap-1 md:row-span-2" : "gap-0.5 max-md:-mr-2",
-    )}>
+    <div className="ml-auto flex shrink-0 items-center gap-0.5 max-md:-mr-2 md:gap-2">
       <Dialog open={appearanceOpen} onOpenChange={setAppearanceOpen}>
         <DialogTrigger asChild>
           <Button
             variant="ghost"
             size="icon"
-            className={cn("max-md:size-11", !showSettings && "md:size-9")}
+            className="max-md:size-11 md:size-9"
             aria-label={t("settings.nav.appearance")}
             title={t("settings.nav.appearance")}
           >
@@ -727,13 +691,13 @@ export default function AdminPage({
         disabled={busy}
         title={t("common.refresh")}
         aria-label={t("common.refresh")}
-        className={cn("max-md:size-11 max-md:p-0", !showSettings && "h-9 text-[13px]")}
+        className="h-9 text-[13px] max-md:size-11 max-md:p-0"
         onClick={() => guardAction(triggerManualReload)}
       >
         <RefreshCw className={busy ? "size-4 motion-safe:animate-spin" : "size-4"} />
         <span className="hidden md:inline">{t("common.refresh")}</span>
       </Button>
-      {!showSettings && backLink}
+      {backLink}
     </div>
   );
 
@@ -813,24 +777,22 @@ export default function AdminPage({
           </div>
         )}
 
-        {!showSettings && (
-          <AppHeader
-            title={t(`admin.${section}`)}
-            count={count}
-            description={
-              <>
-                {current?.role === "auditor" && `${t("admin.readOnly")} · `}
-                {t(`admin.${section}Description`)}
-              </>
-            }
-            showMobileDescription={current?.role === "auditor"}
-            sidebarCollapsedDesktop={sidebarHidden}
-            mobileMenuTriggerRef={mobileMenuRef}
-            onExpandDesktopSidebar={() => setCollapsed(false)}
-            onOpenMobileSidebar={() => setMobileOpen(true)}
-            actions={actions}
-          />
-        )}
+        <AppHeader
+          title={t(`admin.${section}`)}
+          count={count}
+          description={
+            <>
+              {current?.role === "auditor" && `${t("admin.readOnly")} · `}
+              {t(`admin.${section}Description`)}
+            </>
+          }
+          showMobileDescription={current?.role === "auditor"}
+          sidebarCollapsedDesktop={sidebarHidden}
+          mobileMenuTriggerRef={mobileMenuRef}
+          onExpandDesktopSidebar={() => setCollapsed(false)}
+          onOpenMobileSidebar={() => setMobileOpen(true)}
+          actions={actions}
+        />
 
         <div
           ref={scrollRef}
@@ -843,13 +805,6 @@ export default function AdminPage({
             "mx-auto w-full",
             section === "diagnostics" ? "max-w-4xl" : section === "updates" ? "max-w-3xl" : "max-w-6xl",
           )}>
-            {showSettings && (
-              <header className={settingsHeadingClass}>
-                {settingsTitle}
-                {backLink}
-              </header>
-            )}
-
             {denied ? (
               <AdminDeniedCard onExitAdmin={exitAdmin} />
             ) : error && !data ? (
@@ -933,7 +888,6 @@ export default function AdminPage({
                 )}
                 {section === "settings" && (
                   <AdminSettings
-                    actions={actions}
                     resetVersion={revision + settingsResetVersion}
                     onDirty={handleSetDirty}
                     scrollToAnchor={settingsAnchor}

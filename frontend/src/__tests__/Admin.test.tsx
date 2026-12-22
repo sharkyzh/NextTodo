@@ -944,7 +944,13 @@ describe("site administration", () => {
     expect(registration).toHaveAttribute("aria-current", "location");
     const pane = within(screen.getByRole("region", { name: "注册策略" }));
     expect(pane.getByRole("heading", { name: "注册策略" })).toBeVisible();
-    expect(pane.getByRole("button", { name: "刷新" })).toBeEnabled();
+    const header = screen.getByRole("heading", { level: 1, name: "系统设置" }).closest("header");
+    expect(header).toContainElement(screen.getByText("配置注册规则、资源限额与系统公告。"));
+    expect(header).toContainElement(screen.getByRole("button", { name: "外观与语言" }));
+    const refresh = screen.getByRole("button", { name: "刷新" });
+    expect(header).toContainElement(refresh);
+    expect(refresh).toBeEnabled();
+    expect(header).toContainElement(screen.getByRole("link", { name: "返回工作区" }));
 
     const review = pane.getByRole("switch", { name: "审核新用户注册" });
     await user.click(review);

@@ -260,7 +260,11 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     );
 
     const shortcutsMain = within(screen.getByRole("main", { name: "设置" }));
-    expect(shortcutsMain.getByRole("heading", { name: "设置" })).toHaveFocus();
+    const heading = shortcutsMain.getByRole("heading", { level: 1, name: "设置" });
+    expect(heading).toHaveFocus();
+    const header = heading.closest("header");
+    expect(header).toContainElement(shortcutsMain.getByText("管理个人资料、外观、通知和工作区偏好。"));
+    expect(header).toContainElement(shortcutsMain.getByRole("button", { name: "返回任务" }));
     expect(
       shortcutsMain.getByRole("heading", { name: "键盘快捷键" }),
     ).toBeInTheDocument();

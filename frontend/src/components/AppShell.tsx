@@ -265,7 +265,7 @@ export function SidebarToggle({ isDesktop, onToggleCollapseDesktop, onCloseMobil
 export function AppHeader({
   title, description, count, projectColor, isCalendar, showMobileDescription, withFilters,
   sidebarCollapsedDesktop, onExpandDesktopSidebar, onOpenMobileSidebar,
-  mobileMenuTriggerRef, expandSidebarTriggerRef, actions, children,
+  mobileMenuTriggerRef, expandSidebarTriggerRef, headingRef, actions, children,
 }: {
   title: string;
   description: ReactNode;
@@ -279,6 +279,7 @@ export function AppHeader({
   onOpenMobileSidebar: () => void;
   mobileMenuTriggerRef?: Ref<HTMLButtonElement>;
   expandSidebarTriggerRef?: Ref<HTMLButtonElement>;
+  headingRef?: Ref<HTMLHeadingElement>;
   actions: ReactNode;
   children?: ReactNode;
 }) {
@@ -329,7 +330,12 @@ export function AppHeader({
 
           <div className="min-w-0">
             <div className={cn("flex items-center gap-x-2 gap-y-0.5", withFilters && "flex-wrap")}>
-              <h1 title={title} className="truncate text-[19px] font-bold tracking-tight text-foreground max-[380px]:text-[17px] md:text-[22px] md:leading-7">
+              <h1
+                ref={headingRef}
+                tabIndex={headingRef ? -1 : undefined}
+                title={title}
+                className="truncate text-[19px] font-bold tracking-tight text-foreground focus:outline-none max-[380px]:text-[17px] md:text-[22px] md:leading-7"
+              >
                 {projectColor && (
                   <span className="mr-2 inline-block size-3 rounded-full align-middle" style={{ backgroundColor: projectColor }} />
                 )}

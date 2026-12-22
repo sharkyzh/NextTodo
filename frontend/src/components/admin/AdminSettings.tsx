@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { AdminSmtp, SiteSettings } from "@contracts/api";
 import { AlertTriangle, Eye, EyeOff, Globe, HardDrive, Info, LockKeyhole, Mail, Megaphone, ShieldAlert, Ticket, UserPlus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -257,12 +257,10 @@ function getChanges(draft: SettingsDraft, base: SiteSettings) {
 }
 
 export function AdminSettings({
-  actions,
   resetVersion = 0,
   onDirty,
   scrollToAnchor,
 }: {
-  actions: ReactNode;
   resetVersion?: number;
   onDirty: (changed: boolean) => void;
   scrollToAnchor?: { id: string; seq: number };
@@ -604,7 +602,7 @@ export function AdminSettings({
 
       <SettingsPane section={current.id} label={t(`admin.settingsNav.${current.id}`)}>
         <div className="space-y-5">
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1">
+          <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground">
                 {current.id === "maintenance" && (
@@ -622,8 +620,7 @@ export function AdminSettings({
                 </span>
               )}
             </div>
-            {actions}
-            <p className="text-xs text-muted-foreground max-md:col-span-2">
+            <p className="text-xs text-muted-foreground">
               {t(`admin.settingsIntro.${current.id}`)}
             </p>
           </div>

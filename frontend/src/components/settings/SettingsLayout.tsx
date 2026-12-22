@@ -1,11 +1,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export const settingsGridClass = "mx-auto grid min-h-0 w-full max-w-[68rem] flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-4 px-4 pt-3 sm:px-6 md:grid-cols-[12rem_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)] md:gap-x-6 md:pt-6 lg:gap-y-2.5";
+export const settingsGridClass = "mx-auto grid min-h-0 w-full max-w-[68rem] flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-4 px-4 pt-3 sm:px-6 md:grid-cols-[12rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-x-6 md:pt-5";
 
-export const settingsHeadingClass = "flex min-w-0 items-center gap-2 md:col-span-2 lg:col-span-1 lg:block";
-
-export const settingsNavClass = "flex min-h-0 min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-border bg-background/80 p-1 shadow-[var(--shadow-sm)] backdrop-blur-md [scrollbar-width:thin] md:col-start-1 md:row-start-2 md:max-h-full md:flex-col md:items-stretch md:self-start md:overflow-x-hidden md:overflow-y-auto md:p-3";
+export const settingsNavClass = "flex min-h-0 min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-border bg-background/80 p-1 shadow-[var(--shadow-sm)] backdrop-blur-md [scrollbar-width:thin] md:col-start-1 md:max-h-full md:flex-col md:items-stretch md:self-start md:overflow-x-hidden md:overflow-y-auto md:p-3";
 
 export function settingsNavItemClass(isActive: boolean) {
   return cn(
@@ -41,7 +39,7 @@ export function SettingsPane({ section, label, children }: {
           delete currentTarget.dataset.scrolling;
         }, 800);
       }}
-      className="-mx-1 min-h-0 min-w-0 overflow-y-auto px-1 pb-8 [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50 *:max-w-[50rem] md:col-start-2 md:row-start-2 lg:row-start-1 lg:row-end-3"
+      className="-mx-1 min-h-0 min-w-0 overflow-y-auto px-1 pb-8 [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring/50 *:max-w-[50rem] md:col-start-2"
     >
       {children}
     </section>

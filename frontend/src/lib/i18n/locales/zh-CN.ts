@@ -986,6 +986,7 @@ export const zhCN = {
 
   // SettingsPage
   "settings.title": "设置",
+  "settings.description": "管理个人资料、外观、通知和工作区偏好。",
   "settings.backToTasks": "返回任务",
   "settings.navAria": "设置导航",
   "settings.group.account": "账号与偏好",

@@ -1000,6 +1000,7 @@ export const en: TranslationDictionary = {
 
   // SettingsPage
   "settings.title": "Settings",
+  "settings.description": "Manage your profile, appearance, notifications, and workspace preferences.",
   "settings.backToTasks": "Back to tasks",
   "settings.navAria": "Settings navigation",
   "settings.group.account": "Account",

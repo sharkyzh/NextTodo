@@ -22,18 +22,16 @@ import {
   Building2,
   Info,
   Keyboard,
-  Menu,
   Palette,
-  PanelLeftOpen,
   SlidersHorizontal,
   User,
 } from "lucide-react";
 import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 import { Button } from "@/components/ui/button";
-import { toggleSidebar } from "@/components/AppShell";
+import { AppHeader } from "@/components/AppShell";
 import { useI18n } from "@/lib/i18n";
 import { SettingsCard } from "./SettingsCard";
-import { SettingsPane, settingsGridClass, settingsHeadingClass, settingsNavClass, settingsNavItemClass } from "./SettingsLayout";
+import { SettingsPane, settingsGridClass, settingsNavClass, settingsNavItemClass } from "./SettingsLayout";
 import {
   readStoredDefaultView,
   readStoredDefaultViewOrNull,
@@ -280,58 +278,35 @@ export function SettingsPage({
 
   return (
     <main
-      aria-labelledby="settings-heading"
+      aria-label={t("settings.title")}
       data-glass-canvas="root"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <div className={settingsGridClass}>
-        <div className={settingsHeadingClass}>
-          <div className="flex min-w-0 flex-1 items-center gap-2 lg:px-2.5">
-            <Button
-              ref={mobileMenuTriggerRef}
-              variant="ghost"
-              size="icon"
-              data-viewport-only="mobile"
-              onClick={onOpenMobileSidebar}
-              aria-label={t("header.openNavAria")}
-              className="size-11 lg:hidden"
-            >
-              <Menu className="h-4 w-4" />
-            </Button>
-            {sidebarCollapsedDesktop && (
-              <Button
-                ref={expandSidebarTriggerRef}
-                variant="ghost"
-                size="icon-sm"
-                data-viewport-only="desktop"
-                data-sidebar-trigger="expand"
-                onClick={() => toggleSidebar(onExpandDesktopSidebar, "collapse")}
-                aria-label={t("header.expandSidebar")}
-                className="max-lg:hidden"
-              >
-                <PanelLeftOpen className="h-4 w-4" />
-              </Button>
-            )}
-            <h1
-              id="settings-heading"
-              ref={headingRef}
-              tabIndex={-1}
-              className="text-xl leading-tight font-semibold tracking-tight text-foreground focus:outline-none"
-            >
-              {t("settings.title")}
-            </h1>
-          </div>
+      <AppHeader
+        title={t("settings.title")}
+        description={t("settings.description")}
+        headingRef={headingRef}
+        sidebarCollapsedDesktop={sidebarCollapsedDesktop}
+        onExpandDesktopSidebar={onExpandDesktopSidebar}
+        onOpenMobileSidebar={onOpenMobileSidebar}
+        mobileMenuTriggerRef={mobileMenuTriggerRef}
+        expandSidebarTriggerRef={expandSidebarTriggerRef}
+        actions={
           <Button
             variant="ghost"
             size="sm"
             onClick={onBack}
-            className="h-11 px-2 lg:mt-1 lg:h-7"
+            aria-label={t("settings.backToTasks")}
+            title={t("settings.backToTasks")}
+            className="h-9 text-[13px] max-md:size-11 max-md:p-0"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {t("settings.backToTasks")}
+            <ArrowLeft className="size-3.5" />
+            <span className="hidden md:inline">{t("settings.backToTasks")}</span>
           </Button>
-        </div>
+        }
+      />
 
+      <div className={settingsGridClass}>
         <nav
           aria-label={t("settings.navAria")}
           data-glass-surface="settings-nav"
