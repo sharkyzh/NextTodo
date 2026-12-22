@@ -168,7 +168,7 @@ NextTodo 采用「明暗模式 × 配色方案 × 液态玻璃开关」三正交
 - **输入框与文本域**：使用 `Input`（`h-9`）、`Textarea`（`min-h-16`）与 `Label`（`text-xs font-medium text-text-secondary`），后台搜索框复用 `SearchField`（含搜索图标与一键清空按钮）。
 - **下拉选择器**：
   - 默认使用 Radix `Select`（[select.tsx](../frontend/src/components/ui/select.tsx)）。位于筛选工具栏且已选中非默认项时，必须给 `SelectTrigger` 标注 `data-filter-active` 以呈现统一的品牌选中外观。
-  - 仅在需保留浏览器原生选择体验的紧凑场景（如批量操作、保存视图、讨论排序）使用 `<select className="native-select">`。
+  - 仅在需保留浏览器原生选择体验的紧凑场景（如保存视图、讨论排序）使用 `<select className="native-select">`。
 - **复选框与开关**：
   - 即时开关型布尔选项使用 `Switch`（[switch.tsx](../frontend/src/components/ui/switch.tsx)）。
   - 任务完成状态使用圆形 `TaskCheckMark`（[TaskCardParts.tsx](../frontend/src/components/tasks/TaskCardParts.tsx)）；多选列表复选框复用 [index.css](../frontend/src/index.css) 的自定义原生 `input[type="checkbox"]` 样式。

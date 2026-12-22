@@ -5,6 +5,7 @@ import type { ProjectDto, TaskDto, WorkspaceMemberDto } from "@contracts/api";
 import { QuickAddBar } from "@/components/tasks/QuickAddBar";
 import { KanbanBoardView } from "@/components/tasks/KanbanBoardView";
 import { BulkPanel } from "@/components/tasks/BulkPanel";
+import { WorkspaceTools } from "@/components/tasks/WorkspaceTools";
 import { TaskCalendarView } from "@/components/tasks/TaskCalendarView";
 import { api } from "@/api/endpoints";
 import { movePlan, planSegments } from "@/components/tasks/PlanningTimeline";
@@ -128,6 +129,35 @@ describe("Planning timeline", () => {
 });
 
 describe("Bulk actions", () => {
+  it("focuses the title on open, tabs to the action selector and restores focus on Escape", async () => {
+    const user = userEvent.setup();
+    render(<WorkspaceTools workspaceId="w" userId={member.userId} members={[member]} projects={[project]}
+      tags={[]} tasks={[task]} onApply={vi.fn()} onSelect={vi.fn()} onChanged={vi.fn()} />);
+    const opener = screen.getByRole("button", { name: "批量操作" });
+    await user.click(opener);
+    expect(screen.getByRole("heading", { name: "批量操作" })).toHaveFocus();
+    await user.tab();
+    const action = screen.getByRole("combobox", { name: "批量操作类型" });
+    expect(action).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("option", { name: "指派负责人" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(action).toHaveFocus());
+    await user.tab();
+    const target = screen.getByRole("combobox", { name: "指派负责人" });
+    expect(target).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.click(await screen.findByRole("option", { name: member.displayName }));
+    await waitFor(() => expect(target).toHaveFocus());
+    expect(target).toHaveTextContent(member.displayName);
+    await user.click(action);
+    await user.click(await screen.findByRole("option", { name: "移动到项目" }));
+    expect(screen.getByRole("combobox", { name: "移动到项目" })).toHaveTextContent("请选择");
+    await waitFor(() => expect(action).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   it("preserves other tags, reports partial failures and retries only the failed task", async () => {
     const user = userEvent.setup();
     const tag = { id: "a", name: "前端", workspaceId: "w", color: "#ff0000", createdAt: now.toISOString() };
@@ -138,8 +168,10 @@ describe("Bulk actions", () => {
     render(<BulkPanel workspaceId="w" members={[member]} projects={[project]} tags={[tag]}
       tasks={[task, { ...task, id: "other", title: "讨论", tags: [{ ...tag, id: "b" }] }]}
       onChanged={changed} onBusyChange={busy} />);
-    await user.selectOptions(screen.getByLabelText("批量操作类型"), "addTag");
-    await user.selectOptions(screen.getByLabelText("添加标签"), tag.id);
+    await user.click(screen.getByRole("combobox", { name: "批量操作类型" }));
+    await user.click(await screen.findByRole("option", { name: "添加标签" }));
+    await user.click(screen.getByRole("combobox", { name: "添加标签" }));
+    await user.click(await screen.findByRole("option", { name: tag.name }));
     await user.click(screen.getByLabelText(/全选/));
     await user.click(screen.getByRole("button", { name: "应用操作 (2)" }));
     expect(update.mock.calls).toEqual([
@@ -161,11 +193,13 @@ describe("Bulk actions", () => {
     const remove = vi.spyOn(api.tasks, "delete").mockResolvedValue();
     render(<BulkPanel workspaceId="w" members={[]} projects={[]} tags={[]} onChanged={vi.fn()}
       tasks={[task, { ...task, title: "发布", id: "done", status: "done" }, { ...task, id: "external", workspaceId: "x" }]} />);
-    await user.selectOptions(screen.getByLabelText("批量操作类型"), "archive");
+    await user.click(screen.getByRole("combobox", { name: "批量操作类型" }));
+    await user.click(await screen.findByRole("option", { name: "归档已完成任务" }));
     await user.click(screen.getByLabelText(/全选/));
     await user.click(screen.getByRole("button", { name: "应用操作 (1)" }));
     expect(archive).toHaveBeenCalledExactlyOnceWith("w", "done");
-    await user.selectOptions(screen.getByLabelText("批量操作类型"), "trash");
+    await user.click(screen.getByRole("combobox", { name: "批量操作类型" }));
+    await user.click(await screen.findByRole("option", { name: "移入回收站" }));
     await user.click(screen.getByLabelText(/全选/));
     expect(screen.getByRole("button", { name: "应用操作 (2)" })).toBeDisabled();
     await user.click(screen.getByLabelText(/确认将所选/));

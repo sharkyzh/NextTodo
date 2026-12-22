@@ -4,10 +4,12 @@ import { api } from "@/api/endpoints";
 import { getErrorMessage } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { DateTimePicker } from "@/components/ui/date-picker";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useI18n } from "@/lib/i18n";
 import { getPriorityOptions, getStatusMeta } from "@/lib/taskMeta";
 
-type Action = "assignee" | "priority" | "project" | "deadline" | "clearDeadline" | "addTag" | "removeTag" | "complete" | "archive" | "trash";
+const actions = ["assignee", "priority", "project", "deadline", "clearDeadline", "addTag", "removeTag", "complete", "archive", "trash"] as const;
+type Action = typeof actions[number];
 
 interface BulkPanelProps {
   workspaceId: string;
@@ -30,18 +32,10 @@ export function BulkPanel({ workspaceId, tasks, projects, members, tags, onChang
   const [progress, setProgress] = useState<number | null>(null);
   const [errors, setErrors] = useState(new Map<string, string>());
   const [summary, setSummary] = useState("");
-  const labels: Record<Action, string> = zh ? {
-    assignee: "指派负责人", priority: "设置优先级", project: "移动到项目", deadline: "修改截止时间",
-    clearDeadline: "清除截止时间", addTag: "添加标签", removeTag: "移除标签", complete: "标为已完成",
-    archive: "归档已完成任务", trash: "移入回收站",
-  } : {
-    assignee: "Assign to", priority: "Set priority", project: "Move to project", deadline: "Change deadline",
-    clearDeadline: "Clear deadline", addTag: "Add tag", removeTag: "Remove tag", complete: "Mark complete",
-    archive: "Archive completed tasks", trash: "Move to trash",
-  };
+  const actionLabel = t(`bulk.${action}`);
   const options = {
     assignee: [{ id: "none", name: t("header.unassigned") }, ...members.map(member => ({ id: member.userId, name: member.displayName }))],
-    project: [{ id: "none", name: zh ? "收件箱" : "Inbox" }, ...projects.filter(project => !project.isArchived)],
+    project: [{ id: "none", name: t("bulk.inbox") }, ...projects.filter(project => !project.isArchived)],
     priority: getPriorityOptions(locale).map(p => ({ id: p.value, name: p.label })),
     addTag: tags,
     removeTag: tags,
@@ -105,24 +99,36 @@ export function BulkPanel({ workspaceId, tasks, projects, members, tags, onChang
   return (
     <fieldset disabled={progress !== null} className="min-w-0 space-y-3 text-sm">
       <div className="flex flex-wrap gap-2">
-        <select className="native-select" aria-label={zh ? "批量操作类型" : "Bulk action"} value={action} onChange={event => {
-          setAction(event.target.value as Action);
+        <Select value={action} disabled={progress !== null} onValueChange={key => {
+          const next = actions.find(item => item === key);
+          if (!next) return;
+          setAction(next);
           setValue("");
           setConfirmTrash(false);
           setErrors(new Map());
           setSummary("");
           setSelected(new Set(targets.map(task => task.id)));
         }}>
-          {Object.entries(labels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
+          <SelectTrigger aria-label={t("bulk.actionType")} className="h-9 max-w-full max-lg:min-h-11 pointer-coarse:min-h-11">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {actions.map(key => <SelectItem key={key} value={key}>{t(`bulk.${key}`)}</SelectItem>)}
+          </SelectContent>
+        </Select>
         {options && (
-          <select className="native-select flex-1" aria-label={labels[action]} value={value} onChange={event => setValue(event.target.value)}>
-            <option value="" disabled>{zh ? "请选择" : "Choose…"}</option>
-            {options.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          <Select value={value} onValueChange={setValue} disabled={progress !== null || !options.length}>
+            <SelectTrigger aria-label={actionLabel}
+              className="h-9 min-w-0 flex-[1_1_9rem] max-lg:min-h-11 pointer-coarse:min-h-11 [&_[data-slot=select-value]]:truncate">
+              <SelectValue placeholder={options.length ? t("bulk.choose") : t("sidebar.noTags")} />
+            </SelectTrigger>
+            <SelectContent className="max-w-[var(--radix-select-content-available-width)]">
+              {options.map(item => <SelectItem key={item.id} value={item.id} className="[overflow-wrap:anywhere]">{item.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
         )}
         {action === "deadline" && (
-          <DateTimePicker ariaLabel={labels.deadline} value={value || null} onCommit={date => setValue(date ?? "")}
+          <DateTimePicker ariaLabel={actionLabel} value={value || null} onCommit={date => setValue(date ?? "")}
             placeholder={zh ? "选择截止时间" : "Select deadline"} disabled={progress !== null} />
         )}
       </div>

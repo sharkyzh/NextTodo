@@ -25,8 +25,8 @@
 
 桌面页头主按钮和筛选控件高 36px，紧凑操作可用 32px。小屏筛选控件和主要操作使用 44px 触控区域。优先复用公共按钮和下拉选择器。
 
-- [高级筛选](../frontend/src/components/tasks/WorkspaceTools.tsx)的组合方式使用[公共选择器](../frontend/src/components/ui/select.tsx)。弹窗打开时聚焦标题，按 Tab 进入选择器。
-- [基础样式](../frontend/src/index.css) 的 `.native-select` 用于[批量操作](../frontend/src/components/tasks/BulkPanel.tsx)、[保存视图](../frontend/src/components/tasks/SavedTaskViewDialog.tsx)和[讨论](../frontend/src/components/tasks/TaskDiscussion.tsx)，保留浏览器原生选择交互。
+- [高级筛选](../frontend/src/components/tasks/WorkspaceTools.tsx)的组合方式、[批量操作](../frontend/src/components/tasks/BulkPanel.tsx)的操作类型和目标均使用[公共选择器](../frontend/src/components/ui/select.tsx)。弹窗打开时聚焦标题，按 Tab 进入选择器。
+- [基础样式](../frontend/src/index.css) 的 `.native-select` 用于[保存视图](../frontend/src/components/tasks/SavedTaskViewDialog.tsx)和[讨论](../frontend/src/components/tasks/TaskDiscussion.tsx)，保留浏览器原生选择交互。
 - [任务列表](../frontend/src/components/tasks/TaskListView.tsx)与[后台表格](../frontend/src/components/admin/AdminControls.tsx)共用 `.list-empty` 和 `.list-empty-icon`。空状态说明当前结果，筛选无匹配时提供重置入口。
 - [液态玻璃](../frontend/src/styles/liquid-glass.css) 用 `filter-toolbar` 标记共享工具栏。选中项需要可辨的文字、边框和背景，键盘焦点需清晰可见。
 

@@ -103,7 +103,7 @@ export function WorkspaceTools(props: WorkspaceToolsProps) {
   const [panel, setPanel] = useState<typeof panels[number][0] | null>(null);
   const [busy, setBusy] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
-  const rulesOpener = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLButtonElement>(null);
   function select(task: TaskDto) {
     setPanel(null);
     props.onSelect(task);
@@ -122,7 +122,7 @@ export function WorkspaceTools(props: WorkspaceToolsProps) {
               : "text-text-secondary hover:text-foreground",
           )}
           onClick={event => {
-            rulesOpener.current = key === "rules" ? event.currentTarget : null;
+            openerRef.current = key === "rules" || key === "bulk" ? event.currentTarget : null;
             setPanel(key);
           }}>
           <Icon className="size-3.5" aria-hidden="true" />
@@ -134,14 +134,14 @@ export function WorkspaceTools(props: WorkspaceToolsProps) {
     <Dialog open={panel !== null} onOpenChange={open => { if (!open && !busy) setPanel(null); }}>
       <DialogContent aria-describedby={undefined} className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl"
         onOpenAutoFocus={event => {
-          if (panel !== "rules") return;
+          if (!openerRef.current) return;
           event.preventDefault();
           titleRef.current?.focus({ preventScroll: true });
         }}
         onCloseAutoFocus={event => {
-          if (!rulesOpener.current) return;
+          if (!openerRef.current) return;
           event.preventDefault();
-          rulesOpener.current.focus({ preventScroll: true });
+          openerRef.current.focus({ preventScroll: true });
         }}>
         <DialogTitle ref={titleRef} tabIndex={-1} className="outline-none">
           {panels.find(([key]) => key === panel)?.[2]}
