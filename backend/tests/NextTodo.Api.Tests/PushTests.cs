@@ -439,6 +439,28 @@ public sealed class PushTests
     }
 
     [Fact]
+    public async Task UpgradeFromEleven_LeavesDeletionOffAndPreservesItOnLegacyEdits()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var account = await client.RegisterAsync("v11@push.test", Guid.NewGuid().ToString("N"), "User");
+        var wid = account.Workspaces[0].Id;
+        var path = $"/api/workspaces/{wid}/push/personal";
+        var channel = await SeedLegacyAsync(factory.Services, wid, account.User.Id, Personal());
+        (await client.PutJsonAsync(path, channel with { StatusChange = true })).EnsureSuccessStatusCode();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE PushChannels DROP COLUMN Deletion; PRAGMA user_version=11;");
+        await DatabaseInitializer.InitializeAsync(factory.Services, db.Database.GetConnectionString()!, false);
+        var saved = Assert.Single(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await client.GetAsync(path)));
+        Assert.False(saved.Deletion);
+        Assert.True(saved.StatusChange);
+        (await client.PutJsonAsync(path, channel with { Deletion = true })).EnsureSuccessStatusCode();
+        var edited = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(path, channel with { Reminder = false }));
+        Assert.True(edited.Deletion && edited.StatusChange);
+    }
+
+    [Fact]
     public async Task UpgradeFromNine_PreservesCreationAndPendingDeliveryWithStatusChangeOff()
     {
         var http = new Stub();
@@ -500,7 +522,7 @@ public sealed class PushTests
         Assert.True(await db.Users.AnyAsync(u => u.Id == auth.User.Id));
         Assert.Empty(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(
             await client.GetAsync($"/api/workspaces/{auth.Workspaces[0].Id}/push/personal")));
-        Assert.Equal(11L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
+        Assert.Equal(12L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
     }
 
     [Fact]
@@ -886,6 +908,94 @@ public sealed class PushTests
         var logs = await TestApiClient.ReadJsonAsync<PushLogDto[]>(await owner.GetAsync(personal + "/history"));
         Assert.Single(logs, d => d.Kind == "creation" && d.State == "sent");
         Assert.Single(logs, d => d.Kind == "creation" && d.State == "skipped");
+    }
+
+    [Fact]
+    public async Task Deletion_NotifiesCreatorAndAssigneeOnceAndRespectsTeamProject()
+    {
+        var http = new Stub();
+        await using var factory = new TestWebApplicationFactory();
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var owner = new TestApiClient(app.CreateClient());
+        var member = new TestApiClient(app.CreateClient());
+        var account = await owner.RegisterAsync("delete@push.test", Guid.NewGuid().ToString("N"), "Owner");
+        var ws = account.Workspaces[0];
+        var user = (await member.RegisterAsync("assignee@push.test", Guid.NewGuid().ToString("N"), "Member")).User;
+        (await member.PostJsonAsync("/api/workspaces/join", new { inviteCode = ws.InviteCode })).EnsureSuccessStatusCode();
+        (await member.PatchJsonAsync("/api/auth/me/preferences", new { locale = "en" })).EnsureSuccessStatusCode();
+        var path = $"/api/workspaces/{ws.Id}";
+        var personal = path + "/push/personal";
+        var request = Personal() with { Assignment = false, Mode = "brief" };
+        var first = await SeedLegacyAsync(app.Services, ws.Id, account.User.Id, request);
+        var second = await SeedLegacyAsync(app.Services, ws.Id, user.Id, request);
+        (await owner.PutJsonAsync(personal, first with { Deletion = true })).EnsureSuccessStatusCode();
+        (await member.PutJsonAsync(personal, second with { Deletion = true })).EnsureSuccessStatusCode();
+        var project = await TestApiClient.ReadJsonAsync<ProjectDto>(await owner.PostJsonAsync(
+            path + "/projects", new { name = "Selected", color = "#4F46E5" }));
+        (await owner.PutJsonAsync(path + "/push/team", Setup() with
+            { ProjectId = project.Id, Deletion = true, Assignment = false })).EnsureSuccessStatusCode();
+        var task = await TestApiClient.ReadJsonAsync<TaskDto>(await owner.PostJsonAsync(path + "/tasks",
+            new { title = "Shared", assigneeId = user.Id, projectId = project.Id }));
+        var url = $"{path}/tasks/{task.Id}";
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.DeleteAsync(url)).StatusCode);
+        Assert.Empty(await TestApiClient.ReadJsonAsync<PushLogDto[]>(await member.GetAsync(personal + "/history")));
+        (await owner.DeleteAsync(url)).EnsureSuccessStatusCode();
+        using var scope = app.Services.CreateScope();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<PushDispatcher>();
+        await dispatcher.DispatchAsync(default);
+        Assert.Equal(3, http.Requests.Count);
+        var messages = http.Requests.Where(r => r.Url.Host == "api.telegram.org").Select(r => r.Body.GetProperty("text").GetString());
+        Assert.Contains("🗑️ 删除任务 · NextTodo\n\nShared", messages);
+        Assert.Contains("🗑️ Task deleted · NextTodo\n\nShared", messages);
+        var group = Assert.Single(http.Requests, r => r.Url.Host == "qyapi.weixin.qq.com");
+        var text = group.Body.GetProperty("text").GetProperty("content").GetString();
+        Assert.Contains("删除任务", text);
+        Assert.DoesNotContain("Shared", text);
+
+        http.Requests.Clear();
+        var own = await TestApiClient.ReadJsonAsync<TaskDto>(await owner.PostJsonAsync(path + "/tasks",
+            new { title = "Inbox", assigneeId = account.User.Id }));
+        (await owner.DeleteAsync($"{path}/tasks/{own.Id}")).EnsureSuccessStatusCode();
+        await dispatcher.DispatchAsync(default);
+        Assert.Contains("Inbox", Assert.Single(http.Requests).Body.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task Deletion_SkipsRestoredAndUnsubscribedTasksWithoutRevivingOldPushes()
+    {
+        var http = new Stub();
+        await using var factory = new TestWebApplicationFactory();
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var client = new TestApiClient(app.CreateClient());
+        var account = await client.RegisterAsync("trash@push.test", Guid.NewGuid().ToString("N"), "User");
+        var wid = account.Workspaces[0].Id;
+        var path = $"/api/workspaces/{wid}";
+        var personal = path + "/push/personal";
+        var channel = await SeedLegacyAsync(app.Services, wid, account.User.Id, Personal());
+        var enabled = channel with { Deletion = true, Creation = true };
+        (await client.PutJsonAsync(personal, enabled)).EnsureSuccessStatusCode();
+        var task = await TestApiClient.ReadJsonAsync<TaskDto>(await client.PostJsonAsync(path + "/tasks", new { title = "Hidden" }));
+        var url = $"{path}/tasks/{task.Id}";
+        using var scope = app.Services.CreateScope();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<PushDispatcher>();
+        (await client.DeleteAsync(url)).EnsureSuccessStatusCode();
+        (await client.PostEmptyAsync(url + "/restore")).EnsureSuccessStatusCode();
+        await dispatcher.DispatchAsync(default);
+        Assert.Empty(http.Requests);
+
+        (await client.DeleteAsync(url)).EnsureSuccessStatusCode();
+        (await client.PutJsonAsync(personal, enabled with { Deletion = false })).EnsureSuccessStatusCode();
+        (await client.PutJsonAsync(personal, enabled)).EnsureSuccessStatusCode();
+        await dispatcher.DispatchAsync(default);
+        Assert.Empty(http.Requests);
+        (await client.PostEmptyAsync(url + "/restore")).EnsureSuccessStatusCode();
+        (await client.DeleteAsync(url)).EnsureSuccessStatusCode();
+        await dispatcher.DispatchAsync(default);
+        Assert.Equal("🗑️ 删除任务 · NextTodo\n\n任务已移入回收站。", Assert.Single(http.Requests).Body.GetProperty("text").GetString());
+        var logs = await TestApiClient.ReadJsonAsync<PushLogDto[]>(await client.GetAsync(personal + "/history"));
+        Assert.Single(logs, log => log.Kind == "creation" && log.State == "skipped");
+        Assert.Equal(2, logs.Count(log => log.Kind == "deletion" && log.State == "skipped"));
+        Assert.Single(logs, log => log.Kind == "deletion" && log.State == "sent");
     }
 
     [Fact]

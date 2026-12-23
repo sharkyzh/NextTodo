@@ -7,14 +7,14 @@ namespace NextTodo.Infrastructure.Persistence;
 
 public sealed record PushChannelDto(Guid Id, string Platform, string Name, string Mode, string TimeZone, Guid? ProjectId,
     bool Enabled, bool Reminder, bool Assignment, bool Mention, bool Comment, string Destination, bool Creation, bool StatusChange,
-    Guid[]? ProjectIds);
+    Guid[]? ProjectIds, bool Deletion);
 
 public sealed record PersonalPushOverview(List<PushChannelDto> Channels, string[] Platforms);
 
 public sealed record SavePushChannel(Guid? Id, string Platform, string Name, string Mode, string? TimeZone,
     Guid? ProjectId, bool Enabled, bool Reminder, bool Assignment, bool Mention, bool Comment,
     PushCredentials? Credentials, PushProof? Binding = null, bool? Creation = null, bool? StatusChange = null,
-    Guid[]? ProjectIds = null);
+    Guid[]? ProjectIds = null, bool? Deletion = null);
 
 public sealed record PushLogDto(string Platform, string Kind, DateTime CreatedAt, string State, int Attempts, string? Failure);
 
@@ -46,7 +46,7 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
         if (PushBindings.IsDirect(c))
             destination = apps.Any(a => a.Platform == c.Platform && PushBindings.Matches(c, a.Revision)) ? "direct" : "rebind";
         return new(c.Id, c.Platform, c.Name, c.Mode, clock.LocalTimeZone.Id, c.ProjectId,
-            c.Enabled, c.Reminder, c.Assignment, c.Mention, c.Comment, destination, c.Creation, c.StatusChange, c.SelectedProjects());
+            c.Enabled, c.Reminder, c.Assignment, c.Mention, c.Comment, destination, c.Creation, c.StatusChange, c.SelectedProjects(), c.Deletion);
     }
 
     public async Task<PersonalPushOverview> OverviewAsync(Guid wid, Guid user, CancellationToken ct)
@@ -121,6 +121,7 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
                 (cancelAll || d.Kind == "reminder" && !input.Reminder || d.Kind == "assignment" && !input.Assignment ||
                  d.Kind == "creation" && input.Creation == false ||
                  d.Kind == "statusChange" && input.StatusChange == false ||
+                 d.Kind == "deletion" && input.Deletion == false ||
                  d.Kind == "mention" && !input.Mention || d.Kind == "comment" && !input.Comment))
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.State, "skipped"), ct);
         }
@@ -139,6 +140,7 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
         channel.Reminder = input.Reminder;
         channel.Creation = input.Creation ?? channel.Creation;
         channel.StatusChange = input.StatusChange ?? channel.StatusChange;
+        channel.Deletion = input.Deletion ?? channel.Deletion;
         channel.Assignment = input.Assignment;
         channel.Mention = input.Mention;
         channel.Comment = input.Comment;

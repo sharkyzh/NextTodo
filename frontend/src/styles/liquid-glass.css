@@ -267,7 +267,8 @@
   border-radius: 12px;
 }
 
-:root[data-liquid-glass] [data-sidebar-nav] :is(nav button, [data-sidebar-nav-item]):not([aria-current]):hover {
+:root[data-liquid-glass] [data-sidebar-nav] nav button:not([aria-current]):hover,
+:root[data-liquid-glass] [data-sidebar-nav] :hover > [data-sidebar-nav-item="project"]:not([aria-current]) {
   background-color: color-mix(in srgb, var(--glass-selection, var(--accent)) 40%, transparent);
 }
 

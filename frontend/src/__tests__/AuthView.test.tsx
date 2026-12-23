@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   API_CSRF_HEADER,
@@ -12,6 +12,12 @@ import { I18nProvider } from "@/lib/i18n";
 import { THEME_PALETTE_STORAGE_KEY, ThemeProvider } from "@/lib/theme";
 import { AuthView } from "@/components/auth/AuthView";
 import { api } from "@/api/endpoints";
+import { ApiError } from "@/api/client";
+import App from "@/App";
+
+vi.mock("@/components/workspace/WorkspaceShell", () => ({
+  WorkspaceShell: ({ activeWorkspace }: { activeWorkspace: { name: string } }) => <h1>{activeWorkspace.name}</h1>,
+}));
 
 const MOCK_AUTH_RESPONSE: AuthResponse = {
   user: {
@@ -40,6 +46,105 @@ const MOCK_AUTH_RESPONSE: AuthResponse = {
     },
   ],
 };
+
+describe("Team invitation links", () => {
+  const preview = { name: "Design", canRegister: true, reviewRequired: false, memberWorkspaceId: null };
+  const team = { ...MOCK_AUTH_RESPONSE.workspaces[0], id: "w-design", name: preview.name, inviteCode: null, role: "member" as const };
+
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/#/invite/NEXTTEAM01");
+    vi.spyOn(api.auth, "me").mockRejectedValue(new Error("Signed out"));
+    vi.spyOn(api.auth, "config").mockResolvedValue({ registrationMode: "open" });
+    vi.spyOn(api.workspaces, "previewInvite").mockResolvedValue(preview);
+    vi.spyOn(api.workspaces, "join").mockResolvedValue(team);
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+    vi.restoreAllMocks();
+  });
+
+  it.each([false, true])("registers using the invitation without a second join, review=%s", async (reviewRequired) => {
+    const user = userEvent.setup();
+    vi.mocked(api.workspaces.previewInvite).mockResolvedValue({ ...preview, reviewRequired });
+    vi.mocked(api.auth.config).mockResolvedValue({ registrationMode: "open", reviewRequired: true });
+    const register = vi.spyOn(api.auth, "register").mockResolvedValue(
+      reviewRequired ? { pending: true } : { ...MOCK_AUTH_RESPONSE, workspaces: [team] },
+    );
+    render(<App />);
+    expect(await screen.findByText("邀请你加入「Design」")).toBeVisible();
+    expect(window.location.hash).toBe("");
+    expect(screen.queryByLabelText("团队邀请码")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("显示名称"), "New");
+    await user.type(screen.getByLabelText("用户名"), "new-user");
+    await user.type(screen.getByLabelText("邮箱"), "new@example.test");
+    await user.type(screen.getByLabelText("密码"), "fixture-only");
+    await user.click(screen.getByRole("button", { name: reviewRequired ? "提交注册申请" : "注册并加入团队" }));
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({ inviteCode: "NEXTTEAM01" }));
+    if (reviewRequired) {
+      expect(await screen.findByText(/注册申请已提交/)).toBeVisible();
+      expect(screen.queryByText("邀请你加入「Design」")).not.toBeInTheDocument();
+    } else {
+      expect(await screen.findByRole("heading", { name: "Design" })).toBeVisible();
+    }
+    expect(api.workspaces.join).not.toHaveBeenCalled();
+  });
+
+  it("keeps the invitation through login and waits for confirmation before switching teams", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.auth, "login").mockResolvedValue(MOCK_AUTH_RESPONSE);
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "返回登录" }));
+    await user.type(screen.getByLabelText("邮箱或用户名"), "alex");
+    await user.type(screen.getByLabelText("密码"), "fixture-only");
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    const join = await screen.findByRole("button", { name: "加入团队" });
+    expect(api.workspaces.join).not.toHaveBeenCalled();
+    await user.click(join);
+    expect(api.workspaces.join).toHaveBeenCalledWith({ inviteCode: "NEXTTEAM01" });
+    expect(await screen.findByRole("heading", { name: "Design" })).toBeVisible();
+  });
+
+  it("keeps login available when invited registration is disabled and allows declining the invite", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.workspaces.previewInvite).mockResolvedValue({ ...preview, canRegister: false });
+    vi.spyOn(api.auth, "login").mockResolvedValue(MOCK_AUTH_RESPONSE);
+    render(<App />);
+    expect(await screen.findByText(/此邀请暂不支持注册/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "注册账号" })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("邮箱或用户名"), "alex");
+    await user.type(screen.getByLabelText("密码"), "test-only");
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    await user.click(await screen.findByRole("button", { name: "取消" }));
+    expect(await screen.findByRole("heading", { name: "NextTodo Team" })).toBeVisible();
+    expect(api.workspaces.join).not.toHaveBeenCalled();
+  });
+
+  it("selects an existing membership without joining again", async () => {
+    vi.mocked(api.auth.me).mockResolvedValue({ ...MOCK_AUTH_RESPONSE, workspaces: [...MOCK_AUTH_RESPONSE.workspaces, team] });
+    vi.mocked(api.workspaces.previewInvite).mockResolvedValue({ ...preview, memberWorkspaceId: team.id });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Design" })).toBeVisible();
+    expect(api.workspaces.join).not.toHaveBeenCalled();
+  });
+
+  it("discards a late preview when another link replaces it and prevents invalid registration", async () => {
+    let resolveFirst!: (value: typeof preview) => void;
+    const first = new Promise<typeof preview>((resolve) => { resolveFirst = resolve; });
+    vi.mocked(api.workspaces.previewInvite).mockReturnValueOnce(first)
+      .mockRejectedValueOnce(new ApiError(404, "INVALID_INVITE_CODE", "Expired"));
+    render(<App />);
+    await waitFor(() => expect(api.workspaces.previewInvite).toHaveBeenCalledOnce());
+    act(() => {
+      window.history.pushState(null, "", "/#/invite/NEXTTEAM02");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("邀请链接无效");
+    await act(async () => resolveFirst(preview));
+    expect(screen.queryByText("邀请你加入「Design」")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("邮箱")).not.toBeInTheDocument();
+  });
+});
 
 describe("AuthView", () => {
   beforeEach(() => {

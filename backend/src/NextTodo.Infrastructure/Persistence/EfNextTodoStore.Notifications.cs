@@ -82,6 +82,14 @@ internal sealed partial class EfNextTodoStore
             new Dictionary<Guid, string> { [task.AssigneeId ?? task.CreatedByUserId] = "statusChange" },
             previousStatus, task.Status));
 
+    public void QueueTaskDeletedPush(TodoTask task, DateTime now)
+    {
+        var recipients = new Dictionary<Guid, string> { [task.CreatedByUserId] = "deletion" };
+        if (task.AssigneeId is Guid assignee) recipients[assignee] = "deletion";
+        _pushEvents.Add(new PushEvent(Guid.NewGuid(), task.WorkspaceId, task.Id, task.ProjectId, now,
+            "deletion", recipients));
+    }
+
     public void Add(Notification notification, Guid? projectId)
     {
         _db.Notifications.Add(notification);

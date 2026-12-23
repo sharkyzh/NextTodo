@@ -27,6 +27,7 @@ internal sealed class PushChannel
     public bool Reminder { get; set; }
     public bool Creation { get; set; }
     public bool StatusChange { get; set; }
+    public bool Deletion { get; set; }
     public bool Assignment { get; set; }
     public bool Mention { get; set; }
     public bool Comment { get; set; }
@@ -34,7 +35,7 @@ internal sealed class PushChannel
     public bool Subscribes(string kind) => Enabled && kind switch
     {
         "reminder" => Reminder, "creation" => Creation, "statusChange" => StatusChange,
-        "assignment" => Assignment,
+        "deletion" => Deletion, "assignment" => Assignment,
         "mention" => Mention, "comment" => Comment, _ => false
     };
 }
@@ -116,6 +117,7 @@ internal static class PushQueue
         channels.ToTable("PushChannels");
         channels.Property(c => c.Creation).HasDefaultValue(false);
         channels.Property(c => c.StatusChange).HasDefaultValue(false);
+        channels.Property(c => c.Deletion).HasDefaultValue(false);
         channels.HasOne<Workspace>().WithMany().HasForeignKey(c => c.WorkspaceId).OnDelete(DeleteBehavior.Cascade);
         channels.HasOne<WorkspaceMember>().WithMany().HasForeignKey(c => new { c.WorkspaceId, c.UserId }).OnDelete(DeleteBehavior.Cascade);
         channels.HasOne<Project>().WithMany().HasForeignKey(c => c.ProjectId).OnDelete(DeleteBehavior.Cascade);

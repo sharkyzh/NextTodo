@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { PushChannelDto, WorkspaceSummaryDto } from "@contracts/api";
 import { NotificationTabs } from "@/components/settings/sections/PushNotifications";
-import { TeamSettingsModal } from "@/components/modals/TeamSettingsModal";
+import { TeamPageFixture } from "@/test/TeamPageFixture";
 import { PushApps } from "@/components/admin/PushApps";
 import { I18nProvider } from "@/lib/i18n";
 import { ToastProvider } from "@/components/ui/ToastProvider";
@@ -14,7 +14,7 @@ const workspace: WorkspaceSummaryDto = {
 const channel: PushChannelDto = {
   destination: "manual",
   id: "first", name: "Chat", platform: "telegram", projectId: null, mode: "private", timeZone: "UTC",
-  enabled: true, reminder: true, creation: false, statusChange: false, assignment: false, comment: false, mention: false,
+  enabled: true, reminder: true, creation: false, statusChange: false, deletion: false, assignment: false, comment: false, mention: false,
 };
 function page(ws = workspace) {
   return (
@@ -30,12 +30,12 @@ function teamSettings(ws: WorkspaceSummaryDto) {
   return (
     <I18nProvider>
       <ToastProvider>
-        <TeamSettingsModal open initialTab="general" workspace={ws} members={[]}
+        <TeamPageFixture workspace={ws} members={[]}
           user={{ id: "user", email: "user@example.test", displayName: "User", avatarColor: "#123456",
             locale: "zh-CN", themeMode: "system", themePalette: "indigo", liquidGlassEnabled: false,
             taskDetailsPlacement: "center", taskDetailsWidth: "standard", listDensity: "comfortable",
             defaultView: "inbox", createdAt: ws.createdAt }}
-          onClose={vi.fn()} onWorkspaceUpdated={vi.fn()} onWorkspaceCreatedOrJoined={vi.fn()}
+          onWorkspaceUpdated={vi.fn()}
           onLeftWorkspace={vi.fn()} onMembersChanged={async () => {}} />
       </ToastProvider>
     </I18nProvider>
@@ -70,6 +70,7 @@ it("isolates member channels, keeps saved credentials out of edits and restores 
 it.each([
   ["creation", "任务创建"],
   ["statusChange", "任务状态变更"],
+  ["deletion", "删除任务"],
 ])("saves %s separately for personal and team channels", async (event, label) => {
   const user = userEvent.setup();
   const admin = { ...workspace, role: "admin" } satisfies WorkspaceSummaryDto;
@@ -87,10 +88,10 @@ it.each([
   await user.click(personal);
   await waitFor(() => expect(personal).toBeChecked());
   expect(String(fetch.mock.calls[1][0])).toContain("/push/personal");
-  const subscriptions = { creation: false, statusChange: false, reminder: true, assignment: false, [event]: true };
+  const subscriptions = { creation: false, statusChange: false, deletion: false, reminder: true, assignment: false, [event]: true };
   expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toMatchObject(subscriptions);
   view.rerender(teamSettings(admin));
-  await user.click(screen.getByRole("tab", { name: "团队推送" }));
+  await user.click(screen.getByRole("button", { name: "团队推送" }));
   const team = await screen.findByRole("checkbox", { name: `Telegram · ${label}` });
   expect(team).not.toBeChecked();
   await user.click(team);
@@ -126,18 +127,18 @@ it("keeps team credentials out of personal settings and hides group controls aft
   expect(screen.queryByRole("tab", { name: "团队推送" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "个人推送" }));
   expect(await screen.findByRole("button", { name: "绑定账号 Telegram" })).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "添加渠道" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^连接 / })).not.toBeInTheDocument();
   view.rerender(teamSettings(workspace));
-  expect(screen.queryByRole("tab", { name: "团队推送" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "团队推送" })).not.toBeInTheDocument();
   expect(fetch).toHaveBeenCalledTimes(1);
   view.rerender(teamSettings(admin));
-  await user.click(screen.getByRole("tab", { name: "团队推送" }));
-  await user.click(await screen.findByRole("button", { name: "添加渠道" }));
+  await user.click(screen.getByRole("button", { name: "团队推送" }));
+  await user.click(await screen.findByRole("button", { name: "连接 Telegram" }));
   expect(screen.getByLabelText(/Bot Token/, { selector: "input" })).toBeVisible();
   view.rerender(teamSettings(workspace));
   expect(screen.queryByLabelText(/Bot Token/)).not.toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "工作区", selected: true })).toBeVisible();
-  expect(screen.queryByRole("tab", { name: "团队推送" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "工作区设置", current: "page" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "团队推送" })).not.toBeInTheDocument();
 });
 
 it("tests only the saved application revision without submitting a draft secret", async () => {
@@ -164,12 +165,13 @@ it("resets credentials on platform change and sends a team project only to its w
     .mockResolvedValueOnce(Response.json({ items: [{ id: "p1", name: "Design brief" }] }))
     .mockResolvedValueOnce(Response.json({ ...channel, platform: "wecom", projectId: "p1" }));
   render(teamSettings({ ...workspace, role: "admin" }));
-  await user.click(screen.getByRole("tab", { name: "团队推送" }));
-  const add = await screen.findByRole("button", { name: "添加渠道" });
-  await user.click(add);
+  await user.click(screen.getByRole("button", { name: "团队推送" }));
+  const connect = await screen.findByRole("button", { name: "连接 Telegram" });
+  expect(screen.queryByRole("button", { name: "添加渠道" })).not.toBeInTheDocument();
+  await user.click(connect);
   await user.keyboard("{Escape}");
-  await waitFor(() => expect(add).toHaveFocus());
-  await user.click(add);
+  await waitFor(() => expect(connect).toHaveFocus());
+  await user.keyboard("{Enter}");
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByRole("heading", { name: "添加推送渠道" })).toHaveFocus();
   const token = dialog.getByLabelText(/Bot Token/, { selector: "input" });
@@ -223,7 +225,7 @@ it("searches and edits a team selection without widening an empty or manually co
     .mockResolvedValueOnce(Response.json({ items: projects }))
     .mockResolvedValueOnce(Response.json({ ...saved, projectIds: ["A", "B", "G"] }));
   render(teamSettings({ ...workspace, role: "admin" }));
-  await user.click(screen.getByRole("tab", { name: "团队推送" }));
+  await user.click(screen.getByRole("button", { name: "团队推送" }));
   await user.click(await screen.findByRole("button", { name: "编辑渠道 Telegram" }));
   const range = screen.getByRole("button", { name: "推送范围" });
   const save = screen.getByRole("button", { name: "保存渠道" });

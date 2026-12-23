@@ -280,7 +280,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     });
   });
 
-  it("persists authenticated language switching via CommandPalette and SettingsPage (reached from TeamSettingsModal) with PATCH /api/auth/me/preferences and CSRF header", async () => {
+  it("persists language switching via the command palette and settings with PATCH /api/auth/me/preferences and CSRF header", async () => {
     const user = userEvent.setup();
     const prefRequests: {
       url: string;
@@ -342,16 +342,12 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
     );
     expect(prefRequests[0].headers[API_LOCALE_HEADER]).toBe("en");
 
-    // 2. Open Team Settings modal -> use "Open Settings" link to jump to Settings Appearance section
     await user.click(screen.getByRole("button", { name: "Team settings" }));
-    expect(
-      screen.getByText(
-        "Personal language, theme, and layout preferences are managed in Settings.",
-      ),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open Settings" }));
-
+    expect(screen.getByRole("main", { name: "Team & Workspaces" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Open account menu/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Settings" }));
     const settingsMain = within(screen.getByRole("main", { name: "Settings" }));
+    await user.click(settingsMain.getByRole("button", { name: "Appearance" }));
     expect(window.location.hash).toBe("#/settings/appearance");
     expect(
       settingsMain.getByRole("radio", { name: "English" }),
@@ -1250,16 +1246,9 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       <I18nProvider>
         <ToastProvider>
           <TeamSettingsModal
-            open
-            initialTab="create"
-            user={ADMIN_USER_ZH}
-            workspace={WORKSPACE}
-            members={MEMBERS}
+            action="create"
             onClose={vi.fn()}
-            onWorkspaceUpdated={vi.fn()}
             onWorkspaceCreatedOrJoined={onWorkspaceCreatedOrJoined}
-            onLeftWorkspace={vi.fn()}
-            onMembersChanged={vi.fn().mockResolvedValue(undefined)}
           />
         </ToastProvider>
       </I18nProvider>,
@@ -1327,7 +1316,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
             onOpenCommandPalette={vi.fn()}
             onOpenNotifications={vi.fn()}
             onOpenSettings={vi.fn()}
-            onOpenTeamModal={vi.fn()}
+            onOpenTeam={vi.fn()}
             onCreateProject={vi.fn()}
             onEditProject={vi.fn()}
             onToggleArchiveProject={vi.fn()}

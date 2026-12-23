@@ -508,7 +508,7 @@ export function CommandPalette({
         title: t("palette.openTeamSettings"),
         icon: Settings,
         onRun: () => {
-          pendingFocusHandoffRef.current = "overlay";
+          pendingFocusHandoffRef.current = "settings";
           onClose();
           onOpenTeamSettings();
         },

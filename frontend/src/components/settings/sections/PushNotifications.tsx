@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AtSign, Bell, Check, ChevronDown, Eye, EyeOff, History, Info, Layers, MessageSquare, Pencil, Plus, Search, Send, User } from "lucide-react";
+import { AtSign, Bell, Check, ChevronDown, Eye, EyeOff, History, Info, Layers, MessageSquare, Pencil, Plus, Search, Send, Trash2, User } from "lucide-react";
 import type {
   ProjectDto, PushChannelDto, PushEvent, PushLogDto, PushMode,
   PushPlatform, PushScope, SavePushChannel, WorkspaceSummaryDto,
@@ -21,8 +21,8 @@ import { PushBindingFields } from "./PushBindingFields";
 
 const platforms: PushPlatform[] = ["telegram", "feishu", "wecom", "dingtalk"];
 const modes: PushMode[] = ["private", "brief", "detail"];
-const events: PushEvent[] = ["reminder", "creation", "statusChange", "assignment", "mention", "comment"];
-const icons = { reminder: Bell, creation: Plus, statusChange: History, assignment: User, mention: AtSign, comment: MessageSquare };
+const events: PushEvent[] = ["reminder", "creation", "statusChange", "deletion", "assignment", "mention", "comment"];
+const icons = { reminder: Bell, creation: Plus, statusChange: History, deletion: Trash2, assignment: User, mention: AtSign, comment: MessageSquare };
 const marks = {
   telegram: <><circle cx="20" cy="20" r="19" fill="#239fdf"/><path fill="#fff" d="M8 19.3 29 11q2-.7 1.5 2l-3.4 16q-.5 2.4-2.4 1l-7.3-5.5 8.3-8q.9-1-.5-.3l-10.4 6.3L8 20.8q-1.8-.6 0-1.5"/></>,
   feishu: <><path fill="#14c7ae" d="M4 4q9 2 16 11l-7 8Q6 18 4 4"/><path fill="#3375f6" d="M2 20q11 7 20-6 5-8 12-7l5 2-5 2Q29 35 15 35 6 32 2 20"/><path fill="#00b4ef" d="M2 20q11 7 20-6 5-8 12-7l5 2Q24 13 18 24 9 30 2 20"/></>,
@@ -171,7 +171,6 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
 
   const find = (p: PushPlatform) => channels.find(c => c.platform === p);
   const canAdd = (p: PushPlatform) => !find(p) && (team || apps.includes(p));
-  const available = platforms.filter(canAdd);
   const configured = platforms.flatMap(p => channels.filter(c => c.platform === p));
   const name = (platform: PushPlatform) => t(`push.${platform}`);
   function eventName(kind: PushEvent | "test") {
@@ -196,14 +195,11 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
       </div>
       {!panel && failure}
       <SettingsCard className="gap-0 px-3 py-0 sm:px-6 sm:py-0">
-        <div className="flex items-center justify-between gap-2 py-4">
-          <div className="min-w-0">
-            <h3 className="font-semibold">{t("push.channels")}</h3>
-            {!team && channels.some(c => c.destination === "group") &&
-              <p className="mt-1 text-xs text-danger-text">{t("push.dmHint")}</p>}
-            <p className="mt-1 text-xs break-words text-muted-foreground">{t(team ? "push.teamHint" : "push.personalHint", { workspace: workspace.name })}</p>
-          </div>
-          {team && available.length > 0 && <Button className="max-sm:h-11" disabled={busy} onClick={() => open({ kind: "add", platform: available[0] })}><Plus className="size-4" />{t("push.add")}</Button>}
+        <div className="min-w-0 py-4">
+          <h3 className="font-semibold">{t("push.channels")}</h3>
+          {!team && channels.some(c => c.destination === "group") &&
+            <p className="mt-1 text-xs text-danger-text">{t("push.dmHint")}</p>}
+          <p className="mt-1 text-xs break-words text-muted-foreground">{t(team ? "push.teamHint" : "push.personalHint", { workspace: workspace.name })}</p>
         </div>
         {platforms.map(platform => {
           const channel = find(platform);
@@ -561,7 +557,7 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
       const binding = read("binding");
       if (!team && replace && (!direct || !binding)) return setError(t("push.noBinding"));
       save({
-        ...(channel ?? { enabled: true, reminder: true, creation: false, statusChange: false, assignment: false, comment: false, mention: false }),
+        ...(channel ?? { enabled: true, reminder: true, creation: false, statusChange: false, deletion: false, assignment: false, comment: false, mention: false }),
         name: read("name"), platform, mode, projectId: projectIds?.[0] ?? null,
         projectIds: team ? projectIds : undefined,
         binding: direct && replace ? { id: binding, code: read("code") || undefined } : undefined,

@@ -570,7 +570,7 @@ describe("shadcn/ui full interactive upgrade", () => {
             onOpenCommandPalette={vi.fn()}
             onOpenNotifications={vi.fn()}
             onOpenSettings={vi.fn()}
-            onOpenTeamModal={vi.fn()}
+            onOpenTeam={vi.fn()}
             onCreateProject={vi.fn()}
             onEditProject={onEditProject}
             onToggleArchiveProject={vi.fn()}
@@ -1243,7 +1243,7 @@ describe("shadcn/ui full interactive upgrade", () => {
       await user.click(wsSwitcherBtn);
       await user.click(screen.getByRole("menuitem", { name: "创建团队" }));
       expect(
-        await screen.findByRole("dialog", { name: "团队与工作区" }),
+        await screen.findByRole("dialog", { name: "创建团队" }),
       ).toBeInTheDocument();
       await user.keyboard("{Escape}");
       await waitFor(() => expect(document.activeElement).toBe(wsSwitcherBtn));

@@ -630,6 +630,7 @@ public sealed class TaskUseCases(
         task.DeletedAt = now;
         task.UpdatedAt = now;
         await notifications.UnlinkTaskAsync(wid, tid, cancellationToken);
+        notifications.QueueTaskDeletedPush(task, now);
         tasks.RecordActivity(userId, now);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);

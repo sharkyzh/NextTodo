@@ -22,6 +22,7 @@ import type {
   PushScope,
   SavePushChannel,
   RegenerateInviteCodeResponse,
+  InvitePreviewResponse,
   RegisterRequest,
   ReorderSubtasksRequest,
   ReorderTasksRequest,
@@ -145,6 +146,12 @@ export const api = {
       apiRequest<WorkspaceSummaryDto>(`/workspaces/${workspaceId}`, {
         method: "PATCH",
         body,
+      }),
+    previewInvite: (body: JoinWorkspaceRequest, signal?: AbortSignal) =>
+      apiRequest<InvitePreviewResponse>("/workspaces/invite-preview", {
+        method: "POST",
+        body,
+        signal,
       }),
     join: (body: JoinWorkspaceRequest) =>
       apiRequest<WorkspaceSummaryDto>("/workspaces/join", {

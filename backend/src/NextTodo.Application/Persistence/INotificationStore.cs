@@ -17,4 +17,5 @@ public interface INotificationStore
     void Add(Notification notification, Guid? projectId);
     void QueueTaskCreatedPush(TodoTask task);
     void QueueTaskStatusChangePush(TodoTask task, TodoTaskStatus previousStatus, DateTime now);
+    void QueueTaskDeletedPush(TodoTask task, DateTime now);
 }

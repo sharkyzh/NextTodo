@@ -109,6 +109,8 @@ public sealed class JoinWorkspaceRequest
     public string? InviteCode { get; set; }
 }
 
+public sealed record InvitePreviewResponse(string Name, bool CanRegister, bool ReviewRequired, Guid? MemberWorkspaceId);
+
 public sealed record RegenerateInviteCodeResponse(string InviteCode);
 
 public sealed record WorkspaceMemberDto(

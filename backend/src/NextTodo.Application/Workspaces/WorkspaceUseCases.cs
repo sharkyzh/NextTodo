@@ -91,6 +91,27 @@ public sealed class WorkspaceUseCases(
         return workspace.ToSummaryDto(membership.Role, memberCount);
     }
 
+    public async Task<InvitePreviewResponse> PreviewInviteAsync(
+        Guid? userId, JoinWorkspaceRequest request, CancellationToken cancellationToken)
+    {
+        var code = request.InviteCode?.Trim().ToUpperInvariant();
+        if (string.IsNullOrEmpty(code) || code.Length > 64)
+            throw UseCaseException.ValidationField("inviteCode", BackendMessages.InviteCodeRequired);
+
+        var team = await workspaces.FindWorkspaceByInviteCodeAsync(code, cancellationToken);
+        if (team is null || team.Disabled)
+            throw UseCaseException.NotFound("INVALID_INVITE_CODE", BackendMessages.InvalidInviteCode);
+
+        if (userId is Guid id && await workspaces.FindMembershipAsync(team.Id, id, cancellationToken) is not null)
+            return new(team.Name, false, false, team.Id);
+
+        var settings = await policy.ReadAsync(cancellationToken);
+        await policy.CheckInviteAsync(team, userId ?? Guid.Empty, settings, registration: false, consume: false, cancellationToken);
+        var canRegister = !settings.Maintenance && settings.RegistrationMode != RegistrationMode.Disabled
+            && settings.AllowInvitedRegistration && team.AllowRegistration;
+        return new(team.Name, canRegister, canRegister && settings.NeedsReview(invited: true), null);
+    }
+
     public async Task<WorkspaceSummaryDto> JoinAsync(
         Guid userId,
         JoinWorkspaceRequest request,

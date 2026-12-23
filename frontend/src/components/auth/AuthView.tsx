@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { USERNAME_PATTERN, type AuthConfigResponse, type AuthResponse, type WorkspaceRole } from "@contracts/api";
+import { USERNAME_PATTERN, type AuthConfigResponse, type AuthResponse, type InvitePreviewResponse, type WorkspaceRole } from "@contracts/api";
 import {
   AlertCircle,
   Check,
@@ -86,16 +86,19 @@ interface AuthViewProps {
   onAuthenticated: (auth: AuthResponse) => void;
   beforeAuthenticate?: () => Promise<void>;
   sessionNotice?: string | null;
+  invitation?: InvitePreviewResponse & { code: string; dismiss: () => void };
 }
 
 export function AuthView({
   onAuthenticated,
   beforeAuthenticate,
   sessionNotice,
+  invitation,
 }: AuthViewProps) {
   const { locale, toggleLocale, t } = useI18n();
   const { theme, cycleTheme, palette, setPalette } = useTheme();
-  const [mode, setMode] = useState<"login" | "register" | "reset">("login");
+  const invitedRegistration = invitation?.canRegister === true;
+  const [mode, setMode] = useState<"login" | "register" | "reset">(invitedRegistration ? "register" : "login");
   const [config, setConfig] = useState<AuthConfigResponse>({ registrationMode: "disabled" });
   const [reason, setReason] = useState("");
   const [code, setCode] = useState("");
@@ -117,21 +120,25 @@ export function AuthView({
     api.auth
       .config()
       .then((result) => {
-        if (active) setConfig(result);
+        if (!active) return;
+        setConfig(result);
+        if (invitedRegistration && (result.registrationMode === "disabled" || result.maintenance)) setMode("login");
       })
       .catch(() => {
-        // Keep login available and registration hidden if configuration is unavailable.
+        if (active && invitedRegistration) setMode("login");
       });
     return () => {
       active = false;
       isMountedRef.current = false;
     };
-  }, []);
+  }, [invitedRegistration]);
 
   const registering = mode === "register";
   const resetting = mode === "reset";
   const inviteOnly = config.registrationMode === "invite_only";
-  const canRegister = !config.maintenance && (config.registrationMode === "open" || inviteOnly);
+  const canRegister = !config.maintenance && (config.registrationMode === "open" || inviteOnly)
+    && (invitation?.canRegister ?? true);
+  const reviewRequired = invitation?.reviewRequired ?? config.reviewRequired;
   const ThemeIcon =
     theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
   const themeLabel = t(`theme.${theme}`);
@@ -146,7 +153,7 @@ export function AuthView({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || (registering && !canRegister)) return;
     setErrorState(null);
     setNotice(null);
 
@@ -177,7 +184,7 @@ export function AuthView({
       return;
     }
 
-    if (registering && inviteOnly && !inviteCode.trim()) {
+    if (registering && inviteOnly && !invitation && !inviteCode.trim()) {
       setErrorState({ kind: "key", key: "teamModal.joinCodeInvalid" });
       return;
     }
@@ -200,17 +207,19 @@ export function AuthView({
               username: trimmedUsername,
               password,
               displayName: trimmedDisplayName,
-              reason: config.reviewRequired ? reason.trim() : undefined,
-              inviteCode: inviteOnly ? inviteCode.trim() : undefined,
+              reason: reviewRequired ? reason.trim() : undefined,
+              inviteCode: invitation?.code ?? (inviteOnly ? inviteCode.trim() : undefined),
               locale,
             });
       if (!isMountedRef.current) return;
       if ("pending" in response) {
+        invitation?.dismiss();
         changeMode("login");
         setPassword("");
         setNotice("auth.pending");
         return;
       }
+      if (registering) invitation?.dismiss();
       onAuthenticated(response);
     } catch (err) {
       if (!isMountedRef.current) return;
@@ -384,12 +393,25 @@ export function AuthView({
               {resetting ? t("auth.reset") : registering ? t("auth.createAccount") : t("auth.welcome")}
             </h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
-              {resetting ? t("auth.resetHelp") : registering && config.reviewRequired ? t("auth.review") : registering
+              {resetting ? t("auth.resetHelp") : registering && reviewRequired ? t("auth.review") : invitation
+                ? t(!invitation.canRegister ? "invite.loginOnly" : registering ? "invite.registerHint" : "invite.loginHint")
+                : registering
                 ? t(inviteOnly ? "auth.inviteDescription" : "auth.registerDescription")
                 : t("auth.loginDescription")}
             </p>
           </div>
 
+          {invitation && (
+            <div className="mt-4 flex items-center gap-2 rounded-xl border border-border bg-brand-soft px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1 wrap-anywhere font-semibold">{t("invite.team", { name: invitation.name })}</span>
+              <Button type="button" variant="ghost" size="sm" disabled={submitting} onClick={() => {
+                changeMode("login");
+                invitation.dismiss();
+              }}>
+                {t("common.cancel")}
+              </Button>
+            </div>
+          )}
           {config.announcement && (
             <p className="mt-4 max-h-36 overflow-auto border-l-2 border-primary pl-3 text-sm whitespace-pre-wrap wrap-anywhere">{config.announcement}</p>
           )}
@@ -505,7 +527,7 @@ export function AuthView({
               </div>
             </div>
 
-            {registering && inviteOnly && (
+            {registering && inviteOnly && !invitation && (
               <div className="space-y-1.5">
                 <Label htmlFor="auth-invite-code">{t("teamModal.joinCodeLabel")}</Label>
                 <Input
@@ -520,7 +542,7 @@ export function AuthView({
               </div>
             )}
 
-            {registering && config.reviewRequired && (
+            {registering && reviewRequired && (
               <div className="space-y-1.5">
                 <Label htmlFor="auth-reason">{t("auth.reason")}</Label>
                 <Input id="auth-reason" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -534,13 +556,13 @@ export function AuthView({
             )}
             <Button
               type="submit"
-              disabled={submitting || (resetting && !code.trim())}
+              disabled={submitting || (registering && !canRegister) || (resetting && !code.trim())}
               aria-busy={submitting}
               className="mt-1.5 h-auto min-h-12 w-full px-2 text-sm font-semibold whitespace-normal sm:text-[15px]"
             >
               {submitting && <Loader2 className="size-4 animate-spin" />}
-              {resetting ? t("auth.reset") : registering && config.reviewRequired ? t("auth.apply") : registering
-                ? t(inviteOnly ? "auth.submitInvite" : "auth.submitRegister")
+              {resetting ? t("auth.reset") : registering && reviewRequired ? t("auth.apply") : registering
+                ? t(inviteOnly || invitation ? "auth.submitInvite" : "auth.submitRegister")
                 : t("auth.signIn")}
             </Button>
           </form>

@@ -115,13 +115,12 @@ import { SettingsPage } from "@/components/settings/SettingsPage";
 import { readLiveDesktopNotificationPermission } from "@/components/settings/sections/NotificationsSection";
 import {
   getSettingsHash,
+  getTeamHash,
   parseSettingsHash,
-  type SettingsSectionId,
+  type TeamDestination,
 } from "@/components/settings/settingsNav";
-import {
-  TeamSettingsModal,
-  type TeamModalTab,
-} from "@/components/modals/TeamSettingsModal";
+import { TeamSettingsPage } from "@/components/settings/TeamSettingsPage";
+import { TeamSettingsModal } from "@/components/modals/TeamSettingsModal";
 import { ProjectModal } from "@/components/modals/ProjectModal";
 import { TagModal } from "@/components/modals/TagModal";
 import { CommandPalette } from "@/components/overlays/CommandPalette";
@@ -455,8 +454,7 @@ export function WorkspaceShell({
   const [personalPresentation, setPersonalPresentation] = useState<SavedTaskViewPresentation>("list");
   const [savedViewDialogOpen, setSavedViewDialogOpen] = useState(false);
   const savedViewTriggerRef = useRef<HTMLElement | null>(null);
-  const [trashOpen, setTrashOpen] = useState(false);
-  const trashTriggerRef = useRef<HTMLElement | null>(null);
+  const [trashRefreshSeq, setTrashRefreshSeq] = useState(0);
   const [synced, setSynced] = useState<{ key: string; views: SavedTaskView[] }>();
   const viewsPath = `/workspaces/${workspaceId}/library/views`;
   const localViews = savedViewState.key === savedViewsKey ? savedViewState.views : [];
@@ -489,18 +487,13 @@ export function WorkspaceShell({
     setSavedViewState({ key: savedViewsKey, views: readSavedTaskViews(savedViewsKey) });
     setPersonalViewId(null);
     setSavedViewDialogOpen(false);
-    setTrashOpen(false);
   }, [savedViewsKey, savedViewState.key]);
   const [calendarDate, setCalendarDate] = useState(() => new Date());
   const [calendarMode, setCalendarMode] = useState<TaskCalendarMode>("month");
   const [calendarComposerDay, setCalendarComposerDay] = useState<Date | null>(null);
   const calendarComposerTriggerRef = useRef<HTMLElement | null>(null);
-  const [settingsPageOpen, setSettingsPageOpen] = useState(
-    () => parseSettingsHash(window.location.hash).open,
-  );
-  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>(
-    () => parseSettingsHash(window.location.hash).section,
-  );
+  const [settingsRoute, setSettingsRoute] = useState(() => parseSettingsHash(window.location.hash));
+  const { open: settingsPageOpen, section: settingsSection, teamSection } = settingsRoute;
   const [displayMode, setDisplayMode] = useState(() =>
     readStoredDisplayMode(displayModeStorageKey),
   );
@@ -1773,10 +1766,7 @@ export function WorkspaceShell({
   const [workspaceContainer, setWorkspaceContainer] =
     useState<HTMLDivElement | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [teamModal, setTeamModal] = useState<{
-    open: boolean;
-    tab: TeamModalTab;
-  }>({ open: false, tab: "general" });
+  const [teamAction, setTeamAction] = useState<"create" | "join" | null>(null);
   const [projectModal, setProjectModal] = useState<{
     open: boolean;
     editing: ProjectDto | null;
@@ -1853,13 +1843,15 @@ export function WorkspaceShell({
       : null;
 
   const isDashboardView = !isPersonalView && navigation.kind === "dashboard";
-  const isDashboardViewRef = useRef(isDashboardView);
-  isDashboardViewRef.current = isDashboardView;
+  const isTrashView = navigation.kind === "trash";
+  const hasTaskList = !isDashboardView && !isTrashView;
+  const hasTaskListRef = useRef(hasTaskList);
+  hasTaskListRef.current = hasTaskList;
 
   const selectedTask = useMemo(() => {
     if (!selectedTaskId) return null;
     if (
-      isDashboardView &&
+      !hasTaskList &&
       detachedSelectedTask &&
       detachedSelectedTask.id === selectedTaskId
     ) {
@@ -1871,10 +1863,11 @@ export function WorkspaceShell({
       return detachedSelectedTask;
     }
     return null;
-  }, [isDashboardView, selectedTaskId, tasks, detachedSelectedTask]);
+  }, [hasTaskList, selectedTaskId, tasks, detachedSelectedTask]);
   const taskDetailsOpen = !settingsPageOpen && selectedTask !== null;
   const isArchivedView =
     navigation.kind === "view" && navigation.view === "archived";
+  const readOnlyView = isArchivedView || isTrashView;
   const isCalendarView = navigation.kind === "calendar" || (isPersonalView && personalPresentation === "calendar");
   const calendarRange = useMemo(() => getTaskCalendarRange(calendarDate, calendarMode), [calendarDate, calendarMode]);
   const dueFrom = isCalendarView ? calendarRange.start.toISOString() : undefined;
@@ -1882,7 +1875,7 @@ export function WorkspaceShell({
   const isDoneView =
     isArchivedView ||
     (navigation.kind === "view" && navigation.view === "completed");
-  const effectiveDisplayMode = isArchivedView || isPersonalView ? "list" : displayMode;
+  const effectiveDisplayMode = readOnlyView || isPersonalView ? "list" : displayMode;
   const activeArchiveSearch = isArchivedView ? archiveSearchTerm : "";
   const includeCompleted = isPersonalView
     ? Boolean(selectedSavedView?.includeCompleted)
@@ -1901,6 +1894,11 @@ export function WorkspaceShell({
     setBoardAddRequested(false);
     setCalendarComposerDay(null);
     setPersonalViewId(null);
+    if (nextNav.kind === "trash") {
+      setSelectedTaskId(null);
+      setDetachedSelectedTask(null);
+      setLoadedView(null);
+    }
     if (nextNav.kind === "calendar") {
       setCalendarDate(new Date());
       setCalendarMode("month");
@@ -1916,9 +1914,8 @@ export function WorkspaceShell({
 
   useEffect(() => {
     const syncPage = () => {
-      const parsed = parseSettingsHash(window.location.hash);
-      setSettingsPageOpen(parsed.open);
-      setSettingsSection(parsed.section);
+      setSettingsRoute(parseSettingsHash(window.location.hash));
+      setTeamAction(null);
       setMobileSidebarOpen(false);
     };
     window.addEventListener("popstate", syncPage);
@@ -1931,23 +1928,22 @@ export function WorkspaceShell({
 
   const showTaskPage = useCallback(() => {
     if (!parseSettingsHash(window.location.hash).open) {
-      setSettingsPageOpen(false);
+      setSettingsRoute(parseSettingsHash(""));
       return;
     }
     const { pathname, search } = window.location;
     replaceHistoryState(null, `${pathname}${search}`);
-    setSettingsPageOpen(false);
+    setSettingsRoute(parseSettingsHash(""));
     setMobileSidebarOpen(false);
   }, []);
 
   const openSettingsPage = useCallback(
     (
-      section?: SettingsSectionId,
+      targetHash: string,
       explicitReturnFocus?: HTMLElement | null,
     ) => {
       const current = parseSettingsHash(window.location.hash);
-      const nextSection = section ?? "profile";
-      const targetHash = getSettingsHash(section);
+      const next = parseSettingsHash(targetHash);
       if (!current.open) {
         selectionSeqRef.current++;
         const active =
@@ -1965,14 +1961,12 @@ export function WorkspaceShell({
           wasDesktop: isDesktopViewportRef.current,
         };
         pushHistoryState({ nexttodoFromTasks: true }, targetHash);
-        setSettingsPageOpen(true);
-        setSettingsSection(nextSection);
-      } else if (section && window.location.hash !== targetHash) {
+      } else if (window.location.hash !== targetHash) {
         replaceHistoryState(window.history.state, targetHash);
-        setSettingsSection(section);
       }
+      setSettingsRoute(next);
       setSettingsFocusSeq((seq) => seq + 1);
-      if (nextSection === "notifications") {
+      if (next.section === "notifications") {
         setDesktopPermission(readLiveDesktopNotificationPermission());
       }
       setMobileSidebarOpen(false);
@@ -1980,19 +1974,32 @@ export function WorkspaceShell({
     [],
   );
 
-  const handleSelectSettingsSection = useCallback(
-    (section: SettingsSectionId) => {
-      const targetHash = getSettingsHash(section);
-      if (window.location.hash !== targetHash) {
-        replaceHistoryState(window.history.state, targetHash);
-      }
-      setSettingsSection(section);
-      if (section === "notifications") {
-        setDesktopPermission(readLiveDesktopNotificationPermission());
-      }
-    },
-    [],
-  );
+  const openTeam = (destination: TeamDestination, opener?: HTMLElement | null) => {
+    if (destination === "create" || destination === "join") {
+      const active = document.activeElement;
+      teamModalReturnFocusRef.current = opener ?? (isFocusableLiveElement(active) ? active : null);
+      setTeamAction(destination);
+      return;
+    }
+    openSettingsPage(getTeamHash(destination), opener);
+  };
+
+  const selectSettingsHash = useCallback((hash: string) => {
+    if (window.location.hash !== hash) {
+      replaceHistoryState(window.history.state, hash);
+    }
+    const next = parseSettingsHash(hash);
+    setSettingsRoute(next);
+    if (next.section === "notifications") {
+      setDesktopPermission(readLiveDesktopNotificationPermission());
+    }
+  }, []);
+
+  useEffect(() => {
+    if (teamSection === "push" && activeWorkspace.role !== "admin") {
+      selectSettingsHash(getTeamHash("general"));
+    }
+  }, [teamSection, activeWorkspace.role, selectSettingsHash]);
 
   const returnToTasks = () => {
     if (window.history.state?.nexttodoFromTasks === true) {
@@ -2047,7 +2054,7 @@ export function WorkspaceShell({
     const saved: SavedTaskView = {
       id: editableView?.id ?? crypto.getRandomValues(new Uint32Array(2)).join("-"),
       name,
-      scope: navigation.kind === "calendar" || navigation.kind === "dashboard" ? ALL_TASKS_SCOPE : navigation,
+      scope: navigation.kind === "view" || navigation.kind === "project" ? navigation : ALL_TASKS_SCOPE,
       filters: effectiveDisplayMode === "board" && !isCalendarView ? { ...filters, status: "" } : filters,
       presentation: isCalendarView ? "calendar" : "list",
       includeCompleted,
@@ -2098,7 +2105,7 @@ export function WorkspaceShell({
 
   const handleChangeDisplayMode = useCallback(
     (mode: DisplayMode) => {
-      if (isArchivedView) return;
+      if (readOnlyView) return;
       setDisplayMode(mode);
       try {
         window.localStorage.setItem(displayModeStorageKey, mode);
@@ -2107,7 +2114,7 @@ export function WorkspaceShell({
       }
       if (mode === "list") setBoardAddRequested(false);
     },
-    [displayModeStorageKey, isArchivedView],
+    [displayModeStorageKey, readOnlyView],
   );
 
   const handleTaskDetailsPlacementChange = useCallback(
@@ -2470,7 +2477,7 @@ export function WorkspaceShell({
   }, [workspaceId]);
   const pending = isDashboardView
     ? !dashboardReady
-    : !tasksError && (tasksLoading || loadedTaskQuery !== taskQuery);
+    : hasTaskList && !tasksError && (tasksLoading || loadedTaskQuery !== taskQuery);
   const canHoldResults = pending && (dashboardReady || loadedView?.workspaceId === workspaceId);
   const [delayElapsed, setDelayElapsed] = useState(false);
   useEffect(() => {
@@ -2526,7 +2533,7 @@ export function WorkspaceShell({
 
   const refreshTasks = useCallback(
     async (opts?: { silent?: boolean }) => {
-      if (isDashboardViewRef.current) return;
+      if (!hasTaskListRef.current) return;
       tasksAbortRef.current?.abort();
       const controller = new AbortController();
       tasksAbortRef.current = controller;
@@ -2697,7 +2704,7 @@ export function WorkspaceShell({
   }, [refreshMetadata]);
 
   useEffect(() => {
-    if (isDashboardView) {
+    if (!hasTaskList) {
       tasksAbortRef.current?.abort();
       return;
     }
@@ -2706,7 +2713,7 @@ export function WorkspaceShell({
     return () => {
       tasksAbortRef.current?.abort();
     };
-  }, [refreshTasks, taskQuery, isDashboardView]);
+  }, [refreshTasks, taskQuery, hasTaskList]);
 
   useEffect(() => {
     if (isDoneView) void refreshCountsAndProjects();
@@ -2810,7 +2817,7 @@ export function WorkspaceShell({
   }, []);
 
   const focusNewTask = useCallback(() => {
-    if (isArchivedView) return;
+    if (readOnlyView) return;
     if (settingsPageOpen) {
       showTaskPage();
     }
@@ -2830,7 +2837,7 @@ export function WorkspaceShell({
   }, [
     settingsPageOpen,
     showTaskPage,
-    isArchivedView,
+    readOnlyView,
     isDoneView,
     isDashboardView,
     isCalendarView,
@@ -2905,7 +2912,7 @@ export function WorkspaceShell({
           taskDetailsOpen ||
           notificationsOpen ||
           mobileSidebarOpen ||
-          teamModal.open ||
+          teamAction !== null ||
           projectModal.open ||
           tagModal.open;
 
@@ -2962,7 +2969,7 @@ export function WorkspaceShell({
         commandPaletteOpen ||
         notificationsOpen ||
         mobileSidebarOpen ||
-        teamModal.open ||
+        teamAction !== null ||
         projectModal.open ||
         tagModal.open ||
         hasOpenOverlayLayer()
@@ -3004,7 +3011,7 @@ export function WorkspaceShell({
     settingsPageOpen,
     notificationsOpen,
     mobileSidebarOpen,
-    teamModal.open,
+    teamAction,
     projectModal.open,
     tagModal.open,
     taskDetailsOpen,
@@ -3023,7 +3030,7 @@ export function WorkspaceShell({
       const previous = tasksRef.current.find((item) => item.id === task.id);
       if (!previous) return false;
       setTasks((prev) => prev.map((item) => item.id === task.id ? task : item));
-      if (isDashboardViewRef.current) return false;
+      if (!hasTaskListRef.current) return false;
 
       const query = taskViewRef.current.query;
       const membershipMayChange =
@@ -3238,9 +3245,9 @@ export function WorkspaceShell({
               entry.settledAt <= fetchedAtSettledSeq
             ) {
               if (!nextUpdated) nextUpdated = new Map(current.updated);
-              // Search does not replace the Dashboard's own snapshot. Keep the
+              // Search does not replace the active page's own snapshot. Keep the
               // newest confirmed card until its full refresh can retire the entry.
-              if (isDashboardViewRef.current) {
+              if (!hasTaskListRef.current) {
                 const latest = taskLatestReadRef.current.get(id);
                 if (latest) nextUpdated.set(id, { ...entry, ...latest });
               } else {
@@ -3592,7 +3599,7 @@ export function WorkspaceShell({
       const previousOverlay = taskSyncRef.current.updated.get(taskId);
       const previousTask =
         previousOverlay?.task ??
-        (isDashboardViewRef.current && previousDetached?.id === taskId
+        (!hasTaskListRef.current && previousDetached?.id === taskId
           ? previousDetached
           : null) ??
         previousTasks.find((task) => task.id === taskId) ??
@@ -4018,6 +4025,25 @@ export function WorkspaceShell({
     ],
   );
 
+  const handleTaskRestored = useCallback((taskId: string, refreshTrash = true) => {
+    if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId || userRef.current.id !== user.id) return;
+    taskConfirmedSeqRef.current.set(taskId, ++mutationSeqRef.current);
+    taskDeletedSeqRef.current.delete(taskId);
+    taskDeletedClockRef.current.delete(taskId);
+    const prefix = `${taskId}:`;
+    for (const deleted of [subtaskRemoteDeletedRef.current, subtaskPendingRemoteDeletesRef.current]) {
+      for (const key of deleted) {
+        if (key.startsWith(prefix)) deleted.delete(key);
+      }
+    }
+    bumpTaskVersion(taskId);
+    clearTaskDeletion(taskId);
+    if (refreshTrash) setTrashRefreshSeq(seq => seq + 1);
+    bumpDashboardRefresh();
+    void refreshTasks({ silent: true });
+    void refreshCountsAndProjects();
+  }, [workspaceId, user.id, bumpTaskVersion, clearTaskDeletion, bumpDashboardRefresh, refreshTasks, refreshCountsAndProjects]);
+
   const handleDeleteTask = useCallback(
     async (taskId: string) => {
       const mutationSeq = ++mutationSeqRef.current;
@@ -4026,7 +4052,7 @@ export function WorkspaceShell({
       const previousDetached = detachedSelectedTaskRef.current;
       const previousSelectedTaskId = selectedTaskIdRef.current;
       const deleteTaskQuery = taskViewRef.current.query;
-      const wasDashboardAtDelete = isDashboardViewRef.current;
+      const hadTaskListAtDelete = hasTaskListRef.current;
       const baselineTask =
         taskSyncRef.current.updated.get(taskId)?.task ??
         (previousDetached?.id === taskId ? previousDetached : null) ??
@@ -4064,6 +4090,7 @@ export function WorkspaceShell({
             settledAt: settledSeqRef.current,
             readOrder: ++readOrderRef.current,
           });
+          setTrashRefreshSeq(seq => seq + 1);
           bumpDashboardRefresh();
         }
         pushToast({
@@ -4074,27 +4101,7 @@ export function WorkspaceShell({
               if (!isMountedRef.current || prevWorkspaceIdRef.current !== workspaceId) return;
               try {
                 await apiRequest(`/workspaces/${workspaceId}/tasks/${taskId}/restore`, { method: "POST" });
-                if (isMountedRef.current && prevWorkspaceIdRef.current === workspaceId) {
-                  taskConfirmedSeqRef.current.set(taskId, ++mutationSeqRef.current);
-                  taskDeletedSeqRef.current.delete(taskId);
-                  taskDeletedClockRef.current.delete(taskId);
-                  const prefix = `${taskId}:`;
-                  for (const key of Array.from(subtaskRemoteDeletedRef.current)) {
-                    if (key.startsWith(prefix)) {
-                      subtaskRemoteDeletedRef.current.delete(key);
-                    }
-                  }
-                  for (const key of Array.from(subtaskPendingRemoteDeletesRef.current)) {
-                    if (key.startsWith(prefix)) {
-                      subtaskPendingRemoteDeletesRef.current.delete(key);
-                    }
-                  }
-                  bumpTaskVersion(taskId);
-                  clearTaskDeletion(taskId);
-                  bumpDashboardRefresh();
-                  void refreshTasks({ silent: true });
-                  void refreshCountsAndProjects();
-                }
+                handleTaskRestored(taskId);
               } catch (err) { pushToast({ title: getErrorMessage(err), tone: "error" }); }
             },
           },
@@ -4110,8 +4117,8 @@ export function WorkspaceShell({
               remainingInFlight,
             });
             const sameListContext =
-              !wasDashboardAtDelete &&
-              !isDashboardViewRef.current &&
+              hadTaskListAtDelete &&
+              hasTaskListRef.current &&
               taskViewRef.current.query === deleteTaskQuery;
             if (sameListContext && previousIndex >= 0 && restoredTask) {
               setTasks((prev) => {
@@ -4170,7 +4177,7 @@ export function WorkspaceShell({
       beginTaskMutation,
       completeTaskMutationSuccess,
       completeTaskMutationFailure,
-      bumpTaskVersion,
+      handleTaskRestored,
       restoreTaskBaseline,
       settleRemainingTaskOverlay,
       recordTaskDeletion,
@@ -5280,7 +5287,7 @@ export function WorkspaceShell({
       const inCurrentList = tasksRef.current.find(
         (t) => t.id === notification.taskId,
       );
-      if (inCurrentList && !isDashboardViewRef.current) {
+      if (inCurrentList && hasTaskListRef.current) {
         showTaskPage();
         handleSelectListTask(inCurrentList.id);
         return;
@@ -5431,6 +5438,14 @@ export function WorkspaceShell({
     fallback?.focus({ preventScroll: true });
   }, [settingsPageOpen, isDesktopViewport, getActiveSidebarTrigger]);
 
+  const sidebarControls = {
+    sidebarCollapsedDesktop: sidebar.hidden,
+    onExpandDesktopSidebar: () => sidebar.setCollapsed(false),
+    onOpenMobileSidebar: () => setMobileSidebarOpen(true),
+    mobileMenuTriggerRef: headerMobileMenuRef,
+    expandSidebarTriggerRef: headerExpandSidebarRef,
+  };
+
   return (
     <AppShell>
       <Sidebar
@@ -5451,18 +5466,19 @@ export function WorkspaceShell({
         expandRef={railExpandSidebarRef}
         isOpenMobile={mobileSidebarOpen}
         settingsPageOpen={settingsPageOpen}
+        teamPageOpen={!!teamSection}
         notificationTriggerRef={setNotificationTriggerEl}
         mobileReturnFocusTo={getLiveMobileMenuTrigger}
         onToggleCollapseDesktop={() => sidebar.setCollapsed(!desktopSidebarCollapsed)}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         onSelectWorkspace={(id) => {
-          showTaskPage();
+          if (!teamSection) showTaskPage();
           onSelectWorkspace(id);
         }}
         onSelectNavigation={navigateToTasks}
         onToggleTagFilter={(tagId) => {
           showTaskPage();
-          if (isDashboardView) {
+          if (!hasTaskList) {
             handleSelectNavigation({ kind: "view", view: "all" });
           }
           setFilters((prev) => ({
@@ -5471,11 +5487,6 @@ export function WorkspaceShell({
           }));
         }}
         onOpenCommandPalette={openCommandPalette}
-        onOpenTrash={trigger => {
-          trashTriggerRef.current = mobileSidebarOpen ? getLiveMobileMenuTrigger() : trigger;
-          setMobileSidebarOpen(false);
-          setTrashOpen(true);
-        }}
         onOpenNotifications={() => {
           const fromMobile = mobileSidebarOpen || !isDesktopViewport;
           notificationReturnFocusRef.current = fromMobile
@@ -5486,17 +5497,11 @@ export function WorkspaceShell({
           void pollNotifications();
         }}
         onOpenSettings={(returnFocusTo) =>
-          openSettingsPage(undefined, returnFocusTo)
+          openSettingsPage(getSettingsHash(), returnFocusTo)
         }
-        onOpenTeamModal={(tab) => {
-          teamModalReturnFocusRef.current =
-            tab === "general"
-              ? getActiveSidebarTrigger('[data-sidebar-trigger="team-settings"]')
-              : getActiveSidebarTrigger(
-                  '[data-sidebar-trigger="workspace-switcher"]',
-                );
-          setTeamModal({ open: true, tab });
-        }}
+        onOpenTeam={(destination) => openTeam(destination, getActiveSidebarTrigger(
+          destination === "general" ? '[data-sidebar-trigger="team-settings"]' : '[data-sidebar-trigger="workspace-switcher"]',
+        ))}
         onCreateProject={() => {
           projectModalReturnFocusRef.current = getActiveSidebarTrigger(
             '[data-sidebar-trigger="new-project"]',
@@ -5534,7 +5539,16 @@ export function WorkspaceShell({
       <div ref={setWorkspaceContainer} className="relative flex min-w-0 flex-1">
         <AppMain hidden={settingsPageOpen}>
           <SiteNotice userId={user.id} />
-          {renderPageSection(<WorkspaceHeader
+          {renderPageSection(isTrashView ? (
+            <TrashPanel
+              key={savedViewsKey}
+              workspaceId={workspaceId}
+              density={listDensity}
+              sidebarControls={sidebarControls}
+              refreshSeq={trashRefreshSeq}
+              onRestored={handleTaskRestored}
+            />
+          ) : <WorkspaceHeader
             navigation={navigation}
             activeProject={activeProject}
             displayMode={effectiveDisplayMode}
@@ -5574,17 +5588,13 @@ export function WorkspaceShell({
             completedTaskCount={loadedTaskQuery === taskQuery && !isCalendarView && effectiveDisplayMode === "board"
               ? visibleTasks.filter((task) => task.status === "done").length
               : undefined}
-            sidebarCollapsedDesktop={sidebar.hidden}
-            onExpandDesktopSidebar={() => sidebar.setCollapsed(false)}
+            {...sidebarControls}
             onChangeDisplayMode={handleChangeDisplayMode}
             onChangeFilters={setFilters}
             onNewTaskClick={focusNewTask}
-            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-            mobileMenuTriggerRef={headerMobileMenuRef}
-            expandSidebarTriggerRef={headerExpandSidebarRef}
           />)}
 
-          <div className="flex-1 overflow-y-auto px-4 pt-2 [scrollbar-gutter:stable] sm:px-6 md:pt-4">
+          {!isTrashView && <div className="flex-1 overflow-y-auto px-4 pt-2 [scrollbar-gutter:stable] sm:px-6 md:pt-4">
             {renderDashboard && (
               <div className="mx-auto max-w-6xl pb-8" hidden={holdPage && !dashboardReady} inert={holdPage}>
                 <WorkDashboard
@@ -5765,13 +5775,40 @@ export function WorkspaceShell({
                 </div>
               </>
             ))}
-          </div>
+          </div>}
         </AppMain>
 
-        {settingsPageOpen && (
+        {teamSection && (
+          <TeamSettingsPage
+            {...sidebarControls}
+            mobileMenuTriggerRef={settingsMobileMenuRef}
+            expandSidebarTriggerRef={settingsExpandSidebarRef}
+            focusHeadingSeq={settingsFocusSeq}
+            section={teamSection}
+            onSelectSection={(section) => selectSettingsHash(getTeamHash(section))}
+            user={effectiveUser}
+            workspace={activeWorkspace}
+            workspaces={workspaces}
+            members={members}
+            onOpenAction={openTeam}
+            onSelectWorkspace={onSelectWorkspace}
+            onWorkspaceUpdated={(updated) => {
+              if (isMountedRef.current) onWorkspaceUpdated(updated);
+            }}
+            onLeftWorkspace={(id) => {
+              if (!isMountedRef.current) return;
+              showTaskPage();
+              onLeftWorkspace(id);
+            }}
+            onRefreshWorkspaces={onRefreshWorkspaces}
+            onMembersChanged={handleMembersChanged}
+            onBack={returnToTasks}
+          />
+        )}
+        {settingsPageOpen && !teamSection && (
           <SettingsPage
             activeSection={settingsSection}
-            onSelectSection={handleSelectSettingsSection}
+            onSelectSection={(section) => selectSettingsHash(getSettingsHash(section))}
             focusHeadingSeq={settingsFocusSeq}
             restoreFocusOnUnmount={false}
             user={effectiveUser}
@@ -5818,13 +5855,7 @@ export function WorkspaceShell({
               showTaskPage();
               onSelectWorkspace(id);
             }}
-            onOpenTeamModal={(tab) => {
-              const active = document.activeElement;
-              teamModalReturnFocusRef.current = isFocusableLiveElement(active)
-                ? active
-                : null;
-              setTeamModal({ open: true, tab });
-            }}
+            onOpenTeam={openTeam}
             onBack={returnToTasks}
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             onExpandDesktopSidebar={() => sidebar.setCollapsed(false)}
@@ -5858,18 +5889,6 @@ export function WorkspaceShell({
           onDeleteSubtask={handleDeleteSubtask}
         />
       )}
-
-      <Dialog key={savedViewsKey} open={trashOpen && savedViewState.key === savedViewsKey} onOpenChange={setTrashOpen}>
-        <DialogContent aria-describedby={undefined} showCloseButton closeLabel={t("common.close")}
-          className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl"
-          onCloseAutoFocus={event => {
-            event.preventDefault();
-            restoreFocusIfLost([trashTriggerRef.current, getLiveMobileMenuTrigger, getLiveExpandSidebarTrigger]);
-          }}>
-          <DialogTitle>{t("tools.trash")}</DialogTitle>
-          <TrashPanel workspaceId={workspaceId} onRestored={reloadWorkspaceTasks} />
-        </DialogContent>
-      </Dialog>
 
       <Dialog open={Boolean(calendarComposerDay && isCalendarView && !settingsPageOpen)} onOpenChange={(open) => {
         if (!open) setCalendarComposerDay(null);
@@ -5923,7 +5942,7 @@ export function WorkspaceShell({
         workspaceId={workspaceId}
         projects={projects}
         displayMode={effectiveDisplayMode}
-        archiveView={isArchivedView}
+        archiveView={readOnlyView}
         calendarView={isCalendarView || isPersonalView}
         dashboardView={isDashboardView}
         savedViews={savedViews}
@@ -5956,13 +5975,10 @@ export function WorkspaceShell({
         onToggleLiquidGlass={handleToggleLiquidGlass}
         onToggleLanguage={handleLocaleToggle}
         onOpenSettings={() =>
-          openSettingsPage(undefined, commandPaletteOpenerRef.current)
+          openSettingsPage(getSettingsHash(), commandPaletteOpenerRef.current)
         }
         onSettingsFocus={() => setSettingsFocusSeq((seq) => seq + 1)}
-        onOpenTeamSettings={() => {
-          teamModalReturnFocusRef.current = commandPaletteOpenerRef.current;
-          setTeamModal({ open: true, tab: "general" });
-        }}
+        onOpenTeamSettings={() => openTeam("general", commandPaletteOpenerRef.current)}
         onOpenNotifications={() => {
           notificationReturnFocusRef.current = commandPaletteOpenerRef.current;
           setNotificationsOpen(true);
@@ -5990,36 +6006,22 @@ export function WorkspaceShell({
         onSnoozeNotificationTask={handleSnoozeTask}
       />
 
-      <TeamSettingsModal
-        open={teamModal.open}
-        initialTab={teamModal.tab}
-        user={effectiveUser}
-        workspace={activeWorkspace}
-        members={members}
-        returnFocusTo={() =>
-          resolveFocusTarget([
+      {teamAction && (
+        <TeamSettingsModal
+          action={teamAction}
+          returnFocusTo={() => resolveFocusTarget([
             teamModalReturnFocusRef.current,
-            getActiveSidebarTrigger(
-              '[data-sidebar-trigger="workspace-switcher"]',
-            ),
+            getActiveSidebarTrigger('[data-sidebar-trigger="workspace-switcher"]'),
             getLiveExpandSidebarTrigger(),
             getLiveMobileMenuTrigger(),
-          ])
-        }
-        onClose={() => setTeamModal((prev) => ({ ...prev, open: false }))}
-        onWorkspaceUpdated={onWorkspaceUpdated}
-        onWorkspaceCreatedOrJoined={(ws) => {
-          showTaskPage();
-          onWorkspaceCreatedOrJoined(ws);
-        }}
-        onLeftWorkspace={onLeftWorkspace}
-        onRefreshWorkspaces={onRefreshWorkspaces}
-        onMembersChanged={handleMembersChanged}
-        onOpenSettings={(section) =>
-          openSettingsPage(section, teamModalReturnFocusRef.current)
-        }
-        onSettingsFocus={() => setSettingsFocusSeq((seq) => seq + 1)}
-      />
+          ])}
+          onClose={() => setTeamAction(null)}
+          onWorkspaceCreatedOrJoined={(ws) => {
+            showTaskPage();
+            onWorkspaceCreatedOrJoined(ws);
+          }}
+        />
+      )}
 
       <ProjectModal
         open={projectModal.open}

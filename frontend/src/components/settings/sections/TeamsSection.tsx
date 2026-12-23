@@ -6,7 +6,7 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
+import type { TeamDestination } from "@/components/settings/settingsNav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SettingsCard } from "../SettingsCard";
@@ -18,14 +18,14 @@ interface TeamsSectionProps {
   workspaces: WorkspaceSummaryDto[];
   activeWorkspace?: WorkspaceSummaryDto;
   onSelectWorkspace?: (workspaceId: string) => void;
-  onOpenTeamModal?: (tab: TeamModalTab) => void;
+  onOpenTeam?: (destination: TeamDestination) => void;
 }
 
 export function TeamsSection({
   workspaces,
   activeWorkspace,
   onSelectWorkspace,
-  onOpenTeamModal,
+  onOpenTeam,
 }: TeamsSectionProps) {
   const { locale, t } = useI18n();
 
@@ -104,13 +104,13 @@ export function TeamsSection({
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                   {isActive ? (
                     <>
-                      {onOpenTeamModal && (
+                      {onOpenTeam && (
                         <>
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() => onOpenTeamModal("general")}
+                            onClick={() => onOpenTeam("general")}
                           >
                             <Settings className="h-3.5 w-3.5" />
                             {t("settings.workspaces.teamSettings")}
@@ -119,7 +119,7 @@ export function TeamsSection({
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() => onOpenTeamModal("members")}
+                            onClick={() => onOpenTeam("members")}
                           >
                             <Users className="h-3.5 w-3.5" />
                             {t("settings.workspaces.members")}
@@ -147,11 +147,11 @@ export function TeamsSection({
         </div>
       </SettingsCard>
 
-      {onOpenTeamModal && (
+      {onOpenTeam && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button
             type="button"
-            onClick={() => onOpenTeamModal("create")}
+            onClick={() => onOpenTeam("create")}
             className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left shadow-[var(--shadow-sm)] sm:p-6 transition-colors outline-none hover:border-input hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             <span
@@ -172,7 +172,7 @@ export function TeamsSection({
 
           <button
             type="button"
-            onClick={() => onOpenTeamModal("join")}
+            onClick={() => onOpenTeam("join")}
             className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 text-left shadow-[var(--shadow-sm)] sm:p-6 transition-colors outline-none hover:border-input hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             <span

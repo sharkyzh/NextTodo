@@ -139,14 +139,16 @@ public sealed class AdministrationTests
             && e.GetProperty("target").GetString() == id.ToString());
     }
 
-    [Fact]
-    public async Task InviteApproval_RechecksExpirationAndRotation_AndBatchCannotOveruseOneTimeCode()
+    [Theory]
+    [InlineData(RegistrationMode.Open)]
+    [InlineData(RegistrationMode.InviteOnly)]
+    public async Task InviteApproval_RechecksExpirationAndRotation_AndBatchCannotOveruseOneTimeCode(RegistrationMode mode)
     {
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 3, 1, 8, 0, 0, TimeSpan.Zero));
         await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
         var (root, account) = await BootstrapAsync(factory);
         var team = account.Workspaces.Single();
-        var settings = Open with { RegistrationMode = RegistrationMode.InviteOnly, ReviewRequired = true };
+        var settings = Open with { RegistrationMode = mode, ReviewRequired = true };
         await SetAsync(root, "settings", settings);
 
         async Task<string> RotateAsync()
@@ -943,6 +945,53 @@ public sealed class AdministrationTests
         await SetAsync(root, "user", new { id = user.Id, action = "password", password = Password + "2" });
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
         Assert.Equal(user.Id, (await client.LoginAsync(user.Email, Password + "2")).User.Id);
+    }
+
+    [Fact]
+    public async Task OpenRegistration_InvitePreviewDoesNotConsumeOrExposeMembership_AndRegistrationRechecksPolicy()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, account) = await BootstrapAsync(factory);
+        var team = Assert.Single(account.Workspaces);
+        var guest = factory.CreateApiClient();
+        var settings = Open with { ReviewRequired = true, InviteExempt = true };
+        await SetAsync(root, "settings", settings with { AllowInvitedRegistration = false });
+        var applicant = new { email = "entry@example.test", username = "entry", password = Password,
+            displayName = "Guest", inviteCode = team.InviteCode };
+        const string preview = "/api/workspaces/invite-preview";
+        var body = new { team.InviteCode };
+        var restricted = await TestApiClient.ReadJsonAsync<InvitePreviewResponse>(await guest.PostJsonAsync(preview, body));
+        Assert.Equal(new InvitePreviewResponse(team.Name, false, false, null), restricted);
+        await ErrorAsync(await guest.PostJsonAsync("/api/auth/register", applicant), HttpStatusCode.NotFound, "INVALID_INVITE_CODE");
+        await SetAsync(root, "settings", settings);
+        var available = await TestApiClient.ReadJsonAsync<InvitePreviewResponse>(await guest.PostJsonAsync(preview, body));
+        Assert.Equal(new InvitePreviewResponse(team.Name, true, false, null), available);
+        Assert.Empty((await DashboardAsync(root)).GetProperty("teams")[0].GetProperty("inviteHistory").EnumerateArray());
+
+        var auth = await TestApiClient.ReadJsonAsync<AuthResponse>(await guest.PostJsonAsync("/api/auth/register", applicant));
+        var membership = Assert.Single(auth.Workspaces);
+        Assert.Equal(team.Id, membership.Id);
+        Assert.Equal(WorkspaceRole.Member, membership.Role);
+        Assert.Equal(0, auth.CreatedCount);
+        var member = await TestApiClient.ReadJsonAsync<InvitePreviewResponse>(await guest.PostJsonAsync(preview, body));
+        Assert.Equal(team.Id, member.MemberWorkspaceId);
+        await SetAsync(root, "settings", settings with { MemberLimit = 2 });
+        var other = factory.CreateApiClient();
+        await ErrorAsync(await other.PostJsonAsync(preview, body), HttpStatusCode.Conflict, "MEMBER_LIMIT");
+        await root.PostEmptyAsync($"/api/workspaces/{team.Id}/invite-code/regenerate");
+        await ErrorAsync(await other.PostJsonAsync(preview, body), HttpStatusCode.NotFound, "INVALID_INVITE_CODE");
+    }
+
+    [Fact]
+    public async Task InvitePreview_LimitsAnonymousRequests()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var guest = factory.CreateApiClient();
+        for (var i = 0; i <= 30; i++)
+        {
+            using var response = await guest.PostJsonAsync("/api/workspaces/invite-preview", new { inviteCode = "INVALID" });
+            Assert.Equal(i < 30 ? HttpStatusCode.NotFound : HttpStatusCode.TooManyRequests, response.StatusCode);
+        }
     }
 
     [Fact]

@@ -65,10 +65,11 @@ import { getSmartViewMeta, getWorkspaceRoleLabel } from "@/lib/taskMeta";
 import { MY_TASKS_VIEW_ID, type SavedTaskView } from "@/lib/savedTaskViews";
 import { useOptionalTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
+import type { TeamDestination } from "@/components/settings/settingsNav";
 
 export type NavigationSelection =
   | { kind: "dashboard" }
+  | { kind: "trash" }
   | { kind: "view"; view: SmartView }
   | { kind: "calendar" }
   | { kind: "project"; projectId: string };
@@ -91,6 +92,7 @@ interface SidebarProps {
   expandRef?: Ref<HTMLButtonElement>;
   isOpenMobile: boolean;
   settingsPageOpen?: boolean;
+  teamPageOpen?: boolean;
   notificationTriggerRef?: Ref<HTMLButtonElement>;
   mobileReturnFocusTo?: FocusTargetResolver;
   onToggleCollapseDesktop: () => void;
@@ -100,9 +102,8 @@ interface SidebarProps {
   onToggleTagFilter: (tagId: string) => void;
   onOpenCommandPalette: () => void;
   onOpenNotifications: () => void;
-  onOpenTrash?: (trigger: HTMLElement) => void;
   onOpenSettings: (returnFocusTo: HTMLElement | null) => void;
-  onOpenTeamModal: (tab: TeamModalTab) => void;
+  onOpenTeam: (destination: TeamDestination) => void;
   onCreateProject: () => void;
   onEditProject: (project: ProjectDto) => void;
   onToggleArchiveProject: (project: ProjectDto) => void;
@@ -174,6 +175,7 @@ export function Sidebar({
   expandRef,
   isOpenMobile,
   settingsPageOpen = false,
+  teamPageOpen = false,
   notificationTriggerRef,
   mobileReturnFocusTo,
   onToggleCollapseDesktop,
@@ -183,9 +185,8 @@ export function Sidebar({
   onToggleTagFilter,
   onOpenCommandPalette,
   onOpenNotifications,
-  onOpenTrash,
   onOpenSettings,
-  onOpenTeamModal,
+  onOpenTeam,
   onCreateProject,
   onEditProject,
   onToggleArchiveProject,
@@ -310,11 +311,13 @@ export function Sidebar({
             </DropdownMenuItem>
           ))}
         </RailMenu>
-        {onOpenTrash && (
-          <SidebarIcon label={t("tools.trash")} onClick={event => onOpenTrash(event.currentTarget)}>
-            <Trash2 />
-          </SidebarIcon>
-        )}
+        <SidebarIcon
+          label={t("tools.trash")}
+          aria-current={active(navigation.kind === "trash")}
+          onClick={() => onSelectNavigation({ kind: "trash" })}
+        >
+          <Trash2 />
+        </SidebarIcon>
         {onSelectPersonalView && (
           <RailMenu label={t("savedViews.section")} icon={<Bookmark />} current={!settingsPageOpen && !!activePersonalViewId}>
             <DropdownMenuItem onSelect={() => onSelectPersonalView(MY_TASKS_VIEW_ID)}>
@@ -455,7 +458,7 @@ export function Sidebar({
               <DropdownMenuItem
                 onSelect={() => {
                   suppressMenuCloseFocusRef.current = true;
-                  onOpenTeamModal("create");
+                  onOpenTeam("create");
                 }}
                 className="text-text-secondary"
               >
@@ -465,7 +468,7 @@ export function Sidebar({
               <DropdownMenuItem
                 onSelect={() => {
                   suppressMenuCloseFocusRef.current = true;
-                  onOpenTeamModal("join");
+                  onOpenTeam("join");
                 }}
                 className="text-text-secondary"
               >
@@ -475,7 +478,7 @@ export function Sidebar({
               <DropdownMenuItem
                 onSelect={() => {
                   suppressMenuCloseFocusRef.current = true;
-                  onOpenTeamModal("members");
+                  onOpenTeam("members");
                 }}
                 className="text-text-secondary"
               >
@@ -491,7 +494,9 @@ export function Sidebar({
                 variant="ghost"
                 size="icon-sm"
                 data-sidebar-trigger="team-settings"
-                onClick={() => onOpenTeamModal("general")}
+                aria-current={teamPageOpen ? "page" : undefined}
+                className="aria-[current=page]:bg-active-surface aria-[current=page]:text-primary"
+                onClick={() => onOpenTeam("general")}
                 aria-label={t("sidebar.teamSettings")}
               >
                 <Settings className="h-4 w-4" />
@@ -701,12 +706,18 @@ export function Sidebar({
                 </button>
               );
             })}
-            {onOpenTrash && (
-              <button type="button" className={PINNED_VIEW_CLASS} onClick={event => onOpenTrash(event.currentTarget)}>
-                <Trash2 className="size-4 text-muted-foreground" aria-hidden="true" />
-                {t("tools.trash")}
-              </button>
-            )}
+            <button
+              type="button"
+              aria-current={!settingsPageOpen && !activePersonalViewId && navigation.kind === "trash" ? "page" : undefined}
+              className={PINNED_VIEW_CLASS}
+              onClick={() => {
+                onSelectNavigation({ kind: "trash" });
+                onCloseMobile();
+              }}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+              {t("tools.trash")}
+            </button>
           </div>
         </nav>
 
@@ -789,9 +800,11 @@ export function Sidebar({
                       }}
                       className={cn(
                         "flex min-w-0 flex-1 items-center justify-between rounded-lg px-2.5 py-2 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                        isAdmin && "pr-10 max-lg:pr-14 pointer-coarse:pr-14",
+                        "max-lg:min-h-11 pointer-coarse:min-h-11",
                         isSelected
                           ? "bg-active-surface font-medium text-foreground"
-                          : "text-text-secondary hover:bg-accent hover:text-foreground",
+                          : "text-text-secondary group-hover:bg-accent group-hover:text-foreground",
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
@@ -822,7 +835,11 @@ export function Sidebar({
                             aria-label={t("sidebar.projectOptionsAria", {
                               name: project.name,
                             })}
-                            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-[opacity,color,background-color] outline-none hover:bg-card hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50 group-hover:opacity-100 data-[state=open]:bg-card data-[state=open]:opacity-100 max-lg:size-11 pointer-coarse:size-11 lg:pointer-fine:opacity-0"
+                            className={cn(
+                              "absolute right-1 flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none max-lg:size-11 pointer-coarse:size-11",
+                              "motion-safe:transition-[opacity,color,background-color] motion-safe:duration-150 lg:pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
+                              "hover:bg-primary/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-primary/10 data-[state=open]:text-foreground",
+                            )}
                           >
                             <MoreHorizontal className="h-3.5 w-3.5" />
                           </button>
@@ -1032,7 +1049,7 @@ export function Sidebar({
           {icons && (
             <SidebarIcon
               label={t("settings.title")}
-              aria-current={settingsPageOpen ? "page" : undefined}
+              aria-current={settingsPageOpen && !teamPageOpen ? "page" : undefined}
               onClick={event => onOpenSettings(event.currentTarget)}
             >
               <Settings />
@@ -1081,7 +1098,7 @@ export function Sidebar({
             >
               <DropdownMenuLabel className="truncate" title={user.email}>{user.email}</DropdownMenuLabel>
               <DropdownMenuItem
-                aria-current={settingsPageOpen ? "page" : undefined}
+                aria-current={settingsPageOpen && !teamPageOpen ? "page" : undefined}
                 onSelect={() => {
                   pendingAccountSettingsRef.current = true;
                   if (!isDesktop) onCloseMobile();

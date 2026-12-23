@@ -153,7 +153,7 @@ export interface RegisterRequest {
   username: string;
   password: string;
   displayName: string;
-  /** Required only for invite-only registration. */
+  /** When present, activate as a team member. Required in invite-only mode. */
   inviteCode?: string;
   /** Optional preferred locale; when omitted or null, backend resolves from Accept-Language (default "zh-CN"). */
   locale?: AppLocale | null;
@@ -413,6 +413,14 @@ export interface JoinWorkspaceRequest {
   inviteCode: string;
 }
 
+export interface InvitePreviewResponse {
+  name: string;
+  canRegister: boolean;
+  reviewRequired: boolean;
+  /** Only returned for an authenticated member. */
+  memberWorkspaceId: string | null;
+}
+
 export interface RegenerateInviteCodeResponse {
   inviteCode: string;
 }
@@ -665,7 +673,7 @@ export interface ReorderSubtasksRequest {
 
 export type PushScope = "personal" | "team";
 export type PushPlatform = "telegram" | "feishu" | "wecom" | "dingtalk";
-export type PushEvent = "reminder" | "creation" | "statusChange" | "assignment" | "mention" | "comment";
+export type PushEvent = "reminder" | "creation" | "statusChange" | "deletion" | "assignment" | "mention" | "comment";
 export type PushMode = "private" | "brief" | "detail";
 
 export interface PushAppInfo { platform: PushPlatform; revision: string }

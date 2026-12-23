@@ -50,13 +50,19 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
     private async Task<TaskMessage?> MessageAsync(PushChannel channel, PushDelivery delivery, CancellationToken ct)
     {
         if (!channel.Subscribes(delivery.Kind)) return null;
-        var task = await db.Tasks.AsNoTracking().Where(t => t.Id == delivery.TaskId &&
+        // Only this move to trash may bypass the active-task filter. Restoring invalidates it.
+        var tasks = db.Tasks.AsNoTracking();
+        if (delivery.Kind == "deletion")
+            tasks = tasks.IgnoreQueryFilters().Where(t => t.DeletedAt == delivery.CreatedAt);
+        var task = await tasks.Where(t => t.Id == delivery.TaskId &&
                 t.WorkspaceId == channel.WorkspaceId && !t.Workspace.Disabled)
             .Select(t => new { t.Id, t.AssigneeId, t.CreatedByUserId, t.Status, t.ProjectId, t.Title, t.DueAt, t.Priority,
                 TeamLocale = t.Workspace.CreatedByUser!.Locale,
                 Project = t.Project == null ? null : t.Project.Name,
                 Owner = t.Assignee == null ? null : t.Assignee.DisplayName }).SingleOrDefaultAsync(ct);
         if (task == null || !channel.IncludesProject(task.ProjectId)) return null;
+        if (delivery.Kind == "deletion" && channel.UserId is Guid subscriber &&
+            subscriber != task.CreatedByUserId && subscriber != task.AssigneeId) return null;
         if (delivery.Kind == "statusChange" && channel.UserId is Guid userId &&
             userId != (task.AssigneeId ?? task.CreatedByUserId)) return null;
         if (delivery.Kind is "assignment" or "reminder" && (task.Status == TodoTaskStatus.Done ||
@@ -78,6 +84,7 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
         {
             "creation" => english ? "Task created" : "任务创建",
             "statusChange" => english ? "Task status changed" : "任务状态变更",
+            "deletion" => english ? "Task deleted" : "删除任务",
             "assignment" => english ? "Task assigned" : "任务指派",
             "mention" => english ? "Mention in a comment" : "评论提及",
             "comment" => english ? "New comment" : "任务评论",
@@ -94,6 +101,7 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
                 "statusChange" when delivery.NewStatus == TodoTaskStatus.Done => "✅",
                 "statusChange" when delivery.PreviousStatus == TodoTaskStatus.Done => "↩️",
                 "statusChange" => "🔄",
+                "deletion" => "🗑️",
                 "assignment" => "📌",
                 "mention" => "📣",
                 "comment" => "💬",
@@ -104,6 +112,8 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
             entities = [new("bold", icon.Length + 1, title.Length)];
         }
         text += telegram ? "\n\n" : "\n";
+        if (channel.Mode == "private" && delivery.Kind == "deletion")
+            return new(text + (english ? "A task was moved to Trash." : "任务已移入回收站。"), entities);
         if (channel.Mode == "private")
             return new(text + (english ? "Open NextTodo for details." : "请登录 NextTodo 查看详情。"), entities);
         entities?.Add(new("bold", text.Length, task.Title.Length));

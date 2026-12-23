@@ -28,13 +28,13 @@ public sealed record SiteSettings
     public string Banner { get; init; } = "";
     public string Popup { get; init; } = "";
 
-    internal bool NeedsReview() => ReviewRequired && !(RegistrationMode == RegistrationMode.InviteOnly && InviteExempt);
+    internal bool NeedsReview(bool invited) => ReviewRequired && !(invited && InviteExempt);
 
     public AuthConfigResponse PublicConfig()
     {
         var mode = RegistrationMode == RegistrationMode.InviteOnly && !AllowInvitedRegistration
             ? RegistrationMode.Disabled : RegistrationMode;
-        return new(mode, NeedsReview(), AllowReapply, LoginNotice, Maintenance);
+        return new(mode, NeedsReview(RegistrationMode == RegistrationMode.InviteOnly), AllowReapply, LoginNotice, Maintenance);
     }
 
     public static void ValidateLimit(int? value, bool positive = false, int maximum = 1_000_000)

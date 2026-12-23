@@ -514,11 +514,10 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
 
     // Open Team Settings -> Members tab reflects updated displayName immediately
     await user.click(screen.getByRole("button", { name: "团队设置" }));
-    const teamDialog = await screen.findByRole("dialog", {
-      name: "团队与工作区",
-    });
-    await user.click(within(teamDialog).getByRole("tab", { name: "成员 (2)" }));
-    expect(within(teamDialog).getByText("Nova Lin v1")).toBeInTheDocument();
+    const teamPage = await screen.findByRole("main", { name: "团队与工作区" });
+    await user.click(within(teamPage).getByRole("button", { name: "成员 (2)" }));
+    expect(window.location.hash).toBe("#/team/members");
+    expect(within(teamPage).getByText("Nova Lin v1")).toBeInTheDocument();
   });
 
   it("discards password fields on Escape or cancel without resetting a profile edit", async () => {
@@ -957,9 +956,45 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     expect(screen.getByText("已阻止")).toBeInTheDocument();
   });
 
-  it("triggers TeamSettingsModal tabs (general, members, create, join) from the Workspaces section", async () => {
+  it("keeps the team page open when switching workspaces and isolates the name draft and permissions", async () => {
     const user = userEvent.setup();
-    const onOpenTeamModal = vi.fn();
+    window.history.replaceState(null, "", "#/team");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/auth/me") return okJson({ user: BASE_USER, workspaces: [WORKSPACE_1, WORKSPACE_2] });
+      if (url.includes("/summary")) return okJson(SUMMARY);
+      return okJson({ items: [], unreadCount: 0 });
+    });
+    render(<App />);
+    const input = await screen.findByLabelText("工作区名称");
+    await user.type(input, " A");
+    const select = screen.getByRole("combobox", { name: "当前工作区" });
+    await user.click(select);
+    await user.click(screen.getByRole("option", { name: WORKSPACE_2.name }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("工作区名称尚未保存");
+    await user.keyboard("{Escape}");
+    expect(input).toHaveValue(WORKSPACE_1.name + " A");
+    await user.click(select);
+    await user.click(screen.getByRole("option", { name: WORKSPACE_2.name }));
+    await user.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(window.location.hash).toBe("#/team");
+    expect(await screen.findByLabelText("工作区名称")).toHaveValue(WORKSPACE_2.name);
+    expect(screen.getByLabelText("工作区名称")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "团队推送" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-invite-code")).not.toBeInTheDocument();
+
+    act(() => {
+      window.history.replaceState(null, "", "#/team/push");
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    expect(window.location.hash).toBe("#/team");
+    expect(screen.getByRole("button", { name: "工作区设置", current: "page" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "团队推送" })).not.toBeInTheDocument();
+  });
+
+  it("opens team sections and actions from the Workspaces section", async () => {
+    const user = userEvent.setup();
+    const onOpenTeam = vi.fn();
     const onSelectWorkspace = vi.fn();
 
     render(
@@ -978,7 +1013,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
               onChangeTaskDetailsWidth={vi.fn()}
               onChangeLocale={vi.fn()}
               onSelectWorkspace={onSelectWorkspace}
-              onOpenTeamModal={onOpenTeamModal}
+              onOpenTeam={onOpenTeam}
               onBack={vi.fn()}
               onOpenMobileSidebar={vi.fn()}
               onExpandDesktopSidebar={vi.fn()}
@@ -990,10 +1025,10 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
 
     const activeCard = screen.getByTestId(`settings-workspace-${WORKSPACE_1.id}`);
     await user.click(within(activeCard).getByRole("button", { name: "团队设置" }));
-    expect(onOpenTeamModal).toHaveBeenLastCalledWith("general");
+    expect(onOpenTeam).toHaveBeenLastCalledWith("general");
 
     await user.click(within(activeCard).getByRole("button", { name: "成员" }));
-    expect(onOpenTeamModal).toHaveBeenLastCalledWith("members");
+    expect(onOpenTeam).toHaveBeenLastCalledWith("members");
 
     const otherCard = screen.getByTestId(`settings-workspace-${WORKSPACE_2.id}`);
     await user.click(
@@ -1002,10 +1037,10 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     expect(onSelectWorkspace).toHaveBeenCalledWith(WORKSPACE_2.id);
 
     await user.click(screen.getByRole("button", { name: /创建新团队/ }));
-    expect(onOpenTeamModal).toHaveBeenLastCalledWith("create");
+    expect(onOpenTeam).toHaveBeenLastCalledWith("create");
 
     await user.click(screen.getByRole("button", { name: /通过邀请码加入/ }));
-    expect(onOpenTeamModal).toHaveBeenLastCalledWith("join");
+    expect(onOpenTeam).toHaveBeenLastCalledWith("join");
   });
 
   // ---------------------------------------------------------------------------
@@ -1491,9 +1526,9 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
 
     // Team Settings -> Members tab MUST render reconciled "林晚 Pro"
     await user.click(screen.getByRole("button", { name: "团队设置" }));
-    const dialog = await screen.findByRole("dialog", { name: "团队与工作区" });
-    await user.click(within(dialog).getByRole("tab", { name: "成员 (2)" }));
-    expect(within(dialog).getByText("林晚 Pro")).toBeInTheDocument();
+    const page = await screen.findByRole("main", { name: "团队与工作区" });
+    await user.click(within(page).getByRole("button", { name: "成员 (2)" }));
+    expect(within(page).getByText("林晚 Pro")).toBeInTheDocument();
   });
 
   it("Important #4: standalone SettingsPage persists listDensity & defaultView via localStorage across remount, and standalone ProfileSection updates dirty & Reset baseline", async () => {
@@ -1648,7 +1683,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     );
   });
 
-  it("Important #6: preserves focus when jumping from TeamSettingsModal inside Settings and when leaving Settings opened via CommandPalette", async () => {
+  it("preserves focus from the command palette through settings and the team page back to tasks", async () => {
     const user = userEvent.setup();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
@@ -1690,7 +1725,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     expect(window.location.hash).toBe("#/settings");
     expect(screen.getByRole("heading", { name: "设置" })).toHaveFocus();
 
-    // Path 2: Inside Settings -> Workspaces -> Team Settings modal -> "前往设置" lands focus on Settings <h1> (not body)
+    // Settings -> Workspaces -> Team page focuses its heading.
     await user.click(screen.getByRole("button", { name: "工作区与团队" }));
     const activeWsCard = screen.getByTestId(
       `settings-workspace-${WORKSPACE_1.id}`,
@@ -1698,20 +1733,15 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     await user.click(
       within(activeWsCard).getByRole("button", { name: "团队设置" }),
     );
-    const teamDialog = await screen.findByRole("dialog", {
-      name: "团队与工作区",
-    });
-    await user.click(
-      within(teamDialog).getByRole("button", { name: "前往设置" }),
-    );
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("dialog", { name: "团队与工作区" }),
-      ).not.toBeInTheDocument(),
-    );
-    expect(window.location.hash).toBe("#/settings/appearance");
-    expect(screen.getByRole("heading", { name: "设置" })).toHaveFocus();
-    expect(document.activeElement).not.toBe(document.body);
+    const teamPage = await screen.findByRole("main", { name: "团队与工作区" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("#/team");
+    expect(within(teamPage).getByRole("heading", { name: "团队与工作区" })).toHaveFocus();
+    const create = within(teamPage).getByRole("button", { name: "创建团队" });
+    await user.click(create);
+    expect(screen.getByRole("dialog", { name: "创建团队" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(create).toHaveFocus());
 
     // Click "返回任务" -> restores focus to a live task-view control (NOT document.body)
     await user.click(screen.getByRole("button", { name: "返回任务" }));
@@ -1781,7 +1811,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
 
     await user.click(screen.getByRole("button", { name: /创建新团队/ }));
     const createDialog = await screen.findByRole("dialog", {
-      name: "团队与工作区",
+      name: "创建团队",
     });
     await user.type(
       within(createDialog).getByLabelText("新团队工作区名称"),
@@ -1818,7 +1848,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
 
     await user.click(screen.getByRole("button", { name: /通过邀请码加入/ }));
     const joinDialog = await screen.findByRole("dialog", {
-      name: "团队与工作区",
+      name: "加入团队",
     });
     await user.type(
       within(joinDialog).getByLabelText("团队邀请码"),
@@ -2316,10 +2346,8 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
 
     // Account A starts a workspace join via TeamSettingsModal (no AbortSignal) AND an un-aborted tasks.list call
     await user.click(screen.getByRole("button", { name: "团队设置" }));
-    const teamDialog = await screen.findByRole("dialog", {
-      name: "团队与工作区",
-    });
-    await user.click(within(teamDialog).getByRole("tab", { name: "加入团队" }));
+    await user.click(screen.getByRole("button", { name: "加入团队" }));
+    const teamDialog = await screen.findByRole("dialog", { name: "加入团队" });
     await user.type(
       within(teamDialog).getByLabelText("团队邀请码"),
       "STALE1234",
@@ -2333,7 +2361,7 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     await user.keyboard("{Escape}");
     await waitFor(() =>
       expect(
-        screen.queryByRole("dialog", { name: "团队与工作区" }),
+        screen.queryByRole("dialog", { name: "加入团队" }),
       ).not.toBeInTheDocument(),
     );
     await openAccountMenu(user);

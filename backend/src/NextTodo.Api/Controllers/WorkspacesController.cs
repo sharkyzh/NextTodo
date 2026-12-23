@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using NextTodo.Api.Infrastructure;
 using NextTodo.Application.Contracts;
 using NextTodo.Application.Workspaces;
@@ -27,6 +28,13 @@ public sealed class WorkspacesController(WorkspaceUseCases useCases) : Controlle
         [FromBody] UpdateWorkspaceRequest request,
         CancellationToken cancellationToken)
         => Ok(await useCases.UpdateAsync(CurrentUser.RequireId(User), wid, request, cancellationToken));
+
+    [HttpPost("invite-preview")]
+    [AllowAnonymous]
+    [EnableRateLimiting("invite-preview")]
+    public async Task<ActionResult<InvitePreviewResponse>> PreviewInvite(
+        [FromBody] JoinWorkspaceRequest request, CancellationToken cancellationToken)
+        => Ok(await useCases.PreviewInviteAsync(CurrentUser.FindId(User), request, cancellationToken));
 
     [HttpPost("join")]
     public async Task<ActionResult<WorkspaceSummaryDto>> Join(

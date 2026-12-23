@@ -17,7 +17,7 @@ import { ThemeProvider } from "@/lib/theme";
 import { ToastProvider } from "@/components/ui/ToastProvider";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 import { TaskInspector } from "@/components/tasks/TaskInspector";
-import { TeamSettingsModal } from "@/components/modals/TeamSettingsModal";
+import { TeamPageFixture } from "@/test/TeamPageFixture";
 
 const ADMIN_USER: UserDto = {
   id: "u-admin",
@@ -386,12 +386,55 @@ describe("Personal task views", () => {
 
     const trash = screen.getByRole("button", { name: "回收站" });
     expect(screen.getByRole("button", { name: "已归档" }).parentElement).toContainElement(trash);
+    const queryCount = queries.length;
     await user.click(trash);
-    expect(await screen.findByText("暂无可恢复的任务")).toBeVisible();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(trash).toHaveFocus());
-    await user.click(header.getByRole("button", { name: "看板" }));
-    expect(await header.findByRole("button", { name: "任务模板" })).toBeVisible();
+    const main = within(screen.getByRole("main"));
+    expect(await main.findByText("回收站是空的")).toBeVisible();
+    expect(main.getByRole("heading", { name: "回收站" })).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trash).toHaveAttribute("aria-current", "page");
+    expect(main.queryByRole("button", { name: /看板|新建任务|高级筛选|批量操作/ })).not.toBeInTheDocument();
+    expect(main.queryByRole("checkbox")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}nv");
+    expect(trash).toHaveFocus();
+    expect(trash).toHaveAttribute("aria-current", "page");
+    expect(queries).toHaveLength(queryCount);
+    expect(created).toHaveLength(0);
+    await user.keyboard("2");
+    await user.click(await main.findByRole("button", { name: "看板" }));
+    expect(await main.findByRole("button", { name: "任务模板" })).toBeVisible();
+  });
+
+  it("updates a reopened trash page when a pending restore succeeds", async () => {
+    const user = userEvent.setup();
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    let finishRestore!: () => void;
+    let restored = false;
+    const deleted = { id: "deleted", title: "待恢复", deletedAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000) };
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const path = new URL(String(input), window.location.origin).pathname;
+      if (path.endsWith("/tasks/trash")) return Promise.resolve(okJson(restored ? [] : [deleted]));
+      if (path.endsWith("/tasks/deleted/restore")) {
+        return new Promise<Response>(resolve => {
+          finishRestore = () => {
+            restored = true;
+            resolve(new Response(null, { status: 204 }));
+          };
+        });
+      }
+      return fallback(input, init);
+    });
+    render(workspace());
+    const trash = await screen.findByRole("button", { name: "回收站" });
+    await user.click(trash);
+    await user.click(await screen.findByRole("button", { name: "恢复「待恢复」" }));
+    await user.click(screen.getByRole("button", { name: "已归档" }));
+    await screen.findByRole("heading", { name: "已归档" });
+    await user.click(trash);
+    expect(await screen.findByText(deleted.title)).toBeVisible();
+    await act(async () => finishRestore());
+    expect(await screen.findByText("回收站是空的")).toBeVisible();
+    expect(screen.queryByText(deleted.title)).not.toBeInTheDocument();
   });
 
   it("opens advanced filters without focusing the match selector and restores keyboard focus on Escape", async () => {
@@ -1695,18 +1738,15 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     const noop = vi.fn();
     const asyncNoop = vi.fn().mockResolvedValue(undefined);
 
-    // Admin sees invite code in TeamSettingsModal
+    // Admin sees the invite code on the team page.
     const { rerender } = render(
       <ToastProvider>
-        <TeamSettingsModal
-          open
-          initialTab="general"
+        <TeamPageFixture
+          initialSection="general"
           user={ADMIN_USER}
           workspace={ADMIN_WORKSPACE}
           members={MEMBERS}
-          onClose={noop}
           onWorkspaceUpdated={noop}
-          onWorkspaceCreatedOrJoined={noop}
           onLeftWorkspace={noop}
           onMembersChanged={asyncNoop}
         />
@@ -1715,8 +1755,19 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     expect(screen.getByTestId("workspace-invite-code")).toHaveTextContent(
       "NEXTTODO99",
     );
-    expect(screen.getByRole("button", { name: "退出" })).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "成员 (2)" }));
+    await user.click(screen.getByRole("button", { name: "复制邀请链接" }));
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/#/invite/NEXTTODO99`);
+    for (const name of ["重新生成邀请码", "退出"]) {
+      const trigger = screen.getByRole("button", { name });
+      await user.click(trigger);
+      const dialog = screen.getByRole("alertdialog");
+      expect(dialog).toHaveTextContent(name === "退出" ? "取消指派" : "立即失效");
+      expect(within(dialog).getByRole("button", { name: "取消" })).toHaveFocus();
+      await user.keyboard("{Escape}");
+      expect(trigger).toHaveFocus();
+      expect(noop).not.toHaveBeenCalled();
+    }
+    await user.click(screen.getByRole("button", { name: "成员 (2)" }));
     expect(
       screen.getByRole("button", { name: "移除 Alex Rivera" }),
     ).toBeDisabled();
@@ -1725,15 +1776,12 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     // Member does NOT see invite code
     rerender(
       <ToastProvider>
-        <TeamSettingsModal
-          open
-          initialTab="general"
+        <TeamPageFixture
+          initialSection="general"
           user={MEMBER_USER}
           workspace={MEMBER_WORKSPACE}
           members={MEMBERS}
-          onClose={noop}
           onWorkspaceUpdated={noop}
-          onWorkspaceCreatedOrJoined={noop}
           onLeftWorkspace={noop}
           onMembersChanged={asyncNoop}
         />
@@ -1743,10 +1791,11 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
       screen.queryByRole("button", { name: /^移除 / }),
     ).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "工作区" }));
+    await user.click(screen.getByRole("button", { name: "工作区设置" }));
     expect(
       screen.queryByTestId("workspace-invite-code"),
     ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "复制邀请链接" })).not.toBeInTheDocument();
     expect(
       screen.getByText(/邀请码仅对工作区管理员可见/i),
     ).toBeInTheDocument();
@@ -1761,15 +1810,12 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
     const onMembersChanged = vi.fn().mockResolvedValue(undefined);
     render(
       <ToastProvider>
-        <TeamSettingsModal
-          open
-          initialTab="members"
+        <TeamPageFixture
+          initialSection="members"
           user={ADMIN_USER}
           workspace={ADMIN_WORKSPACE}
           members={MEMBERS}
-          onClose={vi.fn()}
           onWorkspaceUpdated={vi.fn()}
-          onWorkspaceCreatedOrJoined={vi.fn()}
           onLeftWorkspace={vi.fn()}
           onMembersChanged={onMembersChanged}
         />

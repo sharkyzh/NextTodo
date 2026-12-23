@@ -57,6 +57,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { AuthView } from "@/components/auth/AuthView";
+import { useInviteLink } from "@/components/auth/useInviteLink";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 import { SiteContext, SiteNotice, TeamUsage, type SiteAccess } from "@/components/admin/SiteAccess";
 import {
@@ -1405,13 +1406,48 @@ function AppContent() {
     }
   }, [isInAdminRoute, user, refreshMeSilently]);
 
-  if (bootstrapping) {
+  const invite = useInviteLink(
+    locationState.hash, navigatePath, bootstrapping ? undefined : user?.id ?? null,
+    handleSelectWorkspace, handleWorkspaceCreatedOrJoined,
+  );
+
+  if (bootstrapping || invite.loading) {
     return <AppLoadingScreen />;
+  }
+
+  if (invite.error || (user && invite.invitation)) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-background px-4">
+        <Card className="w-full max-w-sm gap-4 p-6">
+          <UserPlus className="size-6 text-primary" />
+          <h1 className="text-lg font-semibold wrap-anywhere">
+            {invite.invitation ? t("invite.team", { name: invite.invitation.name }) : t("app.joinWorkspaceError")}
+          </h1>
+          {invite.error ? (
+            <p role="alert" className="text-sm wrap-anywhere text-danger-text">{invite.error}</p>
+          ) : (
+            <p className="text-sm wrap-anywhere text-muted-foreground">{t("invite.confirm", { email: user?.email ?? "" })}</p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" disabled={invite.joining} onClick={invite.dismiss}>{t("common.cancel")}</Button>
+            {invite.error ? (
+              invite.retry && <Button onClick={invite.retry}>{t("common.retry")}</Button>
+            ) : (
+              <Button disabled={invite.joining} onClick={() => void invite.join()}>
+                {invite.joining && <Loader2 className="size-4 animate-spin" />}
+                {t("teamModal.joinTeam")}
+              </Button>
+            )}
+          </div>
+        </Card>
+      </main>
+    );
   }
 
   if (!user) {
     return (
       <AuthView
+        invitation={invite.invitation}
         onAuthenticated={applyAuth}
         beforeAuthenticate={waitForPendingAccountCookieWrites}
         sessionNotice={sessionExpired ? t("app.sessionExpired") : null}

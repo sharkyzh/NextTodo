@@ -119,7 +119,7 @@ public sealed class AccountUseCases(
 
             await SetUsernameAsync(user, username, cancellationToken);
 
-            var team = inviteOnly
+            var team = inviteCode.Length > 0
                 ? await workspaces.FindWorkspaceByInviteCodeAsync(inviteCode, cancellationToken)
                     ?? throw UseCaseException.NotFound("INVALID_INVITE_CODE", BackendMessages.InvalidInviteCode)
                 : null;
@@ -128,7 +128,7 @@ public sealed class AccountUseCases(
             user.Reason = request.Reason?.Trim() ?? "";
             if (previous is null) users.Add(user);
 
-            if (config.NeedsReview())
+            if (config.NeedsReview(team is not null))
             {
                 if (team is not null)
                     await policy.CheckInviteAsync(team, user.Id, config, true, false, cancellationToken);

@@ -26,7 +26,6 @@ import {
   SlidersHorizontal,
   User,
 } from "lucide-react";
-import type { TeamModalTab } from "@/components/modals/TeamSettingsModal";
 import { Button } from "@/components/ui/button";
 import { AppHeader } from "@/components/AppShell";
 import { useI18n } from "@/lib/i18n";
@@ -47,7 +46,7 @@ import {
   writeStoredTaskDetailsWidth,
 } from "@/lib/preferences";
 import { cn } from "@/lib/utils";
-import type { SettingsSectionId } from "./settingsNav";
+import type { SettingsSectionId, TeamDestination } from "./settingsNav";
 import { ProfileSection } from "./sections/ProfileSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import type { SidebarPreferences } from "@/lib/useDesktopSidebar";
@@ -106,7 +105,7 @@ interface SettingsPageProps {
   onDesktopPermissionChange?: (permission: DesktopNotificationPermission) => void;
   onOpenNotifications?: () => void;
   onSelectWorkspace?: (workspaceId: string) => void;
-  onOpenTeamModal?: (tab: TeamModalTab) => void;
+  onOpenTeam?: (destination: TeamDestination) => void;
 }
 
 interface NavItemDef {
@@ -166,7 +165,7 @@ export function SettingsPage({
   onDesktopPermissionChange,
   onOpenNotifications,
   onSelectWorkspace,
-  onOpenTeamModal,
+  onOpenTeam,
 }: SettingsPageProps) {
   const { t } = useI18n();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -426,7 +425,7 @@ export function SettingsPage({
               workspaces={workspaces}
               activeWorkspace={activeWorkspace}
               onSelectWorkspace={onSelectWorkspace}
-              onOpenTeamModal={onOpenTeamModal}
+              onOpenTeam={onOpenTeam}
             />
           )}
         </SettingsPane>

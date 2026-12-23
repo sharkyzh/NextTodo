@@ -6,9 +6,9 @@ export const MY_TASKS_VIEW_ID = "my-tasks";
 export const SAVED_VIEW_NAME_LIMIT = 60;
 
 export type SavedTaskViewPresentation = "list" | "calendar";
-export type SavedTaskViewScope = Exclude<
+export type SavedTaskViewScope = Extract<
   NavigationSelection,
-  { kind: "calendar" } | { kind: "dashboard" }
+  { kind: "view" } | { kind: "project" }
 >;
 
 export interface SavedTaskView {
