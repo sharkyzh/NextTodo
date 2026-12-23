@@ -6,6 +6,18 @@ const { releaseVersion } = require("./version.cjs");
 const root = resolve(__dirname, "..");
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 
+function needsTag(channel, version, before) {
+  return channel === "Dev" || !before
+    || !git("ls-tree", "--name-only", before, "--", "version.json")
+    || releaseVersion(root, channel, before) !== version;
+}
+
+function checkLocalTag(tag, head) {
+  const local = git("for-each-ref", "--format=%(objectname)", "refs/tags/" + tag);
+  if (local && local !== head) throw new Error(tag + " 已指向其他对象，取消本次推送。");
+  return local;
+}
+
 function pushRelease() {
   const channel = git("branch", "--show-current");
   if (!["Dev", "master"].includes(channel)) {
@@ -19,33 +31,36 @@ function pushRelease() {
   const remote = new Map(git("ls-remote", "--refs", "origin", branch, ref)
     .split("\n").filter(Boolean).map(line => line.split("\t").reverse()));
   const before = remote.get(branch);
-  if (before === head) {
-    console.log("远程分支已是当前提交，无需推送。");
-    return;
-  }
-  if (before) git("merge-base", "--is-ancestor", before, head);
-  const release = channel === "Dev" || !before
-    || !git("ls-tree", "--name-only", before, "--", "version.json")
-    || releaseVersion(root, channel, before) !== version;
-  const refs = [head + ":" + branch];
+  const synced = before === head;
+  if (before && !synced) git("merge-base", "--is-ancestor", before, head);
+  // A synced stable tip is eligible for repair only if it changed the version itself.
+  const base = synced && channel === "master"
+    ? git("rev-list", "--parents", "-1", head).split(" ")[1] : before;
+  const release = needsTag(channel, version, base);
+  const refs = synced ? [] : [head + ":" + branch];
   let localTag;
   if (release) {
-    localTag = git("for-each-ref", "--format=%(objectname)", ref);
-    if ((localTag && localTag !== head) || (remote.has(ref) && remote.get(ref) !== head)) {
+    localTag = checkLocalTag(tag, head);
+    if (remote.has(ref) && remote.get(ref) !== head) {
       throw new Error(tag + " 已指向其他对象，取消本次推送。");
     }
-    refs.push(head + ":" + ref);
+    if (!remote.has(ref)) refs.push(head + ":" + ref);
   }
 
-  git("push", "--atomic", "--no-follow-tags", "origin", ...refs);
+  if (refs.length) git("push", "--atomic", "--no-follow-tags", "origin", ...refs);
   // Leave no local release tag behind if the server rejects the push.
   if (release && !localTag) git("tag", "--no-sign", tag, head);
-  console.log(release ? "已推送 " + channel + " 和 " + tag : "基础版本未变，仅推送 master。");
+  console.log(!refs.length ? "远程分支和发布状态已同步。"
+    : release ? "已同步 " + channel + " 和 " + tag : "基础版本未变，仅推送 master。");
 }
 
-try {
-  pushRelease();
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+if (require.main === module) {
+  try {
+    pushRelease();
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }
+
+module.exports = { needsTag, checkLocalTag };

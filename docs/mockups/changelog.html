@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN" class="glass">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'">
+  <title>关于 NextTodo · 更新日志分组预览</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: light-dark(#f7f9fc, #111317);
+      --surface: light-dark(#fff, #1d222b);
+      --muted: light-dark(#ebf1f8, #151b24);
+      --hover: light-dark(#eaf1fa, #2b3544);
+      --line: light-dark(#dfe6f0, #343b48);
+      --ink: light-dark(#1b2028, #eef3fb);
+      --sub: light-dark(#444b55, #bdc5d0);
+      --dim: light-dark(#576578, #a9b7ca);
+      --brand: light-dark(#1a63d8, #93c5fd);
+      --blue: light-dark(#e0edff, #20395b);
+      --glow: light-dark(#c8e4ff, #183659);
+      --haze: light-dark(#e2f0fe, #15273d);
+      --shadow: 0 2px 6px rgb(15 38 70 / 4%);
+    }
+    :root.dark { color-scheme: dark; --shadow: 0 2px 6px rgb(0 0 0 / 22%); }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--canvas);
+      color: var(--ink);
+      font: 14px/1.55 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    .glass body {
+      background: radial-gradient(ellipse 56% 65% at 52% 51%, var(--glow), var(--haze) 45%, transparent) fixed var(--canvas);
+    }
+    h1,h2,h3,p,ul { margin: 0; }
+    button,summary { font: inherit; cursor: pointer; color: inherit; border: none; background: none; padding: 0; }
+    button:focus-visible,summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .symbols { position: absolute; width: 0; height: 0; }
+    main { max-width: 848px; padding: 28px 24px 48px; margin: auto; }
+    header,.version,.bar,.tools,.tabs,h2,button,summary,.tags,.name,h3 { display: flex; align-items: center; gap: 8px; }
+    header,.version,.bar { justify-content: space-between; }
+    header { margin-bottom: 18px; }
+    h1 { font-size: 20px; letter-spacing: -.4px; }
+    button { justify-content: center; border-radius: 8px; color: var(--sub); min-height: 32px; font-size: 13px; }
+    .tools button { padding: 0 8px; gap: 6px; }
+    .switch { width: 26px; padding: 3px; border-radius: 12px; background: var(--dim); }
+    .switch::before { content: ""; display: block; background: white; width: 10px; height: 10px; border-radius: 50%; }
+    [aria-checked="true"] .switch { background: var(--brand); }
+    [aria-checked="true"] .switch::before { margin-left: auto; }
+    :root:not(.dark) .sun,.dark .moon { display: none; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 20px 24px; }
+    .glass .card {
+      background: color-mix(in srgb, var(--surface) 79%, transparent);
+      backdrop-filter: blur(20px) saturate(135%);
+      box-shadow: inset 0 1px 0 light-dark(#ffffffba,#ffffff09), var(--shadow);
+    }
+    .version { color: var(--sub); margin-bottom: 18px; }
+    .version strong { color: var(--ink); font-weight: 600; font-size: 16px; }
+    h2 { font-size: 16px; }
+    h2 svg { color: var(--brand); width: 18px; height: 18px; }
+    .tabs { padding: 4px; background: var(--muted); border-radius: 9px; gap: 0; }
+    .tabs button { flex: 1; min-width: 68px; min-height: 28px; font-size: 12px; border-radius: 6px; white-space: nowrap; }
+    .tabs [aria-selected="true"] { color: var(--ink); font-weight: 600; background: var(--surface); box-shadow: 0 1px 4px #1029561c; }
+    .panel { margin-top: 14px; }
+    summary { list-style: none; min-height: 42px; border-radius: 7px; gap: 14px; padding: 5px 6px; }
+    summary::-webkit-details-marker { display: none; }
+    @media (hover: hover) { summary:hover,button:hover { background: var(--hover); } }
+    .chevron { color: var(--dim); width: 15px; height: 15px; }
+    details[open] > summary > .chevron { transform: rotate(180deg); }
+    .name { font-weight: 600; flex-wrap: wrap; gap: 5px 10px; }
+    .tags { gap: 5px; flex-wrap: wrap; }
+    code { color: var(--dim); font: 12px Consolas, monospace; }
+    .spacer { flex: 1; }
+    .tag { font-size: 12px; font-weight: 500; border-radius: 6px; padding: 1px 7px; white-space: nowrap; background: var(--muted); color: var(--sub); }
+    .installed,.docs { background: var(--blue); color: var(--brand); }
+    .feat { background: light-dark(#ddf6ed,#163e37); color: light-dark(#08634b,#81e6c2); }
+    .ui,.perf { background: light-dark(#eeeaff,#392e56); color: light-dark(#6341ac,#d2c0ff); }
+    .fix,.security { background: light-dark(#fff0d8,#472f1c); color: light-dark(#884700,#ffca7c); }
+    .breaking { background: light-dark(#ffe5e8,#532530); color: light-dark(#a5233a,#ffb4bc); }
+    .current { padding-left: 20px; position: relative; margin-bottom: 10px; }
+    .current::before { content: ""; position: absolute; left: 5px; top: 17px; width: 9px; height: 9px; background: var(--brand); box-shadow: 0 0 0 4px var(--blue); border-radius: 50%; }
+    .current .name { font-size: 16px; }
+    .changes { color: var(--sub); padding: 2px 8px 14px 6px; font-size: 13px; }
+    .changes h3 { font-size: 13px; color: var(--ink); font-weight: 600; margin: 4px 0 7px; }
+    .changes h3:not(:first-child) { margin-top: 14px; }
+    .changes ul { line-height: 1.7; padding-left: 18px; overflow-wrap: anywhere; }
+    li::marker { color: var(--dim); }
+    li + li { margin-top: 4px; }
+    .series { border-top: 1px solid var(--line); padding: 6px 0; }
+    .series:last-child { padding-bottom: 0; }
+    .series > summary { gap: 10px; padding-left: 1px; }
+    .layers { color: var(--brand); width: 18px; height: 18px; }
+    .count { color: var(--dim); font-size: 12px; }
+    .history { position: relative; padding-left: 28px; }
+    .history::before { content: ""; position: absolute; left: 9px; top: 0; bottom: 18px; width: 1px; background: var(--line); }
+    .history summary { position: relative; }
+    .history summary::before { content: ""; position: absolute; left: -22px; width: 7px; height: 7px; background: var(--dim); border-radius: 50%; }
+    .history details[open] > summary::before { background: var(--brand); }
+    .more { width: 100%; min-height: 36px; color: var(--brand); margin: 2px 0 6px; }
+    .more svg { width: 14px; }
+    .empty { padding: 46px 8px; text-align: center; color: var(--dim); }
+    .empty svg { width: 26px; height: 26px; display: block; margin: 0 auto 10px; }
+    [hidden] { display: none; }
+    @media (max-width: 1023px), (pointer: coarse) {
+      button,.tabs button,.tools button,summary,.more { min-height: 44px; }
+      .tools button { min-width: 44px; }
+    }
+    @media (max-width: 600px) {
+      main { padding: 12px; }
+      header,.version { margin-bottom: 12px; }
+      .card { padding: 14px; }
+      h1 { font-size: 18px; }
+      .bar { flex-direction: column; align-items: stretch; gap: 12px; }
+      .tools { gap: 0; }
+      .current .name,.version strong { font-size: 14px; }
+      .history { padding-left: 20px; }
+      .history summary::before { left: -14px; }
+      .history summary { flex-wrap: wrap; gap: 4px 8px; }
+      .history .tags { order: 5; width: 100%; padding-bottom: 3px; }
+      .changes { padding-right: 0; }
+      .current { padding-left: 0; }
+      .current::before { display: none; }
+      .current summary { padding-left: 0; gap: 6px; }
+      .current code { display: none; }
+      .current .changes { padding-left: 0; }
+      .panel { margin-top: 10px; }
+      .series > summary { gap: 7px; }
+    }
+    @media (max-width: 360px) {
+      h1 { font-size: 16px; }
+      .tools button { padding: 0 4px; }
+      .history summary { gap: 4px; }
+      .history code { font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="clock" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h6M12 7v5l3 2"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.9 13a9 9 0 0 1-10-10A9 9 0 1 0 20.9 13Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></symbol>
+  </svg>
+  <main>
+    <header>
+      <h1>关于 NextTodo</h1>
+      <div class="tools">
+        <button id="glass" role="switch" aria-checked="true">液态玻璃<span class="switch"></span></button>
+        <button id="theme" aria-label="深色模式" title="深色模式" aria-pressed="false">
+          <svg class="moon" aria-hidden="true"><use href="#moon"/></svg>
+          <svg class="sun" aria-hidden="true"><use href="#sun"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="card version">系统版本<strong id="version"></strong></div>
+    <section class="card" aria-labelledby="heading">
+      <div class="bar">
+        <h2 id="heading"><svg aria-hidden="true"><use href="#clock"/></svg>更新日志</h2>
+        <div role="tablist" aria-label="版本筛选" class="tabs">
+          <button role="tab" id="all">全部版本</button>
+          <button role="tab" id="stable">正式版</button>
+          <button role="tab" id="beta">Beta 版</button>
+        </div>
+      </div>
+      <div class="panel" role="tabpanel" id="log"></div>
+    </section>
+  </main>
+  <!-- 本地构建的离线快照，仅供设计预览。 -->
+  <script id="snapshot" type="application/json">
+  {"version":"0.0.2-beta.16","entries":[
+    {"version":"0.0.2-beta.16","groups":[{"category":"feat","items":["团队设置改为独立页面，可切换工作区、管理成员和配置团队推送。","打开邀请链接可预览团队名称，按站点规则注册加入，或登录后确认加入。","回收站支持按标题搜索，按删除日期分组并提示剩余恢复时间。","个人和团队渠道可订阅任务移入回收站时的删除通知，默认关闭。","首次启动将自动升级 SQLite 数据库至版本 12。升级前请停服并备份数据库、附件目录和 Data Protection 密钥环。"]}],"commit":"0f7630da"},
+    {"version":"0.0.2-beta.15","groups":[{"category":"feat","items":["个人和团队渠道可订阅任务创建及状态变更通知，两项默认关闭。仅设置截止时间时会提示如何开启提醒。","团队推送可搜索并勾选多个项目，选择全部项目时也会包含收件箱和新项目。","Telegram 支持用专属链接或六位绑定码验证账号，可在机器人私聊菜单查看绑定、测试推送和解绑。"]}],"commit":"7bc6ffd0"},
+    {"version":"0.0.2-beta.14","groups":[{"category":"ui","items":["支持用鼠标或键盘在任务列表中跨状态分组移动任务，按 Esc 可取消拖动。","桌面端可单独清除筛选条件，并在顶部工具栏切换看板分组。","可从快速添加栏使用任务模板，从侧边栏打开回收站。"]}],"commit":"0fcf1b59"},
+    {"version":"0.0.2-beta.13","groups":[{"category":"feat","items":["系统管理员可核对邮箱后永久删除非 root 账号，符合条件的单人空团队可一并删除。","删除前检查团队归属、管理员和已有内容。删除后保留历史评论和附件，评论作者显示为「已删除用户」。"]}],"commit":"28ae7dd1"},
+    {"version":"0.0.2-beta.12","groups":[{"category":"internal","items":["改用版本标签触发发布并校验镜像提交"]}],"commit":"48ea6b52"},
+    {"version":"0.0.2-beta.11","groups":[{"category":"internal","items":["忽略本地输出目录和 Serena 工作文件"]}],"commit":"4d474877"},
+    {"version":"0.0.2-beta.10","groups":[{"category":"ui","items":["批量操作的两个下拉框与高级筛选样式保持一致，长选项在窄屏下可换行显示。","打开批量操作弹窗时不再默认高亮第一个下拉框，按 Tab 可进入选择，关闭后焦点返回批量操作按钮。"]}],"commit":"a9a3bf3e"},
+    {"version":"0.0.2-beta.9","groups":[{"category":"docs","items":["新增任务、团队协作、通知与系统管理使用指南"]}],"commit":"3be99e1c"},
+    {"version":"0.0.2-beta.8","groups":[{"category":"breaking","items":["系统管理员可在「通知服务」中测试已保存的应用凭据，测试不会发送消息。","工作区管理员请在「团队设置 → 团队推送」中配置群机器人。","新增或更换个人推送账号时需完成私聊验证。已有手动渠道可继续使用，旧版群机器人仍会向原群发送消息。"]}],"commit":"d26ad3de"},
+    {"version":"0.0.2-beta.7","groups":[{"category":"feat","items":["可在「个人资料」中设置或修改登录用户名，保存后可用新用户名或原邮箱登录。"]}],"commit":"fd15becc"},
+    {"version":"0.0.2-beta.6","groups":[{"category":"docs","items":["补充提交信息与更新日志规范"]}],"commit":"692d9667"},
+    {"version":"0.0.2-beta.5","groups":[{"category":"feat","items":["在个人设置的「关于 NextTodo」中离线查看更新日志，可按正式版或 Beta 版筛选。","管理员设置新密码时可查看长度提示，未配置邮件服务时也能直接改密。"]}],"commit":"3057ac03"},
+    {"version":"0.0.2-beta.4","groups":[{"category":"docs","items":["补充工程协作与前端设计规范"]}],"commit":"ef4412b4"},
+    {"version":"0.0.2-beta.3","groups":[{"category":"feat","items":["支持四个平台的私聊推送与个人账号验证"]}],"commit":"e85b6221"},
+    {"version":"0.0.2-beta.2","groups":[{"category":"ui","items":["统一个人设置与系统设置页头"]}],"commit":"37ace6f0"},
+    {"version":"0.0.2-beta.1","groups":[{"category":"feat","items":["支持个人和团队通过四种第三方渠道接收任务通知"]}],"commit":"bde79282"},
+    {"version":"0.0.1-beta.12","groups":[{"category":"feat","items":["支持更新记录分页、异常筛选和 Markdown 发布说明"]}],"commit":"25565b8c"},
+    {"version":"0.0.1-beta.11","groups":[{"category":"feat","items":["支持操作日志全量检索与导出，优化分页和更新记录展示"]}],"commit":"68dc2b1d"},
+    {"version":"0.0.1-beta.10","groups":[{"category":"feat","items":["支持独立配置工作区与管理后台的侧边栏收起方式"]}],"commit":"bb613933"},
+    {"version":"0.0.1-beta.9","groups":[{"category":"fix","items":["修复 Linux 容器启动时健康检查连接重置导致的发布失败"]}],"commit":"a6029bb7"},
+    {"version":"0.0.1-beta.8","groups":[{"category":"feat","items":["统一工作区与管理后台布局，完善筛选和设置交互"]}],"commit":"ca0c1815"},
+    {"version":"0.0.1-beta.7","groups":[{"category":"feat","items":["支持 Linux x64 打包部署与双平台发布校验"]}],"commit":"731dabc9"},
+    {"version":"0.0.1-beta.6","groups":[{"category":"internal","items":["拆分任务详情测试并覆盖纽约夏令时跳时边界"]}],"commit":"24cf7a74"},
+    {"version":"0.0.1-beta.5","groups":[{"category":"feat","items":["在管理后台显示在线升级进度和失败恢复状态"]}],"commit":"1f7ee147"},
+    {"version":"0.0.1-beta.4","groups":[{"category":"feat","items":["优化工作台与管理后台，接入 GitHub Releases 自动发布和在线升级"]}],"commit":"95742fbd"},
+    {"version":"0.0.1-beta.3","groups":[{"category":"fix","items":["修复在线升级时将发布警告误判为失败及长路径清理问题"]}],"commit":"32da9667"},
+    {"version":"0.0.1-beta.2","groups":[{"category":"feat","items":["支持当前用户登录时启动更新程序，并在升级后检查运行状态"]}],"commit":"c32a2937"},
+    {"version":"0.0.1-beta.1","groups":[{"category":"feat","items":["支持用户名登录、统一版本管理与后台在线升级"]}],"commit":"19df5b49"}
+  ]}
+  </script>
+  <script>
+    const { version, entries } = JSON.parse(document.getElementById("snapshot").textContent);
+    const categories = {
+      feat: ["新增", "新增功能"], fix: ["修复", "问题修复"], ui: ["优化", "体验优化"],
+      perf: ["性能", "性能优化"], breaking: ["重要", "重要变更"], security: ["安全", "安全更新"],
+      docs: ["文档", "文档"], internal: ["维护", "工程维护"]
+    };
+    const base = value => value.split("-beta.")[0];
+    const channel = value => value.includes("-beta.") ? "beta" : "stable";
+    const panel = document.getElementById("log");
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    document.getElementById("version").textContent = "v" + version;
+
+    function element(name, className = "", text = "") {
+      const node = document.createElement(name);
+      node.className = className;
+      node.textContent = text;
+      return node;
+    }
+
+    function icon(id, className = "") {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const use = document.createElementNS(svg.namespaceURI, "use");
+      use.setAttribute("href", "#" + id);
+      svg.setAttribute("aria-hidden", "true");
+      svg.setAttribute("class", className);
+      svg.append(use);
+      return svg;
+    }
+
+    function release(entry) {
+      const current = entry.version === version;
+      const item = element("details", current ? "current" : "");
+      item.open = current;
+      const title = element("summary");
+      const name = element("span", "name", "v" + entry.version);
+      title.append(name);
+      if (current) name.append(element("span", "tag installed", "当前版本"));
+      const changes = element("div", "changes");
+      const tags = element("span", "tags");
+      for (const { category, items } of entry.groups) {
+        const [short, full] = categories[category];
+        const label = element("span", "tag " + category, short + " " + items.length);
+        const heading = element("h3");
+        if (current) {
+          label.textContent = full + " " + items.length;
+          heading.append(label);
+        } else {
+          tags.append(label);
+          heading.textContent = full;
+        }
+        const list = element("ul");
+        for (const text of items) list.append(element("li", "", text));
+        changes.append(heading, list);
+      }
+      if (!entry.groups.length) changes.textContent = "本版本暂无可展示的更新内容。";
+      if (tags.childElementCount) title.append(tags);
+      title.append(element("span", "spacer"));
+      if (entry.commit) title.append(element("code", "", entry.commit));
+      title.append(icon("down", "chevron"));
+      item.append(title, changes);
+      return item;
+    }
+
+    function series(key, versions) {
+      const group = element("details", "series");
+      group.open = key === base(version);
+      const title = element("summary");
+      title.append(icon("layers", "layers"), element("span", "name", "v" + key + " 系列"),
+        element("span", "spacer"), element("span", "count", versions.length + " 个历史版本"),
+        icon("down", "chevron"));
+      const history = element("div", "history");
+      const more = element("button", "more");
+      group.append(title, history);
+      let shown = 0;
+      function appendBatch(size, focus = false) {
+        const first = shown;
+        const batch = versions.slice(shown, shown + size);
+        for (const entry of batch) history.append(release(entry));
+        shown += batch.length;
+        const remaining = versions.length - shown;
+        if (remaining) {
+          more.textContent = remaining <= 10 ? "查看其余 " + remaining + " 个版本" : "加载更多（剩余 " + remaining + " 个版本）";
+          more.append(icon("down"));
+          group.append(more);
+        } else {
+          more.remove();
+        }
+        if (focus) history.children[first].querySelector("summary").focus();
+      }
+      more.onclick = () => appendBatch(10, true);
+      if (group.open) appendBatch(3);
+      group.ontoggle = () => {
+        if (group.open && !shown) appendBatch(10);
+      };
+      return group;
+    }
+
+    function buildView(filter) {
+      const view = element("div");
+      const groups = new Map();
+      for (const entry of entries) {
+        if (filter !== "all" && channel(entry.version) !== filter) continue;
+        if (entry.version === version) {
+          view.append(release(entry));
+          continue;
+        }
+        const key = base(entry.version);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(entry);
+      }
+      for (const [key, versions] of groups) view.append(series(key, versions));
+      if (!view.childElementCount) {
+        const empty = element("p", "empty", "暂无该类型的版本记录");
+        empty.prepend(icon("clock"));
+        view.append(empty);
+      }
+      return view;
+    }
+
+    const views = new Map();
+    function select(tab) {
+      for (const button of tabs) {
+        button.setAttribute("aria-selected", String(button === tab));
+        button.tabIndex = button === tab ? 0 : -1;
+      }
+      panel.setAttribute("aria-labelledby", tab.id);
+      if (!views.has(tab.id)) views.set(tab.id, buildView(tab.id));
+      panel.replaceChildren(views.get(tab.id));
+    }
+    tabs.forEach((tab, index) => {
+      tab.setAttribute("aria-controls", panel.id);
+      tab.onclick = () => select(tab);
+      tab.onkeydown = event => {
+        const targets = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
+          Home: 0, End: tabs.length - 1 };
+        const next = tabs[targets[event.key]];
+        if (!next) return;
+        event.preventDefault();
+        select(next);
+        next.focus();
+      };
+    });
+    select(document.getElementById(channel(version)));
+    document.getElementById("theme").onclick = event => {
+      const dark = document.documentElement.classList.toggle("dark");
+      event.currentTarget.setAttribute("aria-pressed", String(dark));
+    };
+    document.getElementById("glass").onclick = event => {
+      const glass = document.documentElement.classList.toggle("glass");
+      event.currentTarget.setAttribute("aria-checked", String(glass));
+    };
+  </script>
+</body>
+</html>

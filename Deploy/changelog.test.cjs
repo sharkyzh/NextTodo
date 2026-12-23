@@ -33,15 +33,129 @@ function releaseFixture(t) {
   const { root, env, git, run } = repo;
   env.GIT_ALLOW_PROTOCOL = "file";
   mkdirSync(join(root, "Deploy"));
-  for (const name of ["version.cjs", "changelog.cjs", "push-release.cjs", "release-plan.cjs"]) {
+  for (const name of ["version.cjs", "changelog.cjs", "push-release.cjs", "release-plan.cjs",
+    "release-hooks.cjs", "install-changelog-hook.cjs"]) {
     copyFileSync(join(__dirname, name), join(root, "Deploy", name));
   }
   git("init", "--bare", "--template=", "gitea.git");
   git("remote", "add", "origin", join(root, "gitea.git"));
   const remote = (...args) => git("--git-dir=gitea.git", ...args);
   const push = () => run(process.execPath, "Deploy/push-release.cjs");
-  return { ...repo, remote, push };
+  const install = () => run(process.execPath, "Deploy/install-changelog-hook.cjs");
+  return { ...repo, remote, push, install };
 }
+
+test("a branch already pushed without its Beta can be repaired without moving conflicting tags", t => {
+  const { git, commit, remote, push, install } = releaseFixture(t);
+  commit("feat: First", "1.2.3");
+  git("push", "origin", "Dev");
+  install();
+  push();
+  push();
+  assert.equal(remote("tag"), "v1.2.3-beta.1");
+  assert.equal(git("rev-parse", "v1.2.3-beta.1"), git("rev-parse", "HEAD"));
+  commit("fix: Second");
+  remote("tag", "v1.2.3-beta.2", "Dev");
+  assert.throws(push, /v1\.2\.3-beta\.2/);
+  assert.throws(() => git("push"), /push-release/);
+  assert.equal(remote("rev-parse", "Dev"), git("rev-parse", "HEAD~1"));
+  assert.equal(remote("rev-parse", "v1.2.3-beta.2"), git("rev-parse", "HEAD~1"));
+});
+
+test("repair of a synced stable branch requires a version change at its tip", t => {
+  const { git, commit, remote, push, install } = releaseFixture(t);
+  git("switch", "-c", "master");
+  commit("feat: Initial", "1.0.0");
+  commit("feat: Bump", "1.1.0");
+  git("push", "origin", "master");
+  install();
+  push();
+  assert.equal(remote("rev-parse", "v1.1.0"), git("rev-parse", "HEAD"));
+  commit("docs: Same version");
+  git("push");
+  push();
+  assert.equal(remote("rev-parse", "v1.1.0"), git("rev-parse", "HEAD~1"));
+});
+
+test("installed hooks upgrade the original hook and plain push sends only the latest Beta", t => {
+  const { root, git, commit, remote, install, push } = releaseFixture(t);
+  mkdirSync(join(root, ".git", "hooks"), { recursive: true });
+  writeFileSync(join(root, ".git", "hooks", "post-commit"),
+    "#!/bin/sh\nif test -f Deploy/changelog.cjs; then\n  node Deploy/changelog.cjs\nfi\n", { mode: 0o755 });
+  install();
+  commit("feat: First", "1.2.3");
+  assert.equal(git("rev-parse", "v1.2.3-beta.1"), git("rev-parse", "HEAD"));
+  git("tag", "private");
+  commit("fix: Second");
+  install();
+  assert.equal(remote("tag"), "");
+  assert.throws(() => git("push", "origin", "Dev"), /push-release/);
+  git("push", "--dry-run");
+  assert.equal(remote("for-each-ref"), "");
+  git("push");
+  assert.equal(remote("tag"), "v1.2.3-beta.2");
+  assert.equal(remote("rev-parse", "v1.2.3-beta.2"), git("rev-parse", "HEAD"));
+  assert.equal(remote("rev-parse", "Dev"), git("rev-parse", "HEAD"));
+  git("switch", "-c", "feature");
+  commit("feat: Private");
+  git("push", "origin", "feature");
+  assert.equal(git("tag", "--points-at", "HEAD"), "");
+  git("switch", "Dev");
+  git("merge", "--ff-only", "feature");
+  git("push");
+  assert.equal(remote("rev-parse", "v1.2.3-beta.3"), git("rev-parse", "HEAD"));
+  commit("fix: Fourth");
+  push();
+  assert.equal(remote("rev-parse", "v1.2.3-beta.4"), git("rev-parse", "HEAD"));
+});
+
+test("plain master push releases a changed version only and never carries a pending Dev tag", t => {
+  const { git, commit, remote, install, push } = releaseFixture(t);
+  git("switch", "-c", "master");
+  commit("feat: Stable", "1.0.0");
+  git("push", "-u", "origin", "master");
+  install();
+  git("switch", "-c", "Dev");
+  commit("feat: Beta");
+  git("switch", "master");
+  commit("docs: Stable docs");
+  git("push");
+  push();
+  assert.equal(remote("tag"), "");
+  commit("feat: New stable", "1.1.0");
+  commit("fix: Last change before release");
+  git("push");
+  assert.equal(remote("tag"), "v1.1.0");
+  assert.equal(remote("rev-parse", "v1.1.0"), git("rev-parse", "HEAD"));
+  commit("docs: Stable docs again");
+  git("push");
+  assert.equal(remote("tag"), "v1.1.0");
+  assert.equal(remote("rev-parse", "master"), git("rev-parse", "HEAD"));
+});
+
+test("pre-push blocks an older pending tag after the branch moves without a commit hook", t => {
+  const { git, install, commit, remote } = releaseFixture(t);
+  install();
+  commit("feat: First", "1.2.3");
+  git("switch", "-c", "feature");
+  commit("feat: Second");
+  git("branch", "-f", "Dev", "HEAD");
+  git("switch", "Dev");
+  assert.throws(() => git("push"), /push-release/);
+  assert.equal(remote("for-each-ref"), "");
+});
+
+test("hook installation does not override custom push settings or a custom pre-push", t => {
+  const { git, root, install } = releaseFixture(t);
+  git("config", "remote.origin.push", "refs/heads/feature");
+  assert.throws(install, /Existing push configuration/);
+  assert.equal(git("config", "remote.origin.push"), "refs/heads/feature");
+  mkdirSync(join(root, ".git", "hooks"), { recursive: true });
+  const hook = join(root, ".git", "hooks", "pre-push");
+  writeFileSync(hook, "# custom");
+  assert.throws(install, /Existing custom hook/);
+  assert.equal(readFileSync(hook, "utf8"), "# custom");
+});
 
 test("Dev publishes only the committed tip and its Beta tag, which survives mirror sync", t => {
   const { root, git, commit, remote, push, run, env } = releaseFixture(t);
@@ -132,6 +246,24 @@ test("each first-parent commit gets its Beta, including merged changes and skipp
   assert.deepEqual(result.entries[2].groups[0].items, ["Start"]);
   assert.deepEqual(result.entries[0].groups, []);
   assert.doesNotMatch(JSON.stringify(result), /Old history|Internal title|Do not expose|Private body/);
+});
+
+test("only the latest 100 Betas are kept across cycles without truncating stable history", t => {
+  const { root, git, commit } = fixture(t);
+  commit("feat: First release", "1.0.0");
+  git("tag", "v1.0.0");
+  commit("feat: Before the cutoff");
+  commit("fix: At the cutoff");
+  for (let i = 1; i <= 99; i++) commit(`feat: Change ${i}`, i === 1 ? "1.1.0" : undefined);
+
+  const history = buildChangelog(root, "Dev");
+  const betas = history.entries.filter(entry => entry.version.includes("-beta."));
+  assert.equal(betas.length, 100);
+  assert.equal(betas[0].version, "1.1.0-beta.99");
+  assert.equal(betas.at(-1).version, "1.0.0-beta.3");
+  assert.deepEqual(betas.at(-1).groups, [{ category: "fix", items: ["At the cutoff"] }]);
+  assert.equal(history.entries.at(-1).version, "1.0.0");
+  assert.match(releaseNotes(buildChangelog(root, "master")), /Before the cutoff/);
 });
 
 test("stable includes the previous Beta cycle, ignores failed and Beta tags and filters internal notes", t => {

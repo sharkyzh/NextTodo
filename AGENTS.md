@@ -80,3 +80,5 @@ Changelog:
 ```
 
 提交后核对生成的版本号、分类和展示内容是否符合本次改动及当前通道规则。若钩子未运行，在仓库根目录执行 `node Deploy/changelog.cjs` 生成并核对。不要将 `Deploy/dist/changelog.json` 或 `Deploy/dist/release-notes.md` 纳入提交。版本划分与钩子安装见[更新日志说明](Deploy/README.md#更新日志)。
+
+在 `Dev` 提交后核对本地 `vX.Y.Z-beta.N` 轻量标签指向本次提交。用户授权发布时，在 `Dev` 或 `master` 执行 `node Deploy/push-release.cjs`，核对 Gitea 和 GitHub 上的分支、应发布的标签及 Actions 触发结果。仅获分支推送授权时，若本次推送会触发发布，先确认发布范围。不要用 `git push --tags` 批量发布历史标签。详见[自动发布说明](Deploy/README.md#github-actions-自动发布)。

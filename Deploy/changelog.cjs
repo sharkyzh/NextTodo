@@ -4,6 +4,7 @@ const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs"
 const { join, resolve } = require("node:path");
 const { githubChannel, releaseVersion } = require("./version.cjs");
 
+const betaHistoryLimit = 100;
 const headings = {
   breaking: "重要变更", security: "安全更新", feat: "新增功能", fix: "问题修复",
   perf: "性能优化", ui: "体验优化", docs: "文档", internal: "工程维护",
@@ -111,7 +112,12 @@ function buildChangelog(root, channel, publishedTags) {
         if (next !== base) number = 0;
         base = next;
       }
-      if (base) betas.set(sha, base + "-beta." + ++number);
+      if (!base) continue;
+      number++;
+      // Only Betas reachable from this build count toward its history limit.
+      if (!graph.has(sha)) continue;
+      betas.set(sha, base + "-beta." + number);
+      if (betas.size > betaHistoryLimit) betas.delete(betas.keys().next().value);
     }
   }
 
@@ -119,7 +125,7 @@ function buildChangelog(root, channel, publishedTags) {
   const betaSeen = new Set();
   for (const [sha, commit] of graph) {
     if (betas.has(sha)) {
-      // Commits before version tracking do not belong to beta.1.
+      // Exclude earlier history from the first retained Beta's changes.
       if (!betaSeen.size && commit.parents[0]) collect(graph, commit.parents[0], betaSeen);
       const changes = groupChanges(collect(graph, sha, betaSeen), dev);
       entries.push({ version: betas.get(sha), groups: changes, ...(dev && { commit: sha.slice(0, 8) }) });
