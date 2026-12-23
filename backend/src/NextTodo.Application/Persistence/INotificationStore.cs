@@ -15,4 +15,6 @@ public interface INotificationStore
     Task RemoveMemberNotificationsAsync(Guid workspaceId, Guid userId, CancellationToken cancellationToken);
     Task UnlinkTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken);
     void Add(Notification notification, Guid? projectId);
+    void QueueTaskCreatedPush(TodoTask task);
+    void QueueTaskStatusChangePush(TodoTask task, TodoTaskStatus previousStatus, DateTime now);
 }

@@ -57,6 +57,9 @@ public static class DependencyInjection
         services.AddScoped<PushSettings>();
         services.AddScoped<PushBindings>();
         services.AddScoped<DirectPushClient>();
+        services.AddMemoryCache();
+        services.AddScoped<TelegramBot>();
+        services.AddHostedService<TelegramBotService>();
         services.AddScoped<PushSender>();
         services.AddScoped<PushDispatcher>();
         services.AddHostedService<PushDeliveryService>();

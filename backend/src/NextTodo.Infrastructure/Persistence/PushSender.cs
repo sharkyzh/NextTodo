@@ -46,11 +46,12 @@ public sealed class PushSender(IHttpClientFactory clients, IDataProtectionProvid
     private static string Sign(string key, string content) =>
         Convert.ToBase64String(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(content)));
 
-    internal async Task<PushResult> SendAsync(PushChannel channel, string message, CancellationToken ct)
+    internal async Task<PushResult> SendAsync(PushChannel channel, string message, CancellationToken ct,
+        string[][]? keyboard = null, IReadOnlyList<TelegramEntity>? entities = null)
     {
         try
         {
-            if (PushBindings.IsDirect(channel)) return await bindings.SendAsync(channel, message, ct);
+            if (PushBindings.IsDirect(channel)) return await bindings.SendAsync(channel, message, ct, keyboard, entities);
             var credentials = JsonSerializer.Deserialize<PushCredentials>(Protector(channel.Id).Unprotect(channel.Credentials))!;
             var now = clock.GetUtcNow();
             var url = credentials.Address;
@@ -58,8 +59,9 @@ public sealed class PushSender(IHttpClientFactory clients, IDataProtectionProvid
             switch (channel.Platform)
             {
                 case "telegram":
+                    if (string.IsNullOrEmpty(credentials.ChatId)) return new("credentials");
                     url = $"https://api.telegram.org/bot{url}/sendMessage";
-                    body = new { chat_id = credentials.ChatId, text = message, link_preview_options = new { is_disabled = true } };
+                    body = new TelegramMessage(credentials.ChatId, message, entities);
                     break;
                 case "feishu":
                     // Plain-text messages still interpret <at> tags in user-authored titles.

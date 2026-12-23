@@ -6,6 +6,32 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/lib/i18n";
 
+function TelegramCode({ code, bot }: { code: string; bot: string }) {
+  const { t } = useI18n();
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopy("copied");
+    } catch {
+      setCopy("failed");
+    }
+  }
+
+  return (
+    <div className="grid min-w-0 gap-1.5 border-t pt-2.5">
+      <p className="wrap-anywhere text-xs text-text-secondary">{t("push.manualHelp", { bot })}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-1.5">
+        <code className="select-all text-lg font-semibold tracking-widest tabular-nums">{code}</code>
+        <Button type="button" variant="ghost" size="sm" className="max-sm:h-11" onClick={() => void copyCode()}>
+          {t(copy === "copied" ? "common.copied" : "common.copy")}
+        </Button>
+      </div>
+      {copy === "failed" && <p role="alert" className="text-xs text-danger-text">{t("push.copyFailed")}</p>}
+    </div>
+  );
+}
+
 export function PushBindingFields({ workspaceId, platform, setError: setFormError }: {
   workspaceId: string;
   platform: PushPlatform;
@@ -77,8 +103,11 @@ export function PushBindingFields({ workspaceId, platform, setError: setFormErro
       </> : <>
         {telegram ? ready ? <p role="status" className="text-success-text">{t("push.ready")}</p> : <>
           <p className="text-xs text-muted-foreground">{t("push.startHelp")}</p>
-          <a className="font-medium text-primary underline" href={challenge.startUrl ?? undefined}
+          <a className="inline-flex min-h-9 items-center font-medium text-primary underline max-sm:min-h-11" href={challenge.startUrl ?? undefined}
             target="_blank" rel="noreferrer">{t("push.openBot")}</a>
+          <p className="text-xs text-text-secondary">{t("push.linkHelp")}</p>
+          {challenge.bindingCode && challenge.botName &&
+            <TelegramCode key={challenge.id} code={challenge.bindingCode} bot={challenge.botName} />}
           {!error && <p role="status" className="text-xs">{t("push.waiting")}</p>}
         </> : <label className="grid gap-1.5">{t("push.code")}
           <Input className="bg-card" name="code" required autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} />

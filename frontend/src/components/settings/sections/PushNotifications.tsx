@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AtSign, Bell, Check, Eye, EyeOff, History, Info, Layers, MessageSquare, Pencil, Plus, Send, User } from "lucide-react";
+import { AtSign, Bell, Check, ChevronDown, Eye, EyeOff, History, Info, Layers, MessageSquare, Pencil, Plus, Search, Send, User } from "lucide-react";
 import type {
   ProjectDto, PushChannelDto, PushEvent, PushLogDto, PushMode,
   PushPlatform, PushScope, SavePushChannel, WorkspaceSummaryDto,
@@ -10,6 +10,7 @@ import { ApiError } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -20,8 +21,8 @@ import { PushBindingFields } from "./PushBindingFields";
 
 const platforms: PushPlatform[] = ["telegram", "feishu", "wecom", "dingtalk"];
 const modes: PushMode[] = ["private", "brief", "detail"];
-const events: PushEvent[] = ["reminder", "assignment", "mention", "comment"];
-const icons = { reminder: Bell, assignment: User, mention: AtSign, comment: MessageSquare };
+const events: PushEvent[] = ["reminder", "creation", "statusChange", "assignment", "mention", "comment"];
+const icons = { reminder: Bell, creation: Plus, statusChange: History, assignment: User, mention: AtSign, comment: MessageSquare };
 const marks = {
   telegram: <><circle cx="20" cy="20" r="19" fill="#239fdf"/><path fill="#fff" d="M8 19.3 29 11q2-.7 1.5 2l-3.4 16q-.5 2.4-2.4 1l-7.3-5.5 8.3-8q.9-1-.5-.3l-10.4 6.3L8 20.8q-1.8-.6 0-1.5"/></>,
   feishu: <><path fill="#14c7ae" d="M4 4q9 2 16 11l-7 8Q6 18 4 4"/><path fill="#3375f6" d="M2 20q11 7 20-6 5-8 12-7l5 2-5 2Q29 35 15 35 6 32 2 20"/><path fill="#00b4ef" d="M2 20q11 7 20-6 5-8 12-7l5 2Q24 13 18 24 9 30 2 20"/></>,
@@ -206,7 +207,9 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
         </div>
         {platforms.map(platform => {
           const channel = find(platform);
-          const project = channel?.projectId ? projects.find(item => item.id === channel.projectId)?.name : t("push.all");
+          const ids = selectedProjects(channel);
+          const project = ids === null ? t("push.all") : ids.length === 1
+            ? projects.find(item => item.id === ids[0])?.name : t("push.selectedProjects", { count: ids.length });
           const label = name(platform);
           return (
             <div key={platform} className="flex min-h-[72px] items-center gap-2 border-t py-3 sm:gap-4">
@@ -403,6 +406,7 @@ function CredentialField({ name, label, placeholder }: {
 
 function MessagePreview({ platform, initialMode }: { platform: PushPlatform; initialMode: PushMode }) {
   const { t } = useI18n();
+  const telegram = platform === "telegram";
   const [mode, setMode] = useState(initialMode);
   const preview = useRef<HTMLDivElement>(null);
   return (
@@ -431,13 +435,93 @@ function MessagePreview({ platform, initialMode }: { platform: PushPlatform; ini
           {t(`push.${platform}`)} {t("push.preview")}
           <span className="ml-auto">{t("push.now")}</span>
         </div>
-        <strong className="block text-sm font-semibold text-foreground">NextTodo · {t("push.reminder")}</strong>
+        {telegram
+          ? <p className="mb-3">⏰ <strong className="font-semibold text-foreground">{t("push.reminder")}</strong> · NextTodo</p>
+          : <strong className="block text-sm font-semibold text-foreground">NextTodo · {t("push.reminder")}</strong>}
         {mode === "private" ? <p>{t("push.samplePrivate")}</p> : <>
-          <p>{t("push.sampleBrief")}</p><p>{t("push.sampleDue")} 17:30</p>
-          {mode === "detail" && <p className="whitespace-pre-line">{t("push.sampleDetail")}</p>}
+          <p className={cn(telegram && "mb-3 font-semibold text-foreground")}>{t("push.sampleBrief")}</p>
+          <p>{telegram && "📅 "}{t("push.sampleDue")} 17:30</p>
+          {mode === "detail" && <p className="whitespace-pre-line">{t(telegram ? "push.sampleTelegramDetail" : "push.sampleDetail")}</p>}
         </>}
       </div>
       {mode !== "private" && <p className="text-xs text-muted-foreground">{t("push.timezone")}</p>}
+    </div>
+  );
+}
+
+function selectedProjects(channel?: PushChannelDto) {
+  return channel?.projectIds ?? (channel?.projectId ? [channel.projectId] : null);
+}
+
+function ProjectScope({ projects, value, onChange }: {
+  projects: ProjectDto[];
+  value: string[] | null;
+  onChange: (ids: string[] | null) => void;
+}) {
+  const { t, locale } = useI18n();
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLocaleLowerCase(locale);
+  const matches = projects.filter(p => p.name.toLocaleLowerCase(locale).includes(query));
+  const names = projects.filter(p => value?.includes(p.id)).map(p => p.name);
+  const summary = value === null ? t("push.all") : value.length
+    ? t("push.selectedProjects", { count: value.length }) : t("push.chooseProjects");
+  const option = "flex min-h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-sm hover:bg-accent focus-within:bg-accent max-lg:min-h-11 pointer-coarse:min-h-11";
+  return (
+    <div className={fieldStyle}>
+      <span>{t("push.range")}</span>
+      <Popover onOpenChange={open => { if (!open) setSearch(""); }}>
+        <PopoverTrigger asChild>
+          <Button variant="outline" aria-label={t("push.range")} aria-invalid={value?.length === 0}
+            aria-description={names.length ? names.join(", ") : summary}
+            className={cn(inputStyle, "w-full min-w-0 justify-start text-sm max-lg:min-h-11 pointer-coarse:min-h-11")}>
+            <span className={cn("truncate", value?.length === 0 && "text-danger-text")}>
+              {names.length ? names.slice(0, 2).join(locale === "zh-CN" ? "、" : ", ") : summary}
+            </span>
+            {names.length > 2 && <span className="rounded-md bg-brand-soft px-1.5 text-xs font-medium text-primary tabular-nums">+{names.length - 2}</span>}
+            <ChevronDown aria-hidden className="ml-auto size-4 shrink-0 text-muted-foreground" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" aria-label={t("push.range")} onKeyDown={e => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229 || !["ArrowDown", "ArrowUp"].includes(e.key)) return;
+          const inputs = Array.from(e.currentTarget.querySelectorAll("input"));
+          const index = inputs.findIndex(input => input === e.target);
+          if (index < 0) return;
+          e.preventDefault();
+          inputs[index + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+        }}
+          className="flex max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col overflow-y-auto p-0">
+          {projects.length > 0 && <div className="relative m-2">
+            <Search aria-hidden className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input type="search" className="pl-9 max-lg:h-11 pointer-coarse:h-11" aria-label={t("push.searchProjects")}
+              placeholder={t("push.searchProjects")} value={search} onChange={e => setSearch(e.target.value)} />
+          </div>}
+          <div className="min-h-12 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
+            <label className={cn(option, "flex-wrap gap-y-0 py-1.5")}>
+              <input type="checkbox" aria-label={t("push.all")} checked={value === null}
+                onChange={e => onChange(e.target.checked ? null : [])} />
+              <span className="min-w-0 flex-1">{t("push.all")}
+                <span className="block text-xs text-muted-foreground">{t("push.includeFuture")}</span>
+              </span>
+            </label>
+            {projects.length > 0 && <div className="mt-1 border-t pt-1">
+              {matches.map(project => (
+                <label key={project.id} className={option}>
+                  <input type="checkbox" checked={value?.includes(project.id) ?? false}
+                    onChange={e => onChange(e.target.checked ? [...(value ?? []), project.id]
+                      : (value ?? []).filter(id => id !== project.id))} />
+                  <span className="truncate" title={project.name}>{project.name}</span>
+                </label>
+              ))}
+              {!matches.length && <p role="status" className="p-3 text-center text-sm text-muted-foreground">{t("push.noMatches")}</p>}
+            </div>}
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t px-4 py-1 text-xs text-muted-foreground">
+            <span aria-live="polite" className="tabular-nums">{summary}</span>
+            <Button variant="link" size="sm" className="px-0 max-lg:h-11 pointer-coarse:h-11"
+              disabled={value?.length === 0} onClick={() => onChange([])}>{t("push.clearProjects")}</Button>
+          </div>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
@@ -459,6 +543,9 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
 }) {
   const { t } = useI18n();
   const [replace, setReplace] = useState(!channel);
+  const [ranges, setRanges] = useState<Partial<Record<PushPlatform, string[] | null>>>({});
+  const projectIds = ranges[platform] === undefined ? selectedProjects(channel) : ranges[platform];
+  const emptyScope = team && projectIds?.length === 0;
   const telegram = platform === "telegram";
   const direct = !team && apps.includes(platform);
   const group = team || (channel?.destination === "group" && !replace);
@@ -470,12 +557,13 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
       const form = new FormData(e.currentTarget);
       const read = (key: string) => String(form.get(key) ?? "").trim();
       const mode = modes.find(value => value === read("mode"));
-      if (!mode) return;
+      if (!mode || emptyScope) return;
       const binding = read("binding");
       if (!team && replace && (!direct || !binding)) return setError(t("push.noBinding"));
       save({
-        ...(channel ?? { enabled: true, reminder: true, assignment: false, comment: false, mention: false }),
-        name: read("name"), platform, mode, projectId: read("project") || null,
+        ...(channel ?? { enabled: true, reminder: true, creation: false, statusChange: false, assignment: false, comment: false, mention: false }),
+        name: read("name"), platform, mode, projectId: projectIds?.[0] ?? null,
+        projectIds: team ? projectIds : undefined,
         binding: direct && replace ? { id: binding, code: read("code") || undefined } : undefined,
         credentials: replace && team ? {
           address: read("address"), chatId: read("chatId") || undefined, secret: read("secret") || undefined,
@@ -494,12 +582,7 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
               placeholder={direct && !group ? t("push.dmPlaceholder", { platform: t(`push.${platform}`) })
                 : t(group ? "push.groupPlaceholder" : "push.namePlaceholder")} />
           </label>
-          {team && <label className={fieldStyle}>{t("push.range")}
-            <select className={cn(inputStyle, "w-full min-w-0 rounded-lg border px-2 focus-visible:outline-ring")} name="project" defaultValue={channel?.projectId ?? ""}>
-              <option value="">{t("push.all")}</option>
-              {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select>
-          </label>}
+          {team && <ProjectScope projects={projects} value={projectIds} onChange={ids => setRanges({ ...ranges, [platform]: ids })} />}
           {channel && canReplace && (
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-primary"
               checked={replace} onChange={e => { setError(""); setReplace(e.target.checked); }} />
@@ -538,7 +621,7 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
             </span>}
           <div className="ml-auto flex gap-2">
             <Button variant="outline" size="md" className="shadow-none max-sm:h-11 max-sm:px-2.5" disabled={busy} onClick={close}>{t("common.cancel")}</Button>
-            <Button type="submit" size="md" className="max-sm:h-11 max-sm:px-2.5" disabled={busy}>{t(busy ? "push.saving" : "push.saveChannel")}</Button>
+            <Button type="submit" size="md" className="max-sm:h-11 max-sm:px-2.5" disabled={busy || emptyScope}>{t(busy ? "push.saving" : "push.saveChannel")}</Button>
           </div>
         </div>
       </div>

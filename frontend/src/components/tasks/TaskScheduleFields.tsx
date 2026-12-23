@@ -62,7 +62,7 @@ export function PlannedTime({ task, busy, patch }: Props) {
 }
 
 export function ReminderOptions({ task, busy, patch, userId }: Props & { userId: string }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const zh = locale === "zh-CN";
   const [custom, setCustom] = useState("");
   const offsets = task.reminderOffsets ?? [];
@@ -78,9 +78,11 @@ export function ReminderOptions({ task, busy, patch, userId }: Props & { userId:
   return (
     <div className="space-y-2 border-t border-border pt-2 text-xs">
       <p className="text-muted-foreground">
-        {task.dueAt
-          ? zh ? "随截止时间调整，已过的时间点将跳过" : "Relative to deadline. Past reminders are skipped."
-          : zh ? "设置截止时间后可添加提前提醒" : "Set a deadline for relative reminders."}
+        {!task.dueAt
+          ? zh ? "设置截止时间后可添加提前提醒" : "Set a deadline for relative reminders."
+          : !task.remindAt && offsets.length === 0
+            ? t("inspector.deadlineOnly")
+            : zh ? "随截止时间调整，已过的时间点将跳过" : "Relative to deadline. Past reminders are skipped."}
       </p>
       {task.dueAt && <>
         <div className="flex flex-wrap gap-1">

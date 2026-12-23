@@ -1,8 +1,33 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace NextTodo.Infrastructure.Persistence;
+
+internal sealed record TelegramEntity(string Type, int Offset, int Length);
+
+internal sealed class TelegramMessage(string chatId, string text, IReadOnlyList<TelegramEntity>? entities, object? markup = null)
+{
+    [JsonPropertyName("chat_id")]
+    public string ChatId => chatId;
+    public string Text => text;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TelegramEntity>? Entities => entities;
+    [JsonPropertyName("reply_markup"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public object? ReplyMarkup => markup;
+    [JsonPropertyName("link_preview_options")]
+    public object LinkPreviewOptions => new { is_disabled = true };
+}
+
+internal sealed record TelegramButton(string Text,
+    [property: JsonPropertyName("callback_data"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Data,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Url = null);
+
+internal sealed record TelegramInput(string Chat, string Text, bool English, string? CallbackId, long? SentAt)
+{
+    public override string ToString() => "[redacted]";
+}
 
 internal sealed record PushAppKeys(string AppId, string Secret, string? AgentId)
 {
@@ -78,15 +103,22 @@ public sealed class DirectPushClient(IHttpClientFactory clients)
         return result.Failure == null;
     }
 
-    internal Task<PushResult> SendAsync(string platform, PushAppKeys keys, string recipient, string text, CancellationToken ct)
+    internal Task<PushResult> SendAsync(string platform, PushAppKeys keys, string recipient, string text, CancellationToken ct,
+        TelegramButton[][]? buttons = null, string[][]? keyboard = null, IReadOnlyList<TelegramEntity>? entities = null)
         => Attempt(async () =>
         {
             using var client = clients.CreateClient("push");
             switch (platform)
             {
                 case "telegram":
+                    object? markup = keyboard != null ? new
+                    {
+                        keyboard = keyboard.Select(row => row.Select(label => new { text = label })),
+                        is_persistent = false,
+                        resize_keyboard = true
+                    } : buttons != null ? new { inline_keyboard = buttons } : null;
                     var sent = await Request(client, $"https://api.telegram.org/bot{keys.Secret}/sendMessage",
-                        new { chat_id = recipient, text, link_preview_options = new { is_disabled = true } }, ct);
+                        new TelegramMessage(recipient, text, entities, markup), ct);
                     if (!sent.GetProperty("ok").GetBoolean()) throw new ProviderError("rejected");
                     break;
                 case "feishu":
@@ -133,31 +165,68 @@ public sealed class DirectPushClient(IHttpClientFactory clients)
         return name != null && Regex.IsMatch(name, @"\A[A-Za-z0-9_]{5,32}\z") ? name : null;
     }
 
-    // Each installation uses a dedicated bot. Acknowledge updates only after all matching starts are persisted.
-    internal async Task<(long Next, Dictionary<Guid, string> Starts)?> StartsAsync(PushAppKeys keys, long offset, CancellationToken ct)
+    internal Task<PushResult> SetCommandsAsync(PushAppKeys keys, string language,
+        IEnumerable<(string Command, string Description)> commands, CancellationToken ct) =>
+        Attempt(async () =>
+        {
+            using var client = clients.CreateClient("push");
+            var response = await Request(client, $"https://api.telegram.org/bot{keys.Secret}/setMyCommands", new
+            {
+                scope = new { type = "all_private_chats" },
+                language_code = language,
+                commands = commands.Select(c => new { command = c.Command, description = c.Description })
+            }, ct);
+            if (!response.GetProperty("ok").GetBoolean()) throw new ProviderError("rejected");
+        }, ct);
+
+    internal Task<PushResult> AnswerAsync(PushAppKeys keys, string callbackId, CancellationToken ct) =>
+        Attempt(async () =>
+        {
+            using var client = clients.CreateClient("push");
+            await Request(client, $"https://api.telegram.org/bot{keys.Secret}/answerCallbackQuery",
+                new { callback_query_id = callbackId }, ct);
+        }, ct);
+
+    internal async Task<List<(long Next, TelegramInput? Input)>?> UpdatesAsync(PushAppKeys keys, long offset, CancellationToken ct)
     {
-        var starts = new Dictionary<Guid, string>();
-        var next = offset;
+        var updates = new List<(long, TelegramInput?)>();
         var result = await Attempt(async () =>
         {
             using var client = clients.CreateClient("push");
             var response = await Request(client, $"https://api.telegram.org/bot{keys.Secret}/getUpdates",
-                new { offset, limit = 10, timeout = 0, allowed_updates = new[] { "message" } }, ct);
+                new { offset, limit = 10, timeout = 0, allowed_updates = new[] { "message", "callback_query" } }, ct);
             if (!response.GetProperty("ok").GetBoolean()) throw new ProviderError("rejected");
             foreach (var update in response.GetProperty("result").EnumerateArray())
             {
-                next = update.GetProperty("update_id").GetInt64() + 1;
-                if (!update.TryGetProperty("message", out var msg) || !msg.TryGetProperty("text", out var field) ||
-                    field.GetString() is not { } text || !text.StartsWith("/start ", StringComparison.Ordinal) ||
-                    !Guid.TryParseExact(text[7..], "N", out var id)) continue;
-                var chat = msg.GetProperty("chat");
-                if (chat.GetProperty("type").GetString() != "private" || !msg.TryGetProperty("from", out var from) ||
-                    from.GetProperty("is_bot").GetBoolean()) continue;
-                var user = from.GetProperty("id").GetInt64();
-                if (user > 0 && chat.GetProperty("id").GetInt64() == user)
-                    starts.TryAdd(id, user.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                var id = update.GetProperty("update_id").GetInt64();
+                if (id < offset) continue;
+                TelegramInput? input = null;
+                try { input = ReadPrivateInput(update); }
+                catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or FormatException)
+                {
+                    // Skip unsupported updates without blocking the rest of the bot's queue.
+                }
+                updates.Add((id + 1, input));
             }
         }, ct);
-        return result.Failure == null ? (next, starts) : null;
+        return result.Failure == null ? updates : null;
+    }
+
+    private static TelegramInput? ReadPrivateInput(JsonElement update)
+    {
+        var callback = update.TryGetProperty("callback_query", out var query);
+        if (!(callback ? query : update).TryGetProperty("message", out var message)) return null;
+        var chat = message.GetProperty("chat");
+        var from = (callback ? query : message).GetProperty("from");
+        var user = from.GetProperty("id").GetInt64();
+        if (user <= 0 || from.GetProperty("is_bot").GetBoolean() || chat.GetProperty("type").GetString() != "private" ||
+            chat.GetProperty("id").GetInt64() != user) return null;
+        var text = callback ? query.GetProperty("data").GetString() : message.GetProperty("text").GetString()?.Trim();
+        if (string.IsNullOrEmpty(text) || text.Length > 128) return null;
+        var english = from.TryGetProperty("language_code", out var lang) &&
+            lang.GetString()?.StartsWith("en", StringComparison.OrdinalIgnoreCase) == true;
+        return new(user.ToString(System.Globalization.CultureInfo.InvariantCulture), text, english,
+            callback ? query.GetProperty("id").GetString() ?? throw new FormatException() : null,
+            !callback && message.TryGetProperty("date", out var date) ? date.GetInt64() : null);
     }
 }

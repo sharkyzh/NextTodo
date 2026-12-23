@@ -165,7 +165,7 @@ GitHub Actions 在发布前校验两个平台的 ZIP 摘要，并在 Ubuntu 上�
 
 ### 版本升级
 
-首次升级前，停止旧进程并备份数据库、整个附件目录和 Data Protection 密钥环。首次启动时，后端在事务内通过 SQLite 的 `PRAGMA user_version` 将历史库升级至版本 8。版本 7 新增 `PushChannels` 和 `PushDeliveries`，版本 8 新增 `PushApps` 和 `PushChallenges` 用于加密应用配置和临时绑定验证。已有渠道、订阅和记录保留，不自动启用应用或补发历史通知。遇到高于当前支持版本的数据库会停止启动。需要回退时，停止新进程，恢复旧版程序及升级前同一时点的备份。
+首次升级前，停止旧进程并备份数据库、整个附件目录和 Data Protection 密钥环。首次启动时，后端在事务内通过 SQLite 的 `PRAGMA user_version` 将历史库升级至版本 11。版本 7 新增 `PushChannels` 和 `PushDeliveries`，版本 8 新增 `PushApps` 和 `PushChallenges` 用于加密应用配置和临时绑定验证。版本 9 为 `PushChannels` 新增默认关闭的 `Creation` 字段，用于订阅任务创建事件。版本 10 新增默认关闭的 `PushChannels.StatusChange`，并在 `PushDeliveries` 中保存变更前后的任务状态。版本 11 新增 `PushChannelProjects` 表，保存团队渠道额外选择的项目，原有全部项目和单项目范围保持不变。已有渠道、订阅和记录保留，不自动启用应用或补发历史通知。遇到高于当前支持版本的数据库会停止启动。需要回退时，停止新进程，恢复旧版程序及升级前同一时点的备份。
 
 版本 6 新增用户名和唯一索引。内置 `admin` 仍可按原方式登录，未设置用户名的旧账号继续使用邮箱登录。
 

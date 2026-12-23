@@ -11,7 +11,7 @@ namespace NextTodo.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    public const int SchemaVersion = 8;
+    public const int SchemaVersion = 11;
 
     public static string ResolveConnectionString(string? configuredConnectionString, string contentRootPath)
     {
@@ -211,6 +211,20 @@ public static class DatabaseInitializer
         {
             await db.Database.ExecuteSqlRawAsync(PushBindings.SchemaSql, ct);
         }
+        if (version < 9)
+        {
+            await AddColumnsAsync(db, ct, "PushChannels", "Creation INTEGER NOT NULL DEFAULT 0");
+        }
+        if (version < 10)
+        {
+            await AddColumnsAsync(db, ct, "PushChannels", "StatusChange INTEGER NOT NULL DEFAULT 0");
+            await AddColumnsAsync(db, ct, "PushDeliveries", "PreviousStatus INTEGER", "NewStatus INTEGER");
+        }
+
+        if (version < 11)
+        {
+            await db.Database.ExecuteSqlRawAsync(PushQueue.ProjectScopeSql, ct);
+        }
 
         command.CommandText = """SELECT "StorageId" FROM "AttachmentStorage" WHERE "Id" = 1;""";
         if (await command.ExecuteScalarAsync(ct) is not string storageId || !Guid.TryParseExact(storageId, "N", out _))
@@ -228,30 +242,30 @@ public static class DatabaseInitializer
         return storageId;
     }
 
-    private static async Task UpgradeAdministrationAsync(NextTodoDbContext db, CancellationToken ct)
+    private static async Task AddColumnsAsync(NextTodoDbContext db, CancellationToken ct, string table, params string[] definitions)
     {
         // EnsureCreated already includes these columns on a new database.
-        async Task AddColumns(string table, params string[] definitions)
+        var columns = await ReadColumnNamesAsync(db, $"PRAGMA table_info('{table}');", ct);
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        foreach (var definition in definitions)
         {
-            var columns = await ReadColumnNamesAsync(db, $"PRAGMA table_info('{table}');", ct);
-            await using var command = db.Database.GetDbConnection().CreateCommand();
-            command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-            foreach (var definition in definitions)
-            {
-                if (columns.Contains(definition.Split(' ')[0])) continue;
-                command.CommandText = $"ALTER TABLE [{table}] ADD COLUMN {definition};";
-                await command.ExecuteNonQueryAsync(ct);
-            }
+            if (columns.Contains(definition.Split(' ')[0])) continue;
+            command.CommandText = $"ALTER TABLE [{table}] ADD COLUMN {definition};";
+            await command.ExecuteNonQueryAsync(ct);
         }
+    }
 
-        await AddColumns("Users", "Status TEXT NOT NULL DEFAULT 'active'", "AdminRole TEXT NOT NULL DEFAULT 'none'",
+    private static async Task UpgradeAdministrationAsync(NextTodoDbContext db, CancellationToken ct)
+    {
+        await AddColumnsAsync(db, ct, "Users", "Status TEXT NOT NULL DEFAULT 'active'", "AdminRole TEXT NOT NULL DEFAULT 'none'",
             "LastLoginAt TEXT", "ReviewedAt TEXT", "Reason TEXT NOT NULL DEFAULT ''", "Rejection TEXT NOT NULL DEFAULT ''",
             "InvitedTeamId TEXT", "PendingInviteHash TEXT", "CreateLimit INTEGER", "UserMb INTEGER",
             "ResetHash TEXT", "ResetExpiresAt TEXT");
-        await AddColumns("Workspaces", "Disabled INTEGER NOT NULL DEFAULT 0", "MemberLimit INTEGER", "TeamMb INTEGER",
+        await AddColumnsAsync(db, ct, "Workspaces", "Disabled INTEGER NOT NULL DEFAULT 0", "MemberLimit INTEGER", "TeamMb INTEGER",
             "InviteRevoked INTEGER NOT NULL DEFAULT 0", "InviteExpiresAt TEXT", "InviteUses INTEGER NOT NULL DEFAULT 0",
             "InviteLimit INTEGER NOT NULL DEFAULT -1", "AllowRegistration INTEGER NOT NULL DEFAULT 1");
-        await AddColumns("TaskAttachments", "UploadedByUserId TEXT");
+        await AddColumnsAsync(db, ct, "TaskAttachments", "UploadedByUserId TEXT");
         await db.Database.ExecuteSqlRawAsync("""
             CREATE TABLE IF NOT EXISTS SiteConfigurations (Id INTEGER PRIMARY KEY, Json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS AdminEvents (Id INTEGER PRIMARY KEY AUTOINCREMENT, At TEXT NOT NULL,

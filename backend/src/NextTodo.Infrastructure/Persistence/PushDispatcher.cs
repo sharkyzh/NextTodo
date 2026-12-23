@@ -20,12 +20,12 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
             if (await pending.Where(d => d.NextAttemptAt <= now)
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.NextAttemptAt, until), ct) == 0) continue;
             var job = await (from d in pending.AsNoTracking()
-                             join c in db.Set<PushChannel>() on d.ChannelId equals c.Id
+                             join c in db.Set<PushChannel>().Include(c => c.AdditionalProjects) on d.ChannelId equals c.Id
                              select new { Delivery = d, Channel = c }).SingleOrDefaultAsync(ct);
             if (job == null) continue;
             var delivery = job.Delivery;
             var message = await MessageAsync(job.Channel, delivery, ct);
-            var result = message == null ? null : await sender.SendAsync(job.Channel, message, ct);
+            var result = message == null ? null : await sender.SendAsync(job.Channel, message.Text, ct, entities: message.Entities);
             var attempts = delivery.Attempts + (result == null ? 0 : 1);
             var failure = result?.Failure;
             var retry = attempts <= 3 && failure is "network" or "limited";
@@ -45,7 +45,9 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
         return db.Set<PushDelivery>().Where(d => d.CreatedAt < cutoff).ExecuteDeleteAsync(ct);
     }
 
-    private async Task<string?> MessageAsync(PushChannel channel, PushDelivery delivery, CancellationToken ct)
+    private sealed record TaskMessage(string Text, IReadOnlyList<TelegramEntity>? Entities);
+
+    private async Task<TaskMessage?> MessageAsync(PushChannel channel, PushDelivery delivery, CancellationToken ct)
     {
         if (!channel.Subscribes(delivery.Kind)) return null;
         var task = await db.Tasks.AsNoTracking().Where(t => t.Id == delivery.TaskId &&
@@ -54,7 +56,9 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
                 TeamLocale = t.Workspace.CreatedByUser!.Locale,
                 Project = t.Project == null ? null : t.Project.Name,
                 Owner = t.Assignee == null ? null : t.Assignee.DisplayName }).SingleOrDefaultAsync(ct);
-        if (task == null || channel.ProjectId != null && channel.ProjectId != task.ProjectId) return null;
+        if (task == null || !channel.IncludesProject(task.ProjectId)) return null;
+        if (delivery.Kind == "statusChange" && channel.UserId is Guid userId &&
+            userId != (task.AssigneeId ?? task.CreatedByUserId)) return null;
         if (delivery.Kind is "assignment" or "reminder" && (task.Status == TodoTaskStatus.Done ||
             (delivery.Kind == "assignment" ? task.AssigneeId : task.AssigneeId ?? task.CreatedByUserId) != delivery.RecipientId))
             return null;
@@ -72,30 +76,72 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
 
         var title = delivery.Kind switch
         {
+            "creation" => english ? "Task created" : "任务创建",
+            "statusChange" => english ? "Task status changed" : "任务状态变更",
             "assignment" => english ? "Task assigned" : "任务指派",
             "mention" => english ? "Mention in a comment" : "评论提及",
             "comment" => english ? "New comment" : "任务评论",
             _ => english ? "Task reminder" : "任务提醒"
         };
+        var telegram = channel.Platform == "telegram";
+        List<TelegramEntity>? entities = null;
         var text = $"NextTodo · {title}";
-        if (channel.Mode == "private") return text + (english ? "\nOpen NextTodo for details." : "\n请登录 NextTodo 查看详情。");
-        text += $"\n{task.Title}";
+        if (telegram)
+        {
+            var icon = delivery.Kind switch
+            {
+                "creation" => "📝",
+                "statusChange" when delivery.NewStatus == TodoTaskStatus.Done => "✅",
+                "statusChange" when delivery.PreviousStatus == TodoTaskStatus.Done => "↩️",
+                "statusChange" => "🔄",
+                "assignment" => "📌",
+                "mention" => "📣",
+                "comment" => "💬",
+                _ => "⏰"
+            };
+            text = $"{icon} {title} · NextTodo";
+            // Telegram entity offsets and .NET string lengths both count UTF-16 code units.
+            entities = [new("bold", icon.Length + 1, title.Length)];
+        }
+        text += telegram ? "\n\n" : "\n";
+        if (channel.Mode == "private")
+            return new(text + (english ? "Open NextTodo for details." : "请登录 NextTodo 查看详情。"), entities);
+        entities?.Add(new("bold", text.Length, task.Title.Length));
+        text += task.Title;
+        if (delivery.Kind == "statusChange" && delivery.PreviousStatus is { } previous && delivery.NewStatus is { } next)
+        {
+            string Label(TodoTaskStatus status) => status switch
+            {
+                TodoTaskStatus.Todo => english ? "To do" : "待办",
+                TodoTaskStatus.InProgress => english ? "In progress" : "进行中",
+                TodoTaskStatus.Done => english ? "Done" : "已完成",
+                _ => status.ToString()
+            };
+            text += $"\n{Label(previous)} → {Label(next)}";
+        }
+        var fields = new List<string>();
         if (task.DueAt is DateTime due)
         {
             var local = TimeZoneInfo.ConvertTime(new DateTimeOffset(DateTime.SpecifyKind(due, DateTimeKind.Utc)), clock.LocalTimeZone);
-            text += $"\n{(english ? "Due" : "截止")} {local:yyyy-MM-dd HH:mm zzz}";
+            fields.Add($"{(telegram ? "📅 " : "")}{(english ? "Due" : "截止")} {local:yyyy-MM-dd HH:mm zzz}");
         }
         if (channel.Mode == "detail")
         {
-            if (task.Project != null) text += $"\n{(english ? "Project" : "项目")} · {task.Project}";
-            if (task.Owner != null) text += $"\n{(english ? "Assignee" : "负责人")} · {task.Owner}";
+            if (task.Project != null) fields.Add($"{(telegram ? "📁 " : "")}{(english ? "Project" : "项目")} · {task.Project}");
+            if (task.Owner != null) fields.Add($"{(telegram ? "👤 " : "")}{(english ? "Assignee" : "负责人")} · {task.Owner}");
             var priority = english ? task.Priority.ToString() : task.Priority switch
             {
                 TaskPriority.Low => "低", TaskPriority.Medium => "中", TaskPriority.High => "高",
                 TaskPriority.Urgent => "紧急", _ => "无"
             };
-            text += $"\n{(english ? "Priority" : "优先级")} · {priority}";
+            var marker = task.Priority switch
+            {
+                TaskPriority.Urgent => "🔴", TaskPriority.High => "🟠", TaskPriority.Medium => "🟡",
+                TaskPriority.Low => "🔵", _ => "⚪"
+            };
+            fields.Add($"{(telegram ? marker + " " : "")}{(english ? "Priority" : "优先级")} · {priority}");
         }
-        return text;
+        if (fields.Count > 0) text += (telegram ? "\n\n" : "\n") + string.Join('\n', fields);
+        return new(text, entities);
     }
 }

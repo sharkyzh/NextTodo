@@ -665,7 +665,7 @@ export interface ReorderSubtasksRequest {
 
 export type PushScope = "personal" | "team";
 export type PushPlatform = "telegram" | "feishu" | "wecom" | "dingtalk";
-export type PushEvent = "reminder" | "assignment" | "mention" | "comment";
+export type PushEvent = "reminder" | "creation" | "statusChange" | "assignment" | "mention" | "comment";
 export type PushMode = "private" | "brief" | "detail";
 
 export interface PushAppInfo { platform: PushPlatform; revision: string }
@@ -677,7 +677,13 @@ export interface ConfigurePushApp {
   secret?: string;
   agentId?: string;
 }
-export interface PushChallengeDto { id: string; startUrl: string | null; expiresAt: string }
+export interface PushChallengeDto {
+  id: string;
+  startUrl: string | null;
+  expiresAt: string;
+  bindingCode: string | null;
+  botName: string | null;
+}
 export interface PersonalPushOverview { channels: PushChannelDto[]; platforms: PushPlatform[] }
 
 export interface PushChannelDto extends Record<PushEvent, boolean> {
@@ -687,7 +693,10 @@ export interface PushChannelDto extends Record<PushEvent, boolean> {
   name: string;
   mode: PushMode;
   timeZone: string;
+  /** First selected project for legacy clients, or null for all projects. */
   projectId: string | null;
+  /** Full team selection. Null includes future projects. Empty arrays are invalid. */
+  projectIds?: string[] | null;
   enabled: boolean;
 }
 

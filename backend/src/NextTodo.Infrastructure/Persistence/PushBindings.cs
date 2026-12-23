@@ -16,7 +16,10 @@ public sealed record ConfigurePushApp(string Platform, Guid? Revision, bool Enab
     public override string ToString() => "[redacted]";
 }
 public sealed record StartPushBinding(string Platform, string? Recipient);
-public sealed record PushChallengeDto(Guid Id, string? StartUrl, DateTime ExpiresAt);
+public sealed record PushChallengeDto(Guid Id, string? StartUrl, DateTime ExpiresAt, string? BindingCode, string? BotName)
+{
+    public override string ToString() => "[redacted]";
+}
 public sealed record PushProof(Guid Id, string? Code)
 {
     public override string ToString() => "[redacted]";
@@ -72,7 +75,7 @@ public sealed class PushBindings(NextTodoDbContext db, WorkspaceAccessService ac
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
     private IDataProtector Protector(string purpose) => protection.CreateProtector("NextTodo.DirectPush." + purpose);
-    private PushAppKeys Keys(PushApp app) =>
+    internal PushAppKeys Keys(PushApp app) =>
         JsonSerializer.Deserialize<PushAppKeys>(Protector("app." + app.Revision).Unprotect(app.Keys))!;
     private static UseCaseException Invalid() => UseCaseException.InvalidInput("PUSH_APP_INVALID",
         new("请检查应用配置或个人账号 ID。", "Check the application settings or personal account ID."));
@@ -162,7 +165,7 @@ public sealed class PushBindings(NextTodoDbContext db, WorkspaceAccessService ac
         if (telegram ? target != "" : !Regex.IsMatch(target, @"\A[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,127}\z") ||
             input.Platform == "feishu" && target.StartsWith("oc_", StringComparison.OrdinalIgnoreCase))
             throw Invalid();
-        var code = telegram ? null : RandomNumberGenerator.GetInt32(100000, 1000000).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string code;
         PushApp app;
         PushChallenge pending;
         await using (var tx = await unit.BeginWriteAsync(ct))
@@ -176,23 +179,27 @@ public sealed class PushBindings(NextTodoDbContext db, WorkspaceAccessService ac
             await requests.Where(p => p.UserId == user && p.WorkspaceId == wid && p.Platform == input.Platform).ExecuteDeleteAsync(ct);
             pending = new PushChallenge { WorkspaceId = wid, UserId = user, Platform = app.Platform, Revision = app.Revision,
                 Target = "", ExpiresAt = now.AddMinutes(5) };
-            if (code != null)
+            // Allocate a unique Telegram code inside the same write transaction as the challenge.
+            var active = telegram ? await TelegramCodesAsync(app.Revision, ct) : [];
+            do
             {
-                pending.Target = Protector("target." + pending.Id).Protect(target);
-                pending.Code = Protector("code." + pending.Id).Protect(code);
-            }
+                code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            } while (active.ContainsKey(code));
+            pending.Code = Protector("code." + pending.Id).Protect(code);
+            if (!telegram) pending.Target = Protector("target." + pending.Id).Protect(target);
             db.Add(pending);
             await unit.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
         }
 
         string? url = null;
+        string? bot = null;
         try
         {
             var keys = Keys(app);
             if (telegram)
             {
-                var bot = await client.BotNameAsync(keys, ct) ?? throw Unavailable();
+                bot = await client.BotNameAsync(keys, ct) ?? throw Unavailable();
                 url = $"https://t.me/{bot}?start={pending.Id:N}";
             }
             else
@@ -204,7 +211,7 @@ public sealed class PushBindings(NextTodoDbContext db, WorkspaceAccessService ac
             }
         }
         catch (CryptographicException) { throw Unavailable(); }
-        return new(pending.Id, url, pending.ExpiresAt);
+        return new(pending.Id, url, pending.ExpiresAt, telegram ? code : null, bot);
     }
 
     private IQueryable<PushChallenge> Pending(Guid wid, Guid user, string platform, Guid id) =>
@@ -214,29 +221,37 @@ public sealed class PushBindings(NextTodoDbContext db, WorkspaceAccessService ac
     public async Task<bool> CheckTelegramAsync(Guid wid, Guid user, Guid id, CancellationToken ct)
     {
         await access.RequireMembershipAsync(wid, user, ct);
-        var pending = Pending(wid, user, "telegram", id);
-        var row = await pending.AsNoTracking().SingleOrDefaultAsync(ct) ?? throw Expired();
-        if (row.Target != "") return true;
-        var app = await db.Set<PushApp>().AsNoTracking().SingleOrDefaultAsync(a => a.Revision == row.Revision, ct) ?? throw Expired();
-        try
+        var target = await Pending(wid, user, "telegram", id).Select(p => p.Target).SingleOrDefaultAsync(ct);
+        return (target ?? throw Expired()) != "";
+    }
+
+    private async Task<Dictionary<string, Guid>> TelegramCodesAsync(Guid revision, CancellationToken ct)
+    {
+        var rows = await db.Set<PushChallenge>().Where(p => p.Platform == "telegram" && p.Revision == revision &&
+            p.Code != null && p.Target == "" && p.Attempts < 5 && p.ExpiresAt > Now)
+            .Select(p => new { p.Id, p.Code }).ToListAsync(ct);
+        var codes = new Dictionary<string, Guid>();
+        foreach (var row in rows)
         {
-            var batch = await client.StartsAsync(Keys(app), app.Offset, ct) ?? throw Unavailable();
-            if (batch.Next == app.Offset) return false;
-            await using var tx = await unit.BeginWriteAsync(ct);
-            if (await db.Set<PushApp>().Where(a => a.Revision == app.Revision && a.Offset == app.Offset)
-                .ExecuteUpdateAsync(s => s.SetProperty(a => a.Offset, batch.Next), ct) == 1)
-            {
-                foreach (var (challenge, recipient) in batch.Starts)
-                {
-                    var value = Protector("target." + challenge).Protect(recipient);
-                    await db.Set<PushChallenge>().Where(p => p.Id == challenge && p.Revision == app.Revision && p.Target == "" && p.Attempts < 5)
-                        .ExecuteUpdateAsync(s => s.SetProperty(p => p.Target, value), ct);
-                }
-            }
-            await tx.CommitAsync(ct);
-            return await pending.AnyAsync(p => p.Target != "", ct);
+            try { codes.Add(Protector("code." + row.Id).Unprotect(row.Code!), row.Id); }
+            catch (CryptographicException) { /* A challenge with a retired key cannot be used. */ }
         }
-        catch (CryptographicException) { throw Unavailable(); }
+        return codes;
+    }
+
+    // The bot owns the write transaction. Both entry points consume the same challenge.
+    internal async Task<string?> VerifyTelegramAsync(Guid revision, Guid id, string? code, string recipient,
+        long? sentAt, CancellationToken ct)
+    {
+        if (code != null && !(await TelegramCodesAsync(revision, ct)).TryGetValue(code, out id)) return null;
+        var pending = await db.Set<PushChallenge>().SingleOrDefaultAsync(p => p.Id == id && p.Platform == "telegram" &&
+            p.Revision == revision && p.Target == "" && p.Attempts < 5 && p.ExpiresAt > Now, ct);
+        if (pending == null || sentAt < new DateTimeOffset(DateTime.SpecifyKind(pending.ExpiresAt, DateTimeKind.Utc))
+            .AddMinutes(-5).ToUnixTimeSeconds()) return null;
+        pending.Target = Protector("target." + id).Protect(recipient);
+        pending.Code = null;
+        await unit.SaveChangesAsync(ct);
+        return await db.Users.Where(u => u.Id == pending.UserId).Select(u => u.Locale).SingleAsync(ct);
     }
 
     // Count guesses separately so a failed channel write cannot roll back the limit.
@@ -271,12 +286,55 @@ public sealed class PushBindings(NextTodoDbContext db, WorkspaceAccessService ac
     internal static bool IsDirect(PushChannel channel) => channel.Credentials.StartsWith("direct:", StringComparison.Ordinal);
     internal static bool Matches(PushChannel channel, Guid revision) => channel.Credentials.StartsWith(Prefix(revision), StringComparison.Ordinal);
 
-    internal async Task<PushResult> SendAsync(PushChannel channel, string message, CancellationToken ct)
+    private string Recipient(PushChannel channel, Guid revision) =>
+        Protector("channel." + channel.Id + "." + revision).Unprotect(channel.Credentials[Prefix(revision).Length..]);
+
+    internal sealed record TelegramLink(PushChannel Channel, string Workspace, string Locale);
+
+    internal async Task<List<TelegramLink>> TelegramLinksAsync(Guid revision, string chat, Guid? id, CancellationToken ct)
+    {
+        var query = from c in db.Set<PushChannel>().AsNoTracking()
+                    join w in db.Workspaces on c.WorkspaceId equals w.Id
+                    join u in db.Users on c.UserId equals u.Id
+                    where c.Platform == "telegram" && c.UserId != null && !w.Disabled && u.Status == "active"
+                        && (id == null || c.Id == id)
+                    orderby w.Name, c.Id
+                    select new TelegramLink(c, w.Name, u.Locale);
+        var links = new List<TelegramLink>();
+        foreach (var link in await query.ToListAsync(ct))
+        {
+            if (!Matches(link.Channel, revision)) continue;
+            try
+            {
+                if (Recipient(link.Channel, revision) == chat) links.Add(link);
+            }
+            catch (CryptographicException) { /* Unreadable destinations cannot authorize a chat. */ }
+        }
+        return links;
+    }
+
+    internal async Task NotifyTelegramUnlinkedAsync(PushChannel channel, CancellationToken ct)
+    {
+        var app = await db.Set<PushApp>().AsNoTracking().SingleOrDefaultAsync(a => a.Platform == "telegram", ct);
+        if (app == null || !Matches(channel, app.Revision)) return;
+        try
+        {
+            var chat = Recipient(channel, app.Revision);
+            var remaining = await TelegramLinksAsync(app.Revision, chat, null, ct);
+            var locale = remaining.FirstOrDefault()?.Locale ??
+                await db.Users.Where(u => u.Id == channel.UserId).Select(u => u.Locale).SingleOrDefaultAsync(ct);
+            await client.SendAsync("telegram", Keys(app), chat, locale == "en" ? "Channel unlinked." : "已解除该渠道的绑定。",
+                ct, keyboard: TelegramBot.Keyboard(locale == "en", remaining.Count > 0));
+        }
+        catch (CryptographicException) { /* Unlinking does not require readable credentials. */ }
+    }
+
+    internal async Task<PushResult> SendAsync(PushChannel channel, string message, CancellationToken ct,
+        string[][]? keyboard = null, IReadOnlyList<TelegramEntity>? entities = null)
     {
         var app = await db.Set<PushApp>().AsNoTracking().SingleOrDefaultAsync(a => a.Platform == channel.Platform, ct);
         if (app == null || channel.UserId == null || !Matches(channel, app.Revision)) return new("credentials");
-        var recipient = Protector("channel." + channel.Id + "." + app.Revision)
-            .Unprotect(channel.Credentials[Prefix(app.Revision).Length..]);
-        return await client.SendAsync(channel.Platform, Keys(app), recipient, message, ct);
+        return await client.SendAsync(channel.Platform, Keys(app), Recipient(channel, app.Revision), message, ct,
+            keyboard: keyboard, entities: entities);
     }
 }

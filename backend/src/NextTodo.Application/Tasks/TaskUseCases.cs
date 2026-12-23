@@ -191,6 +191,7 @@ public sealed class TaskUseCases(
         }
 
         tasks.Add(task);
+        notifications.QueueTaskCreatedPush(task);
 
         if (task.AssigneeId is not null && task.AssigneeId.Value != userId)
         {
@@ -363,7 +364,7 @@ public sealed class TaskUseCases(
         {
             var targetStatus = request.Status.Value;
             var maxTargetPosition = await tasks.GetMaxTaskPositionAsync(wid, targetStatus, task.Id, cancellationToken);
-            becameCompleted = task.ChangeStatus(targetStatus, now);
+            becameCompleted = ChangeStatusAndNotify(task, targetStatus, now);
             task.Position = (maxTargetPosition ?? -1) + 1;
         }
 
@@ -479,7 +480,7 @@ public sealed class TaskUseCases(
                 movedTask.ProjectId = request.TargetProjectId;
             }
 
-            if (movedTask.ChangeStatus(targetStatus, now))
+            if (ChangeStatusAndNotify(movedTask, targetStatus, now))
             {
                 var spawned = await recurrenceService.TrySpawnNextOccurrenceAsync(movedTask, now, cancellationToken);
                 spawnedTaskId = spawned?.Id;
@@ -632,6 +633,17 @@ public sealed class TaskUseCases(
         tasks.RecordActivity(userId, now);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
+    }
+
+    private bool ChangeStatusAndNotify(TodoTask task, TodoTaskStatus targetStatus, DateTime now)
+    {
+        var previousStatus = task.Status;
+        var becameCompleted = task.ChangeStatus(targetStatus, now);
+        if (task.Status != previousStatus)
+        {
+            notifications.QueueTaskStatusChangePush(task, previousStatus, now);
+        }
+        return becameCompleted;
     }
 
     private async Task AddTaskAssignedNotificationAsync(

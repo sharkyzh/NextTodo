@@ -73,6 +73,15 @@ internal sealed partial class EfNextTodoStore
 
     private readonly List<PushEvent> _pushEvents = [];
 
+    public void QueueTaskCreatedPush(TodoTask task)
+        => _pushEvents.Add(new PushEvent(task.Id, task.WorkspaceId, task.Id, task.ProjectId,
+            task.CreatedAt, "creation", new Dictionary<Guid, string> { [task.CreatedByUserId] = "creation" }));
+
+    public void QueueTaskStatusChangePush(TodoTask task, TodoTaskStatus previousStatus, DateTime now)
+        => _pushEvents.Add(new PushEvent(Guid.NewGuid(), task.WorkspaceId, task.Id, task.ProjectId, now, "statusChange",
+            new Dictionary<Guid, string> { [task.AssigneeId ?? task.CreatedByUserId] = "statusChange" },
+            previousStatus, task.Status));
+
     public void Add(Notification notification, Guid? projectId)
     {
         _db.Notifications.Add(notification);

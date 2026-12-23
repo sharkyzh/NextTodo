@@ -61,6 +61,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
                 ["Attachments:RootPath"] = AttachmentRootPath,
                 ["Jwt:SigningKey"] = "test-suite-jwt-signing-key-with-more-than-32-bytes-0123456789",
                 ["Reminders:EnableBackgroundScanner"] = "false",
+                ["Telegram:EnablePolling"] = "false",
                 ["Seed:EnableDemoData"] = _enableDemoSeed ? "true" : "false",
                 ["Registration:Mode"] = _registrationMode,
                 ["Registration:ReviewRequired"] = _reviewRequired.ToString(),

@@ -32,6 +32,12 @@ public sealed class PushTests
         Credentials = new PushCredentials("123456:" + Guid.NewGuid().ToString("N"), "10000")
     };
 
+    private static async Task PollTelegramAsync(IServiceProvider services)
+    {
+        using var scope = services.CreateScope();
+        Assert.True(await scope.ServiceProvider.GetRequiredService<TelegramBot>().PollAsync(default));
+    }
+
     private static SavePushChannel Setup(string platform = "wecom") => new(null, platform, "Group", "private",
         null, null, true, true, true, true, true,
         new PushCredentials("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + Guid.NewGuid().ToString("N")));
@@ -137,14 +143,35 @@ public sealed class PushTests
         if (platform == "telegram")
         {
             Assert.Equal("https://t.me/DemoBot?start=" + challenge.Id.ToString("N"), challenge.StartUrl);
+            Assert.Equal("DemoBot", challenge.BotName);
+            Assert.Matches("^[0-9]{6}$", challenge.BindingCode!);
             var update = new { text = "/start " + challenge.Id.ToString("N"), from = new { id = 123, is_bot = false },
                 chat = new { id = 123, type = "private" } };
             http.Response = JsonSerializer.Serialize(new { ok = true, result = new[] {
                 new { update_id = 1, message = update with { chat = new { id = -123, type = "group" } } } } });
+            await PollTelegramAsync(app.Services);
             Assert.False(await TestApiClient.ReadJsonAsync<bool>(await member.PostJsonAsync(path + "/bindings/telegram", save.Binding!)));
-            http.Response = JsonSerializer.Serialize(new { ok = true, result = new[] { new { update_id = 2, message = update } } });
+            Assert.DoesNotContain(http.Requests, r => r.Url.AbsolutePath.EndsWith("/sendMessage"));
+
+            // One poll can verify private chats belonging to different users.
+            await db.Users.Where(u => u.Id == account.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Locale, "en"));
+            var second = await TestApiClient.ReadJsonAsync<PushChallengeDto>(await root.PostJsonAsync(path + "/bindings", start));
+            Assert.NotEqual(challenge.BindingCode, second.BindingCode);
+            var secondUpdate = update with { text = "/bind " + second.BindingCode,
+                from = new { id = 456, is_bot = false }, chat = new { id = 456, type = "private" } };
+            http.Response = JsonSerializer.Serialize(new { ok = true, result = new[] {
+                new { update_id = 2, message = update }, new { update_id = 3, message = secondUpdate } } });
+            await PollTelegramAsync(app.Services);
+            Assert.True(await TestApiClient.ReadJsonAsync<bool>(await root.PostJsonAsync(path + "/bindings/telegram", new PushProof(second.Id, null))));
             Assert.True(await TestApiClient.ReadJsonAsync<bool>(await member.PostJsonAsync(path + "/bindings/telegram", save.Binding!)));
-            http.Response = """{"ok":true}""";
+            Assert.True(await TestApiClient.ReadJsonAsync<bool>(await member.PostJsonAsync(path + "/bindings/telegram", save.Binding!)));
+            var replies = http.Requests.Where(r => r.Url.AbsolutePath.EndsWith("/sendMessage"))
+                .ToDictionary(r => r.Body.GetProperty("chat_id").GetString()!, r => r.Body.GetProperty("text").GetString()!);
+            Assert.Equal(2, replies.Count);
+            Assert.Contains("验证成功", replies["123"]);
+            Assert.Contains("保存", replies["123"]);
+            Assert.Contains("Save", replies["456"]);
+            http.Response = """{"ok":false}""";
         }
         else
         {
@@ -157,6 +184,22 @@ public sealed class PushTests
         var channel = await TestApiClient.ReadJsonAsync<PushChannelDto>(await member.PutJsonAsync(path, save));
         Assert.Equal("direct", channel.Destination);
         Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path, save with { Id = channel.Id })).StatusCode);
+        if (platform == "telegram")
+        {
+            // Even a rejected confirmation must leave the binding usable.
+            var replies = http.Requests.Where(r => r.Url.AbsolutePath.EndsWith("/sendMessage")).ToList();
+            Assert.Equal(3, replies.Count);
+            Assert.Equal("123", replies.Last().Body.GetProperty("chat_id").GetString());
+            Assert.Contains("绑定成功", replies.Last().Body.GetProperty("text").GetString());
+            http.Response = """{"ok":true}""";
+            (await member.PutJsonAsync(path, save with { Id = channel.Id, Binding = null, Creation = true })).EnsureSuccessStatusCode();
+            (await member.PostJsonAsync($"/api/workspaces/{ws.Id}/tasks", new { title = "Private title" })).EnsureSuccessStatusCode();
+            await scope.ServiceProvider.GetRequiredService<PushDispatcher>().DispatchAsync(default);
+            var notice = http.Requests.Last().Body;
+            Assert.Equal("123", notice.GetProperty("chat_id").GetString());
+            Assert.Equal("📝 任务创建 · NextTodo\n\n请登录 NextTodo 查看详情。", notice.GetProperty("text").GetString());
+            Assert.Single(notice.GetProperty("entities").EnumerateArray());
+        }
         var test = $"{path}/{channel.Id}/test";
         Assert.Equal("sent", (await TestApiClient.ReadJsonAsync<PushLogDto>(await member.PostEmptyAsync(test))).State);
         var body = http.Requests.Last().Body;
@@ -182,6 +225,180 @@ public sealed class PushTests
                 Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path,
                     save with { Id = channel.Id, Binding = new(fresh.Id, attempt) })).StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task TelegramMenu_VerifiesCodesAndOnlyManagesTheCurrentPrivateChat()
+    {
+        var http = new Stub();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var user = new TestApiClient(app.CreateClient());
+        var account = await user.RegisterAsync("telegram@push.test", Guid.NewGuid().ToString("N"), "User");
+        var path = $"/api/workspaces/{account.Workspaces[0].Id}/push/personal";
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        await db.Users.Where(u => u.Id == account.User.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.AdminRole, "root"));
+        (await user.PutJsonAsync("/api/admin/push-apps", new ConfigurePushApp("telegram", null, true,
+            null, Personal().Credentials!.Address, null))).EnsureSuccessStatusCode();
+        http.Reply = url => url.AbsolutePath.EndsWith("/getMe") ? """{"ok":true,"result":{"username":"DemoBot"}}"""
+            : url.AbsolutePath.EndsWith("/getUpdates") ? http.Response : """{"ok":true}""";
+
+        var cursor = 0;
+        async Task<JsonElement> Receive(string text, bool callback = false, int chatId = 123, string language = "zh")
+        {
+            var from = new { id = chatId, is_bot = false, language_code = language };
+            var chat = new { id = chatId, type = "private" };
+            var id = ++cursor;
+            object update = callback
+                ? new { update_id = id, callback_query = new { id = $"q{id}", from, data = text, message = new { chat } } }
+                : new { update_id = id, message = new { text, from, chat, date = clock.GetUtcNow().ToUnixTimeSeconds() } };
+            http.Response = JsonSerializer.Serialize(new { ok = true, result = new[] { update } });
+            http.Requests.Clear();
+            await PollTelegramAsync(app.Services);
+            var poll = Assert.Single(http.Requests, r => r.Url.AbsolutePath.EndsWith("/getUpdates")).Body;
+            Assert.Equal(id == 1 ? 0 : id, poll.GetProperty("offset").GetInt64());
+            Assert.Contains("callback_query", poll.GetProperty("allowed_updates").EnumerateArray().Select(x => x.GetString()));
+            if (callback)
+            {
+                var answer = Assert.Single(http.Requests, r => r.Url.AbsolutePath.EndsWith("/answerCallbackQuery"));
+                Assert.Equal($"q{id}", answer.Body.GetProperty("callback_query_id").GetString());
+            }
+            var replies = http.Requests.Where(r => r.Url.AbsolutePath.EndsWith("/sendMessage")).ToList();
+            Assert.NotEmpty(replies);
+            Assert.All(replies, r => Assert.Equal(chatId.ToString(), r.Body.GetProperty("chat_id").GetString()));
+            return replies.Last().Body;
+        }
+
+        static string Button(JsonElement body, string title) => body.GetProperty("reply_markup").GetProperty("inline_keyboard")
+            .EnumerateArray().SelectMany(row => row.EnumerateArray()).Single(b => b.GetProperty("text").GetString() == title)
+            .GetProperty("callback_data").GetString()!;
+        static string Message(JsonElement body) => body.GetProperty("text").GetString()!;
+        static string[] Keyboard(JsonElement body)
+        {
+            var markup = body.GetProperty("reply_markup");
+            Assert.False(markup.GetProperty("is_persistent").GetBoolean());
+            Assert.False(markup.TryGetProperty("one_time_keyboard", out var oneTime) && oneTime.GetBoolean());
+            Assert.True(markup.GetProperty("resize_keyboard").GetBoolean());
+            Assert.False(markup.TryGetProperty("inline_keyboard", out _));
+            return markup.GetProperty("keyboard").EnumerateArray().SelectMany(row => row.EnumerateArray())
+                .Select(b => b.GetProperty("text").GetString()!).ToArray();
+        }
+        string[] CurrentKeyboard() => Keyboard(http.Requests.First(r => r.Url.AbsolutePath.EndsWith("/sendMessage")).Body);
+        async Task<PushChallengeDto> Start() => await TestApiClient.ReadJsonAsync<PushChallengeDto>(
+            await user.PostJsonAsync(path + "/bindings", new StartPushBinding("telegram", null)));
+
+        var welcome = await Receive("/start");
+        Assert.Contains("尚未绑定", Message(welcome));
+        var registrations = http.Requests.Where(r => r.Url.AbsolutePath.EndsWith("/setMyCommands")).ToList();
+        Assert.Equal(2, registrations.Count);
+        foreach (var (_, body) in registrations)
+        {
+            Assert.Equal("all_private_chats", body.GetProperty("scope").GetProperty("type").GetString());
+            Assert.Equal(new[] { "start", "bind", "status", "test", "settings", "unbind", "help" },
+                body.GetProperty("commands").EnumerateArray().Select(c => c.GetProperty("command").GetString()));
+        }
+        Assert.Contains(registrations, r => r.Body.GetProperty("language_code").GetString() == "en");
+        var initial = CurrentKeyboard();
+        Assert.Equal(new[] { "🔗 绑定账号", "📋 绑定状态", "❓ 使用帮助" }, initial);
+        Assert.Contains("六位绑定码", Message(await Receive(initial[0])));
+        Assert.DoesNotContain(http.Requests, r => r.Url.AbsolutePath.EndsWith("/setMyCommands"));
+        Assert.Contains("个人推送", Message(await Receive("/settings")));
+        await Receive("/start", chatId: 789, language: "en");
+        var english = CurrentKeyboard();
+        Assert.Contains("🔗 Link account", english);
+        Assert.Contains("six-digit", Message(await Receive(english[0], chatId: 789, language: "en")));
+        scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Telegram:SiteUrl"] =
+            "https://todo.example.test/";
+        var menu = await Receive("/start");
+        var site = menu.GetProperty("reply_markup").GetProperty("inline_keyboard")[0][0];
+        Assert.Equal("https://todo.example.test/#/settings/notifications", site.GetProperty("url").GetString());
+        Assert.False(site.TryGetProperty("callback_data", out _));
+        Assert.Contains("六位绑定码", Message(await Receive(Button(welcome, "绑定账号"), true)));
+        Assert.Contains("切勿转发", Message(await Receive(Button(welcome, "使用帮助"), true)));
+        var expired = await Start();
+        clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.Contains("过期", Message(await Receive(expired.BindingCode!)));
+        var challenge = await Start();
+        var code = challenge.BindingCode!;
+        Assert.NotEqual(code, await db.Database.SqlQueryRaw<string>("SELECT Code AS Value FROM PushChallenges").SingleAsync());
+        for (var i = 0; i < 5; i++) Assert.Contains("无效", Message(await Receive("000000", chatId: 456)));
+        Assert.Contains("稍后重试", Message(await Receive(code, chatId: 456)));
+        var proof = new PushProof(challenge.Id, null);
+        Assert.False(await TestApiClient.ReadJsonAsync<bool>(await user.PostJsonAsync(path + "/bindings/telegram", proof)));
+        Assert.Contains("验证成功", Message(await Receive(code)));
+        Assert.Contains("无效", Message(await Receive(code)));
+        Assert.Contains("无效", Message(await Receive("/start " + challenge.Id.ToString("N"), chatId: 789)));
+        Assert.True(await TestApiClient.ReadJsonAsync<bool>(await user.PostJsonAsync(path + "/bindings/telegram", proof)));
+        var channel = await TestApiClient.ReadJsonAsync<PushChannelDto>(await user.PutJsonAsync(path,
+            Setup("telegram") with { Credentials = null, Binding = proof }));
+        var linked = Keyboard(http.Requests.Last().Body);
+        Assert.Equal(new[] { "📋 绑定状态", "🔔 测试推送", "⚙️ 推送设置", "❓ 使用帮助", "🔗 新增绑定", "🔓 解除绑定" }, linked);
+        Assert.Contains("六位绑定码", Message(await Receive(linked[4])));
+        Assert.Contains("个人推送", Message(await Receive(linked[2])));
+        var status = await Receive(Button(welcome, "绑定状态"), true);
+        Assert.Contains("已启用", Message(status));
+        var test = Button(status, "测试推送");
+        var unlink = Button(status, "解除绑定");
+        Assert.Contains("失效", Message(await Receive(test, true, 789)));
+        Assert.Contains("推送测试", Message(await Receive(test, true)));
+        Assert.Contains("稍后重试", Message(await Receive(test, true)));
+        Assert.Contains("稍后重试", Message(await Receive(linked[1])));
+        Assert.Contains("已启用", Message(await Receive("/status")));
+        Assert.Contains("失效", Message(await Receive(unlink, true, 789)));
+        var prompt = await Receive(unlink, true);
+        var confirm = Button(prompt, "确认解绑");
+        Assert.Contains("失效", Message(await Receive(confirm, true, 789)));
+        await Receive(Button(prompt, "取消"), true);
+        Assert.Contains("失效", Message(await Receive(confirm, true)));
+        Assert.Equal(channel.Id, Assert.Single(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await user.GetAsync(path))).Id);
+
+        // The same Telegram chat can manage channels in more than one workspace.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var other = await TestApiClient.ReadJsonAsync<WorkspaceSummaryDto>(
+            await user.PostJsonAsync("/api/workspaces", new { name = "Another workspace" }));
+        var otherPath = $"/api/workspaces/{other.Id}/push/personal";
+        var otherChallenge = await TestApiClient.ReadJsonAsync<PushChallengeDto>(
+            await user.PostJsonAsync(otherPath + "/bindings", new StartPushBinding("telegram", null)));
+        Assert.Contains("验证成功", Message(await Receive(otherChallenge.BindingCode!)));
+        var otherChannel = await TestApiClient.ReadJsonAsync<PushChannelDto>(await user.PutJsonAsync(otherPath,
+            Setup("telegram") with { Credentials = null, Binding = new(otherChallenge.Id, null), Enabled = false }));
+        await Receive("status", true);
+        Assert.Contains(http.Requests, r => r.Url.AbsolutePath.EndsWith("/sendMessage") &&
+            Message(r.Body).Contains(other.Name) && Message(r.Body).Contains("已暂停"));
+        foreach (var action in new[] { "/test", "/unbind" })
+        {
+            await Receive(action);
+            var choices = http.Requests.Where(r => r.Url.AbsolutePath.EndsWith("/sendMessage")).ToList();
+            Assert.Contains(choices, r => Message(r.Body).Contains(other.Name));
+            Assert.Contains(choices, r => Message(r.Body).Contains(account.Workspaces[0].Name));
+            Assert.DoesNotContain(choices, r => Message(r.Body).Contains("确认解除") || Message(r.Body).Contains("推送测试"));
+        }
+        var fresh = Button(await Receive(unlink, true), "确认解绑");
+        Assert.Contains("已解除", Message(await Receive(fresh, true)));
+        Assert.Equal(linked, CurrentKeyboard());
+        Assert.Empty(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await user.GetAsync(path)));
+        Assert.Equal(otherChannel.Id, Assert.Single(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await user.GetAsync(otherPath))).Id);
+        Assert.Contains("失效", Message(await Receive(fresh, true)));
+        var finalPrompt = await Receive(linked[5]);
+        Assert.Contains(other.Name, Message(finalPrompt));
+        Assert.Contains("已解除", Message(await Receive(Button(finalPrompt, "确认解绑"), true)));
+        Assert.Equal(initial, CurrentKeyboard());
+        Assert.Contains("尚未绑定", Message(await Receive("/test")));
+
+        // Removing the final binding in the web app also restores the private chat's keyboard.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var again = await Start();
+        await Receive(again.BindingCode!);
+        var rebound = await TestApiClient.ReadJsonAsync<PushChannelDto>(await user.PutJsonAsync(path,
+            Setup("telegram") with { Credentials = null, Binding = new(again.Id, null) }));
+        Assert.Equal(linked, Keyboard(http.Requests.Last().Body));
+        http.Requests.Clear();
+        (await user.DeleteAsync($"{path}/{rebound.Id}")).EnsureSuccessStatusCode();
+        var notice = Assert.Single(http.Requests);
+        Assert.Equal("123", notice.Body.GetProperty("chat_id").GetString());
+        Assert.Equal(initial, Keyboard(notice.Body));
     }
 
     [Fact]
@@ -222,6 +439,55 @@ public sealed class PushTests
     }
 
     [Fact]
+    public async Task UpgradeFromNine_PreservesCreationAndPendingDeliveryWithStatusChangeOff()
+    {
+        var http = new Stub();
+        await using var factory = new TestWebApplicationFactory();
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var client = new TestApiClient(app.CreateClient());
+        var account = await client.RegisterAsync("v9@push.test", Guid.NewGuid().ToString("N"), "User");
+        var wid = account.Workspaces[0].Id;
+        var path = $"/api/workspaces/{wid}";
+        var channel = await SeedLegacyAsync(app.Services, wid, account.User.Id, Personal());
+        (await client.PutJsonAsync(path + "/push/personal", channel with { Creation = true })).EnsureSuccessStatusCode();
+        (await client.PostJsonAsync(path + "/tasks", new { title = "Pending" })).EnsureSuccessStatusCode();
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE PushChannels DROP COLUMN StatusChange;
+            ALTER TABLE PushDeliveries DROP COLUMN PreviousStatus;
+            ALTER TABLE PushDeliveries DROP COLUMN NewStatus;
+            PRAGMA user_version=9;
+            """);
+        await DatabaseInitializer.InitializeAsync(app.Services, db.Database.GetConnectionString()!, false);
+        var saved = Assert.Single(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await client.GetAsync(path + "/push/personal")));
+        Assert.True(saved.Creation);
+        Assert.False(saved.StatusChange);
+        await scope.ServiceProvider.GetRequiredService<PushDispatcher>().DispatchAsync(default);
+        Assert.Contains("任务创建", Assert.Single(http.Requests).Body.GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task UpgradeFromEight_KeepsExistingSubscriptionsWithCreationOff()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var account = await client.RegisterAsync("upgrade@push.test", Guid.NewGuid().ToString("N"), "User");
+        var wid = account.Workspaces[0].Id;
+        var legacy = await SeedLegacyAsync(factory.Services, wid, account.User.Id, Personal() with { Assignment = false });
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE PushChannels DROP COLUMN Creation; PRAGMA user_version=8;");
+        await DatabaseInitializer.InitializeAsync(factory.Services, db.Database.GetConnectionString()!, false);
+        var channel = Assert.Single(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(
+            await client.GetAsync($"/api/workspaces/{wid}/push/personal")));
+        Assert.Equal(legacy.Id, channel.Id);
+        Assert.False(channel.Creation);
+        Assert.False(channel.Assignment);
+        Assert.True(channel.Reminder && channel.Comment && channel.Mention);
+    }
+
+    [Fact]
     public async Task UpgradeFromSix_PreservesUserAndAllowsEmptyChannelList()
     {
         await using var factory = new TestWebApplicationFactory();
@@ -234,7 +500,89 @@ public sealed class PushTests
         Assert.True(await db.Users.AnyAsync(u => u.Id == auth.User.Id));
         Assert.Empty(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(
             await client.GetAsync($"/api/workspaces/{auth.Workspaces[0].Id}/push/personal")));
-        Assert.Equal(8L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
+        Assert.Equal(11L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
+    }
+
+    [Fact]
+    public async Task TeamProjects_UpgradePreservesScopeAndDeletingAProjectNeverWidensIt()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var client = factory.CreateApiClient();
+        var auth = await client.RegisterAsync("scope@push.test", Guid.NewGuid().ToString("N"), "Admin");
+        var path = $"/api/workspaces/{auth.Workspaces[0].Id}";
+        var team = path + "/push/team";
+        async Task<Guid> Project(string name) => (await TestApiClient.ReadJsonAsync<ProjectDto>(
+            await client.PostJsonAsync(path + "/projects", new { name, color = "#4F46E5" }))).Id;
+        async Task<PushChannelDto> Read() => Assert.Single(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await client.GetAsync(team)));
+        var a = await Project("A");
+        var b = await Project("B");
+        var c = await Project("C");
+        var request = Setup() with { ProjectId = a };
+        var saved = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(team, request));
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        await db.Database.ExecuteSqlRawAsync("""
+            DROP TRIGGER PromotePushChannelProject;
+            DROP TABLE PushChannelProjects;
+            PRAGMA user_version=10;
+            """);
+        await DatabaseInitializer.InitializeAsync(factory.Services, db.Database.GetConnectionString()!, false);
+        Assert.Equal(new[] { a }, (await Read()).ProjectIds);
+        var edit = request with { Id = saved.Id, Credentials = null };
+        (await client.PutJsonAsync(team, edit with { ProjectIds = [a, b, c] })).EnsureSuccessStatusCode();
+        (await client.PutJsonAsync(team, edit with { Reminder = false })).EnsureSuccessStatusCode();
+        Assert.Equal(3, (await Read()).ProjectIds!.Length);
+        (await client.DeleteAsync($"{path}/projects/{c}")).EnsureSuccessStatusCode();
+        Assert.Equal(new[] { a, b }, (await Read()).ProjectIds);
+        (await client.DeleteAsync($"{path}/projects/{a}")).EnsureSuccessStatusCode();
+        Assert.Equal(new[] { b }, (await Read()).ProjectIds);
+        (await client.DeleteAsync($"{path}/projects/{b}")).EnsureSuccessStatusCode();
+        Assert.Empty(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(await client.GetAsync(team)));
+    }
+
+    [Fact]
+    public async Task TeamProjects_ExplicitSelectionExcludesInboxAndFutureProjectsAndRechecksBeforeSending()
+    {
+        var http = new Stub();
+        await using var factory = new TestWebApplicationFactory();
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var client = new TestApiClient(app.CreateClient());
+        var auth = await client.RegisterAsync("multi@push.test", Guid.NewGuid().ToString("N"), "Admin");
+        var path = $"/api/workspaces/{auth.Workspaces[0].Id}";
+        var team = path + "/push/team";
+        async Task<Guid> Project(string name) => (await TestApiClient.ReadJsonAsync<ProjectDto>(
+            await client.PostJsonAsync(path + "/projects", new { name, color = "#4F46E5" }))).Id;
+        async Task<Guid> Create(string title, Guid? projectId) => (await TestApiClient.ReadJsonAsync<TaskDto>(
+            await client.PostJsonAsync(path + "/tasks", new { title, projectId }))).Id;
+        var a = await Project("A");
+        var b = await Project("B");
+        var request = Setup() with { Creation = true, ProjectIds = [a, b], Mode = "brief" };
+        var saved = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(team, request));
+        var edit = request with { Id = saved.Id, Credentials = null };
+        var c = await Project("C");
+        await Create("First", a);
+        await Create("Second", b);
+        await Create("Excluded", c);
+        await Create("Inbox", null);
+        var moved = await Create("Moved", b);
+        (await client.PatchJsonAsync($"{path}/tasks/{moved}", new { projectId = c })).EnsureSuccessStatusCode();
+        (await client.PutJsonAsync(team, edit with { ProjectIds = [b, a] })).EnsureSuccessStatusCode();
+        using var scope = app.Services.CreateScope();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<PushDispatcher>();
+        await dispatcher.DispatchAsync(default);
+        Assert.Equal(2, http.Requests.Count);
+        Assert.Contains(http.Requests, r => r.Body.ToString().Contains("First"));
+        Assert.Contains(http.Requests, r => r.Body.ToString().Contains("Second"));
+        Assert.Equal(3, (await TestApiClient.ReadJsonAsync<PushLogDto[]>(await client.GetAsync(team + "/history"))).Length);
+        await Create("Pending", b);
+        (await client.PutJsonAsync(team, edit with { ProjectIds = [a] })).EnsureSuccessStatusCode();
+        (await client.PutJsonAsync(team, edit with { ProjectIds = null })).EnsureSuccessStatusCode();
+        await Create("Future", await Project("D"));
+        await Create("Included", null);
+        await dispatcher.DispatchAsync(default);
+        Assert.Equal(4, http.Requests.Count);
+        Assert.Contains(http.Requests, r => r.Body.ToString().Contains("Future"));
+        Assert.Contains(http.Requests, r => r.Body.ToString().Contains("Included"));
     }
 
     [Fact]
@@ -255,6 +603,11 @@ public sealed class PushTests
         var project = await TestApiClient.ReadJsonAsync<ProjectDto>(await member.PostJsonAsync(
             $"/api/workspaces/{other.Id}/projects", new { name = "Other", color = "#4F46E5" }));
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "team", request with { ProjectId = project.Id })).StatusCode);
+        var local = await TestApiClient.ReadJsonAsync<ProjectDto>(await owner.PostJsonAsync(
+            $"/api/workspaces/{ws.Id}/projects", new { name = "Local", color = "#4F46E5" }));
+        foreach (Guid[] ids in new Guid[][] { [], [local.Id, project.Id], [local.Id, local.Id] })
+            Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "team", request with { ProjectIds = ids })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PutJsonAsync(path + "team", request with { ProjectIds = [local.Id] })).StatusCode);
         foreach (var url in new[] { "http://localhost/", "https://qyapi.weixin.qq.com.evil.test/cgi-bin/webhook/send?key=aaaaaaaa",
             request.Credentials!.Address + "&redirect=anything" })
             Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "team",
@@ -265,6 +618,7 @@ public sealed class PushTests
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "personal", request)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "team", request)).StatusCode);
         var legacy = await SeedLegacyAsync(factory.Services, ws.Id, account.User.Id, request);
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path + "personal", legacy with { ProjectIds = [local.Id] })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await member.PutJsonAsync(path + "personal", Personal() with { Id = legacy.Id })).StatusCode);
         var response = await member.PutJsonAsync(path + "personal", legacy with { Assignment = false });
         var channel = await TestApiClient.ReadJsonAsync<PushChannelDto>(response);
@@ -312,6 +666,38 @@ public sealed class PushTests
         if (platform == "dingtalk") Assert.Contains("&sign=", sent.Url.Query);
         if (platform == "telegram") Assert.Equal("-10000", sent.Body.GetProperty("chat_id").GetString());
         Assert.DoesNotContain("sensitive", await (await client.GetAsync(path + "/history")).Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task TelegramGroup_FormatsDetailsWithoutParsingUserTextAsMarkup()
+    {
+        var http = new Stub();
+        await using var factory = new TestWebApplicationFactory();
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var client = new TestApiClient(app.CreateClient());
+        var account = await client.RegisterAsync("style@push.test", Guid.NewGuid().ToString("N"), "Lin");
+        var path = $"/api/workspaces/{account.Workspaces[0].Id}";
+        var project = await TestApiClient.ReadJsonAsync<ProjectDto>(await client.PostJsonAsync(
+            path + "/projects", new { name = "Design & QA", color = "#4F46E5" }));
+        var group = Personal() with { Creation = true, Mode = "detail",
+            Credentials = new PushCredentials("123456:" + Guid.NewGuid().ToString("N"), "-10000") };
+        (await client.PutJsonAsync(path + "/push/team", group)).EnsureSuccessStatusCode();
+        var title = "🚀 <b>R&D</b> *[draft]* " + new string('测', 100);
+        (await client.PostJsonAsync(path + "/tasks", new { title, assigneeId = account.User.Id,
+            projectId = project.Id, priority = "high", dueAt = DateTimeOffset.UtcNow.AddDays(1) })).EnsureSuccessStatusCode();
+        using var scope = app.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<PushDispatcher>().DispatchAsync(default);
+        var body = Assert.Single(http.Requests).Body;
+        Assert.Equal("-10000", body.GetProperty("chat_id").GetString());
+        Assert.False(body.TryGetProperty("parse_mode", out _));
+        Assert.True(body.GetProperty("link_preview_options").GetProperty("is_disabled").GetBoolean());
+        var text = body.GetProperty("text").GetString()!;
+        Assert.StartsWith($"📝 任务创建 · NextTodo\n\n{title}\n\n📅 截止 ", text);
+        Assert.Contains("📁 项目 · Design & QA\n👤 负责人 · Lin\n🟠 优先级 · 高", text);
+        var bold = body.GetProperty("entities").EnumerateArray()
+            .Where(e => e.GetProperty("type").GetString() == "bold")
+            .Select(e => text.Substring(e.GetProperty("offset").GetInt32(), e.GetProperty("length").GetInt32()));
+        Assert.Equal(new[] { "任务创建", title }, bold);
     }
 
     [Fact]
@@ -409,6 +795,7 @@ public sealed class PushTests
                 chat = new { id = 456, type = "private" } };
             http.Response = JsonSerializer.Serialize(new { ok = true, result = new[] { new { update_id = 1, message = update } } });
             request = request with { Binding = new(challenge.Id, null) };
+            await PollTelegramAsync(app.Services);
             Assert.True(await TestApiClient.ReadJsonAsync<bool>(await client.PostJsonAsync(
                 path + "/push/personal/bindings/telegram", request.Binding!)));
             http.Requests.Clear();
@@ -430,11 +817,17 @@ public sealed class PushTests
             _ => await client.PutJsonAsync(path + "/push/personal", request with { Reminder = false })
         };
         response.EnsureSuccessStatusCode();
+        if (change == "replace")
+        {
+            var confirmation = Assert.Single(http.Requests.Skip(1));
+            Assert.Equal("456", confirmation.Body.GetProperty("chat_id").GetString());
+            Assert.Contains("绑定成功", confirmation.Body.GetProperty("text").GetString());
+        }
         var log = Assert.Single(await TestApiClient.ReadJsonAsync<PushLogDto[]>(await client.GetAsync(path + "/push/personal/history")));
         Assert.Equal("skipped", log.State);
         clock.Advance(TimeSpan.FromMinutes(2));
         await dispatcher.DispatchAsync(default);
-        Assert.Single(http.Requests);
+        Assert.Equal(change == "replace" ? 2 : 1, http.Requests.Count);
         if (change == "snooze")
         {
             clock.Advance(TimeSpan.FromMinutes(28));
@@ -443,6 +836,181 @@ public sealed class PushTests
             await dispatcher.DispatchAsync(default);
             Assert.Equal(2, http.Requests.Count);
         }
+    }
+
+    [Fact]
+    public async Task Creation_RespectsCreatorAndTeamProjectAndStopsOnUnsubscribe()
+    {
+        var http = new Stub();
+        await using var factory = new TestWebApplicationFactory();
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var owner = new TestApiClient(app.CreateClient());
+        var member = new TestApiClient(app.CreateClient());
+        var account = await owner.RegisterAsync("creator@push.test", Guid.NewGuid().ToString("N"), "Creator");
+        var ws = account.Workspaces[0];
+        await member.RegisterAsync("other@push.test", Guid.NewGuid().ToString("N"), "Other");
+        (await member.PostJsonAsync("/api/workspaces/join", new { inviteCode = ws.InviteCode })).EnsureSuccessStatusCode();
+        var path = $"/api/workspaces/{ws.Id}";
+        var personal = path + "/push/personal";
+        var request = await SeedLegacyAsync(app.Services, ws.Id, account.User.Id, Personal() with { Assignment = false });
+        (await owner.PostJsonAsync(path + "/tasks", new { title = "Before opt-in" })).EnsureSuccessStatusCode();
+        (await owner.PutJsonAsync(personal, request with { Creation = true })).EnsureSuccessStatusCode();
+        // An older client editing another preference must preserve the new subscription.
+        Assert.True((await TestApiClient.ReadJsonAsync<PushChannelDto>(
+            await owner.PutJsonAsync(personal, request with { Mode = "brief" }))).Creation);
+        var project = await TestApiClient.ReadJsonAsync<ProjectDto>(await owner.PostJsonAsync(
+            path + "/projects", new { name = "Only this project", color = "#4F46E5" }));
+        (await owner.PutJsonAsync(path + "/push/team", Setup() with
+            { ProjectId = project.Id, Creation = true, Assignment = false })).EnsureSuccessStatusCode();
+        (await owner.PostJsonAsync(path + "/tasks", new { title = "Inbox", assigneeId = account.User.Id })).EnsureSuccessStatusCode();
+        (await member.PostJsonAsync(path + "/tasks",
+            new { title = "Team", projectId = project.Id, assigneeId = account.User.Id })).EnsureSuccessStatusCode();
+        using var scope = app.Services.CreateScope();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<PushDispatcher>();
+        await dispatcher.DispatchAsync(default);
+        Assert.Equal(2, http.Requests.Count);
+        var telegram = Assert.Single(http.Requests, r => r.Url.Host == "api.telegram.org");
+        Assert.Contains("Inbox", telegram.Body.GetProperty("text").GetString());
+        var group = Assert.Single(http.Requests, r => r.Url.Host == "qyapi.weixin.qq.com");
+        Assert.DoesNotContain("Team", group.Body.ToString());
+        var teamLog = Assert.Single(await TestApiClient.ReadJsonAsync<PushLogDto[]>(await owner.GetAsync(path + "/push/team/history")));
+        Assert.Equal("creation", teamLog.Kind);
+        Assert.Equal("sent", teamLog.State);
+
+        (await owner.PostJsonAsync(path + "/tasks", new { title = "Pending" })).EnsureSuccessStatusCode();
+        var edit = request with { Mode = "brief" };
+        (await owner.PutJsonAsync(personal, edit with { Creation = false })).EnsureSuccessStatusCode();
+        (await owner.PutJsonAsync(personal, edit with { Creation = true })).EnsureSuccessStatusCode();
+        await dispatcher.DispatchAsync(default);
+        Assert.Equal(2, http.Requests.Count);
+        var logs = await TestApiClient.ReadJsonAsync<PushLogDto[]>(await owner.GetAsync(personal + "/history"));
+        Assert.Single(logs, d => d.Kind == "creation" && d.State == "sent");
+        Assert.Single(logs, d => d.Kind == "creation" && d.State == "skipped");
+    }
+
+    [Fact]
+    public async Task StatusChange_UnassignedCreatorGetsRealTransitionsIncludingReopenAndOriginalRetry()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var http = new Stub { Status = HttpStatusCode.ServiceUnavailable };
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var client = new TestApiClient(app.CreateClient());
+        var account = await client.RegisterAsync("changes@push.test", Guid.NewGuid().ToString("N"), "User");
+        var wid = account.Workspaces[0].Id;
+        var path = $"/api/workspaces/{wid}";
+        var channel = await SeedLegacyAsync(app.Services, wid, account.User.Id, Personal() with { Mode = "brief" });
+        var personal = path + "/push/personal";
+        (await client.PutJsonAsync(personal, channel with { StatusChange = true })).EnsureSuccessStatusCode();
+        var task = await TestApiClient.ReadJsonAsync<TaskDto>(await client.PostJsonAsync(path + "/tasks", new { title = "Track" }));
+        var url = $"{path}/tasks/{task.Id}";
+        (await client.PatchJsonAsync(url, new { status = "todo", title = "Renamed" })).EnsureSuccessStatusCode();
+        var move = new { status = "in_progress", orderedTaskIds = new[] { task.Id }, movedTaskId = task.Id };
+        (await client.PostJsonAsync(path + "/tasks/reorder", move)).EnsureSuccessStatusCode();
+        (await client.PostJsonAsync(path + "/tasks/reorder", move)).EnsureSuccessStatusCode();
+        using var scope = app.Services.CreateScope();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<PushDispatcher>();
+        await dispatcher.DispatchAsync(default);
+        Assert.Contains("待办 → 进行中", Assert.Single(http.Requests).Body.GetProperty("text").GetString());
+
+        http.Status = HttpStatusCode.OK;
+        (await client.PatchJsonAsync(url, new { status = "done" })).EnsureSuccessStatusCode();
+        await dispatcher.DispatchAsync(default);
+        Assert.Contains("进行中 → 已完成", http.Requests.Last().Body.GetProperty("text").GetString());
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await dispatcher.DispatchAsync(default);
+        Assert.Contains("待办 → 进行中", http.Requests.Last().Body.GetProperty("text").GetString());
+        (await client.PatchJsonAsync(url, new { status = "todo" })).EnsureSuccessStatusCode();
+        await dispatcher.DispatchAsync(default);
+        Assert.Contains("已完成 → 待办", http.Requests.Last().Body.GetProperty("text").GetString());
+
+        (await client.PatchJsonAsync(url, new { status = "done" })).EnsureSuccessStatusCode();
+        (await client.PutJsonAsync(personal, channel with { StatusChange = false })).EnsureSuccessStatusCode();
+        (await client.PutJsonAsync(personal, channel with { StatusChange = true })).EnsureSuccessStatusCode();
+        await dispatcher.DispatchAsync(default);
+        Assert.Equal(4, http.Requests.Count);
+        var logs = await TestApiClient.ReadJsonAsync<PushLogDto[]>(await client.GetAsync(personal + "/history"));
+        Assert.All(logs, log => Assert.Equal("statusChange", log.Kind));
+        Assert.Equal(3, logs.Count(log => log.State == "sent"));
+        Assert.Single(logs, log => log.State == "skipped");
+    }
+
+    [Fact]
+    public async Task StatusChange_TargetsCurrentAssigneeAndKeepsGroupDetailsPrivate()
+    {
+        var http = new Stub();
+        await using var factory = new TestWebApplicationFactory();
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var owner = new TestApiClient(app.CreateClient());
+        var member = new TestApiClient(app.CreateClient());
+        var account = await owner.RegisterAsync("owner-status@push.test", Guid.NewGuid().ToString("N"), "Owner");
+        var ws = account.Workspaces[0];
+        var user = (await member.RegisterAsync("assigned@push.test", Guid.NewGuid().ToString("N"), "Member")).User;
+        (await member.PostJsonAsync("/api/workspaces/join", new { inviteCode = ws.InviteCode })).EnsureSuccessStatusCode();
+        (await member.PatchJsonAsync("/api/auth/me/preferences", new { locale = "en" })).EnsureSuccessStatusCode();
+        var path = $"/api/workspaces/{ws.Id}";
+        var request = Personal() with { Assignment = false, Mode = "detail" };
+        var first = await SeedLegacyAsync(app.Services, ws.Id, account.User.Id, request);
+        var second = await SeedLegacyAsync(app.Services, ws.Id, user.Id, request);
+        (await owner.PutJsonAsync(path + "/push/personal", first with { StatusChange = true })).EnsureSuccessStatusCode();
+        (await member.PutJsonAsync(path + "/push/personal", second with { StatusChange = true })).EnsureSuccessStatusCode();
+        (await owner.PutJsonAsync(path + "/push/team", Setup() with { StatusChange = true, Assignment = false })).EnsureSuccessStatusCode();
+        var task = await TestApiClient.ReadJsonAsync<TaskDto>(await owner.PostJsonAsync(path + "/tasks", new { title = "Private" }));
+        var url = $"{path}/tasks/{task.Id}";
+        (await owner.PatchJsonAsync(url, new { assigneeId = user.Id, status = "done" })).EnsureSuccessStatusCode();
+        using var scope = app.Services.CreateScope();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<PushDispatcher>();
+        await dispatcher.DispatchAsync(default);
+        Assert.Equal(2, http.Requests.Count);
+        var telegram = Assert.Single(http.Requests, r => r.Url.Host == "api.telegram.org");
+        Assert.Contains("To do → Done", telegram.Body.GetProperty("text").GetString());
+        var group = Assert.Single(http.Requests, r => r.Url.Host == "qyapi.weixin.qq.com");
+        var message = group.Body.GetProperty("text").GetProperty("content").GetString();
+        Assert.Contains("任务状态变更", message);
+        Assert.DoesNotContain("Private", message);
+        Assert.DoesNotContain("→", message);
+        Assert.Empty(await TestApiClient.ReadJsonAsync<PushLogDto[]>(await owner.GetAsync(path + "/push/personal/history")));
+
+        (await member.PatchJsonAsync(url, new { status = "todo" })).EnsureSuccessStatusCode();
+        (await owner.PatchJsonAsync(url, new { assigneeId = (Guid?)null })).EnsureSuccessStatusCode();
+        await dispatcher.DispatchAsync(default);
+        Assert.Single(http.Requests, r => r.Url.Host == "api.telegram.org");
+        var logs = await TestApiClient.ReadJsonAsync<PushLogDto[]>(await member.GetAsync(path + "/push/personal/history"));
+        Assert.Single(logs, log => log.Kind == "statusChange" && log.State == "skipped");
+    }
+
+    [Fact]
+    public async Task DeadlineOnly_DoesNotSendUntilAtDeadlineReminderIsSelected()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var http = new Stub();
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
+        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton<IHttpClientFactory>(http)));
+        var client = new TestApiClient(app.CreateClient());
+        var account = await client.RegisterAsync("deadline@push.test", Guid.NewGuid().ToString("N"), "User");
+        var wid = account.Workspaces[0].Id;
+        await SeedLegacyAsync(app.Services, wid, account.User.Id, Personal() with { Mode = "brief" });
+        var path = $"/api/workspaces/{wid}/tasks";
+        var dueAt = clock.GetUtcNow().AddMinutes(2);
+        (await client.PostJsonAsync(path, new { title = "Deadline only", dueAt, assigneeId = account.User.Id })).EnsureSuccessStatusCode();
+        var task = await TestApiClient.ReadJsonAsync<TaskDto>(await client.PostJsonAsync(path,
+            new { title = "At deadline", dueAt, assigneeId = account.User.Id }));
+        (await client.PatchJsonAsync($"{path}/{task.Id}", new { reminderOffsets = new[] { 0 } })).EnsureSuccessStatusCode();
+        using var scope = app.Services.CreateScope();
+        var scanner = scope.ServiceProvider.GetRequiredService<IReminderScanner>();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<PushDispatcher>();
+        Assert.Equal(0, await scanner.ScanDueRemindersAsync());
+        await dispatcher.DispatchAsync(default);
+        Assert.Empty(http.Requests);
+        clock.SetUtcNow(dueAt);
+        Assert.Equal(1, await scanner.ScanDueRemindersAsync());
+        Assert.Equal(0, await scanner.ScanDueRemindersAsync());
+        await dispatcher.DispatchAsync(default);
+        var sent = Assert.Single(http.Requests);
+        Assert.Equal("api.telegram.org", sent.Url.Host);
+        Assert.Contains("At deadline", sent.Body.GetProperty("text").GetString());
+        Assert.StartsWith("⏰ 任务提醒 · NextTodo\n\nAt deadline\n\n📅 截止 ", sent.Body.GetProperty("text").GetString());
+        Assert.DoesNotContain("👤", sent.Body.GetProperty("text").GetString());
     }
 
     [Fact]

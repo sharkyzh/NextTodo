@@ -413,6 +413,9 @@ public sealed class LocalizationTests
                     "Id" TEXT NOT NULL PRIMARY KEY, "Name" TEXT NOT NULL, "InviteCode" TEXT NOT NULL,
                     "CreatedByUserId" TEXT NOT NULL REFERENCES "Users" ("Id"), "CreatedAt" TEXT NOT NULL
                 );
+                CREATE TABLE "Projects" (
+                    "Id" TEXT NOT NULL PRIMARY KEY, "WorkspaceId" TEXT NOT NULL REFERENCES "Workspaces" ("Id")
+                );
                 CREATE TABLE "Notifications" (
                     "Id" TEXT NOT NULL PRIMARY KEY, "WorkspaceId" TEXT NOT NULL REFERENCES "Workspaces" ("Id"),
                     "UserId" TEXT NOT NULL REFERENCES "Users" ("Id"), "TaskId" TEXT NULL, "Type" TEXT NOT NULL,
@@ -482,7 +485,7 @@ public sealed class LocalizationTests
         Assert.Equal("active", user.Status);
         Assert.Equal("none", user.AdminRole);
         Assert.Null(user.Username);
-        Assert.Equal(8L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
+        Assert.Equal(11L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
         Assert.Equal(createdAt, user.CreatedAt);
         Assert.Equal(hasLocale ? "en" : "zh-CN", user.Locale);
         Assert.Equal("system", user.ThemeMode);
