@@ -61,7 +61,7 @@ export function TaskDiscussion({ task, members }: DiscussionProps) {
 }
 
 function Discussion({ task, members }: DiscussionProps) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const zh = locale === "zh-CN";
   const lang = zh ? 0 : 1;
   const path = `/workspaces/${task.workspaceId}/tasks/${task.id}/discussion`;
@@ -165,7 +165,7 @@ function Discussion({ task, members }: DiscussionProps) {
         <fieldset disabled={sending} className="min-w-0 space-y-2">
           <div className="flex flex-wrap gap-1">
             {reply && <Button type="button" size="sm" variant="secondary" onClick={() => setReply(null)}>
-              {zh ? "回复" : "Reply to"} {reply.author} <X className="size-3" />
+              {zh ? "回复" : "Reply to"} {reply.author || t("common.deletedUser")} <X className="size-3" />
             </Button>}
             {mentions.map(id => <Button key={id} type="button" size="sm" variant="secondary"
               onClick={() => setMentions(mentions.filter(item => item !== id))}>
@@ -203,13 +203,13 @@ function Discussion({ task, members }: DiscussionProps) {
           return (
             <li className="space-y-1 py-2 wrap-anywhere" key={e.id}>
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <strong>{e.author}</strong>
+                <strong>{e.author || t("common.deletedUser")}</strong>
                 <time dateTime={e.at} className="text-muted-foreground">{new Date(e.at).toLocaleString(locale)}</time>
                 {!activity && <button type="button" className="ml-auto cursor-pointer text-primary" disabled={sending}
                   onClick={() => setReply(e)}>{zh ? "回复" : "Reply"}</button>}
               </div>
               {parent && <blockquote className="line-clamp-2 border-l-2 pl-2 text-xs text-muted-foreground">
-                {parent.author} · {parent.after}
+                {parent.author || t("common.deletedUser")} · {parent.after}
               </blockquote>}
               {activity ? <p>{events[e.kind]?.[lang] ?? e.kind}
                 {(e.before !== null || e.after !== null) && ` · ${display(e.kind, e.before)} → ${display(e.kind, e.after)}`}

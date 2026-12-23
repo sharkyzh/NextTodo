@@ -78,14 +78,14 @@ public sealed record SiteDefaults(SiteSettings Settings, HashSet<Guid> Roots)
 
 public sealed record AdminUserDto(Guid Id, string Email, string DisplayName, string AvatarColor, string Status,
     string Role, DateTime CreatedAt, DateTime? LastLoginAt, DateTime? ReviewedAt, string Reason, string Rejection,
-    string? InvitedTeam, int? CreateLimit, int? UserMb, long Bytes);
+    string? InvitedTeam, int? CreateLimit, int? UserMb, long Bytes, bool HasCreatedContent);
 
 public sealed record AdminInviteUseDto(Guid UserId, DateTime At);
 
 public sealed record AdminTeamDto(Guid Id, string Name, Guid OwnerId, DateTime CreatedAt, bool Disabled,
     int? MemberLimit, int? TeamMb, int TaskCount, long Bytes, IReadOnlyList<Guid> MemberIds, bool InviteRevoked,
     DateTime? InviteExpiresAt, int InviteUses, int InviteLimit, bool AllowRegistration,
-    IReadOnlyList<AdminInviteUseDto> InviteHistory);
+    IReadOnlyList<AdminInviteUseDto> InviteHistory, bool IsEmptySoloTeam);
 
 public sealed record AdminLogDto(DateTime At, Guid ActorId, string Action, string Target, string Detail);
 public sealed record AdminLogQuery(int Page, int PageSize, string? Snapshot = null, string? Category = null,
@@ -108,7 +108,7 @@ public sealed record AdminSmtpRequest(string? Host, int? Port, string? From, str
 public sealed record AdminTestMailRequest(string To);
 public sealed record ReviewRequest(Guid[] Ids, [property: JsonRequired] bool Approve, string? Reason);
 public sealed record AdminUserRequest(
-    Guid Id, string Action, int? CreateLimit, int? UserMb, string? Role, string? Password);
+    Guid Id, string Action, int? CreateLimit, int? UserMb, string? Role, string? Password, Guid? DeleteTeamId = null);
 public sealed record AdminTeamRequest(Guid Id, string Action, Guid? OwnerId, int? MemberLimit, int? TeamMb,
     int? InviteDays, int? InviteUses, bool? AllowRegistration);
 public sealed record ResetRequest(string Email, string Code, string Password);

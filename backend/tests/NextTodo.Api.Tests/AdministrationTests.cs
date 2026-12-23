@@ -266,6 +266,185 @@ public sealed class AdministrationTests
     }
 
     [Fact]
+    public async Task DeleteUser_RequiresConfirmationOfTheExactStarterTeamAndDeletesBoth()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, account) = await BootstrapAsync(factory);
+        var client = factory.CreateApiClient();
+        var registered = await client.RegisterAsync("starter@example.test", Password, "Starter");
+        var id = registered.User.Id;
+        var team = Assert.Single(registered.Workspaces);
+        var other = Assert.Single(account.Workspaces);
+        await ErrorAsync(await root.PostJsonAsync("/api/admin/user", new { id, action = "delete" }),
+            HttpStatusCode.Conflict, "USER_OWNS_TEAM");
+        await ErrorAsync(await root.PostJsonAsync("/api/admin/user", new { id, action = "delete", deleteTeamId = other.Id }),
+            HttpStatusCode.Conflict, "USER_OWNS_TEAM");
+
+        await SetAsync(root, "user", new { id, action = "delete", deleteTeamId = team.Id });
+
+        var dashboard = await DashboardAsync(root);
+        Assert.DoesNotContain(dashboard.GetProperty("users").EnumerateArray(), u => u.GetProperty("id").GetGuid() == id);
+        Assert.Equal(other.Id, Assert.Single(dashboard.GetProperty("teams").EnumerateArray()).GetProperty("id").GetGuid());
+        Assert.Contains(dashboard.GetProperty("logs").EnumerateArray(), e => e.GetProperty("action").GetString() == "team.delete"
+            && e.GetProperty("target").GetString() == team.Id.ToString());
+    }
+
+    [Fact]
+    public async Task DeleteUser_AllowsTheOnlyManuallyCreatedEmptyTeam()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, _) = await BootstrapAsync(factory);
+        await SetAsync(root, "settings", Open with { CreateLimit = 0 });
+        var client = factory.CreateApiClient();
+        var id = (await client.RegisterAsync("manual@example.test", Password, "Owner")).User.Id;
+        await SetAsync(root, "user", new { id, action = "quota", createLimit = 1 });
+        var team = await TestApiClient.ReadJsonAsync<WorkspaceSummaryDto>(
+            await client.PostJsonAsync("/api/workspaces", new { name = "Manual" }));
+        await SetAsync(root, "user", new { id, action = "delete", deleteTeamId = team.Id });
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("member")]
+    [InlineData("project")]
+    [InlineData("tag")]
+    [InlineData("trash")]
+    [InlineData("secondTeam")]
+    public async Task DeleteUser_RechecksTeamBeforeRemovingAnything(string change)
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, _) = await BootstrapAsync(factory);
+        var owner = factory.CreateApiClient();
+        var registered = await owner.RegisterAsync("solo@example.test", Password, "Owner");
+        var id = registered.User.Id;
+        var team = Assert.Single(registered.Workspaces);
+        var path = $"/api/workspaces/{team.Id}";
+        async Task<bool> IsEmptySoloTeamAsync() => (await DashboardAsync(root)).GetProperty("teams").EnumerateArray()
+            .Single(t => t.GetProperty("id").GetGuid() == team.Id).GetProperty("isEmptySoloTeam").GetBoolean();
+        Assert.True(await IsEmptySoloTeamAsync());
+        switch (change)
+        {
+            case "member":
+                (await root.PostJsonAsync("/api/workspaces/join", new { team.InviteCode })).EnsureSuccessStatusCode();
+                break;
+            case "project":
+            case "tag":
+                (await owner.PostJsonAsync($"{path}/{change}s", new { name = "Keep", color = "#abc" })).EnsureSuccessStatusCode();
+                break;
+            case "trash":
+                var task = await TestApiClient.ReadJsonAsync<TaskDto>(await owner.PostJsonAsync($"{path}/tasks", new { title = "Keep" }));
+                (await owner.DeleteAsync($"{path}/tasks/{task.Id}")).EnsureSuccessStatusCode();
+                break;
+            case "secondTeam":
+                (await owner.PostJsonAsync("/api/workspaces", new { name = "Second" })).EnsureSuccessStatusCode();
+                break;
+        }
+        await ErrorAsync(await root.PostJsonAsync("/api/admin/user", new { id, action = "delete", deleteTeamId = team.Id }),
+            HttpStatusCode.Conflict, change == "secondTeam" ? "USER_OWNS_TEAM" : "TEAM_NOT_EMPTY_OR_CHANGED");
+        Assert.Equal(change == "secondTeam", await IsEmptySoloTeamAsync());
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync($"{path}/members")).StatusCode);
+    }
+
+    [Fact]
+    public async Task DeleteUser_RemovesAccountAndMembershipButKeepsTeamTasksAndDiscussion()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, account) = await BootstrapAsync(factory);
+        var team = Assert.Single(account.Workspaces);
+        await SetAsync(root, "settings", Open with { CreateLimit = 0 });
+        var member = factory.CreateApiClient();
+        var user = (await member.RegisterAsync("delete@example.test", Password, "Member")).User;
+        (await member.PostJsonAsync("/api/workspaces/join", new { team.InviteCode })).EnsureSuccessStatusCode();
+        var tasks = $"/api/workspaces/{team.Id}/tasks";
+        var task = await TestApiClient.ReadJsonAsync<TaskDto>(await root.PostJsonAsync(tasks,
+            new { title = "Keep", assigneeId = user.Id }));
+        var thread = $"{tasks}/{task.Id}/discussion";
+        (await member.PostJsonAsync(thread, new { text = "Keep comment" })).EnsureSuccessStatusCode();
+        await SetAsync(root, "user", new { id = user.Id, action = "role", role = "operator" });
+        await member.LoginAsync(user.Email, Password);
+
+        await SetAsync(root, "user", new { id = user.Id, action = "delete" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/auth/me")).StatusCode);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        Assert.False(await db.Users.AnyAsync(u => u.Id == user.Id));
+        Assert.False(await db.WorkspaceMembers.AnyAsync(m => m.UserId == user.Id));
+        Assert.False(await db.Notifications.AnyAsync(n => n.UserId == user.Id));
+        Assert.Null((await db.Tasks.SingleAsync(t => t.Id == task.Id)).AssigneeId);
+        var entries = (await TestApiClient.ReadJsonAsync<DiscussionDto>(await root.GetAsync(thread))).Entries;
+        Assert.Contains(entries, e => e.After == "Keep comment" && e.Author == "");
+        var log = await db.AdminEvents.SingleAsync(e => e.Action == "user.delete");
+        Assert.Equal(account.User.Id, log.ActorId);
+        Assert.Equal(user.Id.ToString(), log.Target);
+        Assert.NotEqual(user.Id, (await member.RegisterAsync(user.Email, Password, "New user")).User.Id);
+    }
+
+    [Fact]
+    public async Task DeleteUser_RequiresRootAndProtectsSelfAndOtherRoots()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, account) = await BootstrapAsync(factory);
+        await SetAsync(root, "settings", Open with { CreateLimit = 0 });
+        var client = factory.CreateApiClient();
+        var actor = (await client.RegisterAsync("staff@example.test", Password, "Staff")).User;
+        var target = (await factory.CreateApiClient().RegisterAsync("target@example.test", Password, "Target")).User;
+        var delete = new { id = target.Id, action = "delete" };
+        const string route = "/api/admin/user";
+        await ErrorAsync(await root.PostJsonAsync(route, new { id = account.User.Id, action = "delete" }),
+            HttpStatusCode.Forbidden, "ADMIN_REQUIRED");
+        await ErrorAsync(await client.PostJsonAsync(route, delete), HttpStatusCode.Forbidden, "ADMIN_REQUIRED");
+        foreach (var role in new[] { "auditor", "operator" })
+        {
+            await SetAsync(root, "user", new { id = actor.Id, action = "role", role });
+            await client.LoginAsync(actor.Email, Password);
+            await ErrorAsync(await client.PostJsonAsync(route, delete), HttpStatusCode.Forbidden, "ADMIN_REQUIRED");
+        }
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        await db.Users.Where(u => u.Id == target.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.AdminRole, "root"));
+        await ErrorAsync(await root.PostJsonAsync(route, delete), HttpStatusCode.Forbidden, "ADMIN_REQUIRED");
+        Assert.False(await db.AdminEvents.AnyAsync(e => e.Action == "user.delete"));
+    }
+
+    [Theory]
+    [InlineData("owner", "USER_OWNS_TEAM")]
+    [InlineData("lastAdmin", "LAST_ADMIN_CONFLICT")]
+    [InlineData("project", "USER_HAS_CONTENT")]
+    [InlineData("task", "USER_HAS_CONTENT")]
+    [InlineData("trash", "USER_HAS_CONTENT")]
+    public async Task DeleteUser_RejectsDependenciesEvenOutsideCurrentMembership(string dependency, string code)
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var (root, account) = await BootstrapAsync(factory);
+        var team = Assert.Single(account.Workspaces);
+        if (dependency != "owner") await SetAsync(root, "settings", Open with { CreateLimit = 0 });
+        var member = factory.CreateApiClient();
+        var id = (await member.RegisterAsync("author@example.test", Password, "Author")).User.Id;
+        (await member.PostJsonAsync("/api/workspaces/join", new { team.InviteCode })).EnsureSuccessStatusCode();
+        var path = $"/api/workspaces/{team.Id}";
+        if (dependency is "project" or "lastAdmin")
+            (await root.PatchJsonAsync($"{path}/members/{id}", new { role = "admin" })).EnsureSuccessStatusCode();
+        if (dependency == "lastAdmin")
+            (await root.PatchJsonAsync($"{path}/members/{account.User.Id}", new { role = "member" })).EnsureSuccessStatusCode();
+        if (dependency == "project")
+            (await member.PostJsonAsync($"{path}/projects", new { name = "Keep", color = "#abc" })).EnsureSuccessStatusCode();
+        if (dependency is "task" or "trash")
+        {
+            var task = await TestApiClient.ReadJsonAsync<TaskDto>(await member.PostJsonAsync($"{path}/tasks", new { title = "Keep" }));
+            if (dependency == "trash") (await root.DeleteAsync($"{path}/tasks/{task.Id}")).EnsureSuccessStatusCode();
+        }
+        if (code == "USER_HAS_CONTENT") (await root.DeleteAsync($"{path}/members/{id}")).EnsureSuccessStatusCode();
+
+        await ErrorAsync(await root.PostJsonAsync("/api/admin/user", new { id, action = "delete" }),
+            HttpStatusCode.Conflict, code);
+        var dashboard = await DashboardAsync(root);
+        var user = dashboard.GetProperty("users").EnumerateArray().Single(u => u.GetProperty("id").GetGuid() == id);
+        Assert.Equal(code == "USER_HAS_CONTENT", user.GetProperty("hasCreatedContent").GetBoolean());
+        Assert.DoesNotContain(dashboard.GetProperty("logs").EnumerateArray(), e => e.GetProperty("action").GetString() == "user.delete");
+    }
+
+    [Fact]
     public async Task Settings_ValidateBounds_BlockRegistrationImmediately_AndKeepRootAccessDuringMaintenance()
     {
         await using var factory = new TestWebApplicationFactory();

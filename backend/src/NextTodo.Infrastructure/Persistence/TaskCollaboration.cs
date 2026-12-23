@@ -122,10 +122,11 @@ public sealed class TaskCollaboration(
             .Where(p => p.TaskId == tid && p.WorkspaceId == wid && p.UserId == userId)
             .Select(p => p.Muted ? "mute" : "watch").SingleOrDefaultAsync(ct);
         var entries = await (from entry in db.Set<TaskEntry>()
-                      join actor in db.Users on entry.ActorId equals actor.Id
+                      join user in db.Users on entry.ActorId equals user.Id into authors
+                      from actor in authors.DefaultIfEmpty()
                       where entry.TaskId == tid
                       orderby entry.Id
-                      select new TaskEntryDto(entry.Id, actor.DisplayName, entry.Kind, entry.Before,
+                      select new TaskEntryDto(entry.Id, actor == null ? "" : actor.DisplayName, entry.Kind, entry.Before,
                           entry.After, entry.At, entry.ReplyTo)).ToListAsync(ct);
         return new DiscussionDto(entries, mode ?? "auto");
     }

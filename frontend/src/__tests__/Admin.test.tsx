@@ -72,6 +72,7 @@ function snapshot(
     createLimit: null,
     userMb: null,
     bytes: 0,
+    hasCreatedContent: false,
   };
   const base: AdminSnapshot = {
     users: [
@@ -113,6 +114,7 @@ function snapshot(
         inviteLimit: -1,
         allowRegistration: true,
         inviteHistory: [],
+        isEmptySoloTeam: false,
       },
     ],
     settings: {
@@ -1953,6 +1955,61 @@ describe("site administration", () => {
     expect(within(maintenanceCard).getByRole("button", { name: "重试" })).toBeVisible();
     expect(within(maintenanceCard).getByRole("link", { name: "返回工作区" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "导出 CSV" })).toBeNull();
+  });
+
+  it("confirms permanent deletion by email, restores focus on Escape and removes the user even if refresh fails", async () => {
+    const user = await openAdmin("root", session.user, undefined, "/admin/users?id=member");
+    const sheet = await screen.findByRole("dialog", { name: "Chen" });
+    const trigger = within(sheet).getByRole("button", { name: "永久删除用户" });
+    await user.click(trigger);
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent("chen@example.com");
+    expect(confirm).toHaveTextContent("无法撤销");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(api.admin.save).not.toHaveBeenCalled();
+
+    vi.mocked(api.admin.load).mockRejectedValueOnce(new Error("Offline"));
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "永久删除用户" }));
+    expect(api.admin.save).toHaveBeenCalledExactlyOnceWith("user", { id: "member", action: "delete" });
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(screen.queryByText("chen@example.com")).toBeNull();
+    expect(screen.getByText("lin@example.com")).toBeVisible();
+  });
+
+  it.each(["operator", "auditor"] as const)("hides permanent deletion from %s", async (role) => {
+    await openAdmin(role, session.user, undefined, "/admin/users?id=member");
+    const sheet = await screen.findByRole("dialog", { name: "Chen" });
+    expect(within(sheet).queryByRole("button", { name: "永久删除用户" })).toBeNull();
+  });
+
+  it("names the only empty team and confirms its exact ID together with the user", async () => {
+    const data = snapshot("root");
+    data.teams[0] = { ...data.teams[0], ownerId: "member", memberIds: ["member"], taskCount: 0, bytes: 0, isEmptySoloTeam: true };
+    const user = await openAdmin("root", session.user, data, "/admin/users?id=member");
+    const sheet = within(await screen.findByRole("dialog", { name: "Chen" }));
+    await user.click(sheet.getByRole("button", { name: "永久删除用户" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("将同时永久删除空团队「Engineering」");
+    vi.mocked(api.admin.load).mockResolvedValueOnce({ ...data, teams: [], users: data.users.slice(0, 2) });
+    await user.click(within(dialog).getByRole("button", { name: "永久删除用户" }));
+    expect(api.admin.save).toHaveBeenCalledExactlyOnceWith("user", {
+      id: "member", action: "delete", deleteTeamId: "team",
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("explains why permanent deletion is blocked for owners and creators", async () => {
+    const data = snapshot("root");
+    data.teams[0].ownerId = "member";
+    data.users[2].hasCreatedContent = true;
+    await openAdmin("root", session.user, data, "/admin/users?id=member");
+    const sheet = within(await screen.findByRole("dialog", { name: "Chen" }));
+    expect(sheet.getByText(/请先移交/)).toBeVisible();
+    expect(sheet.getByText(/含回收站/)).toBeVisible();
+    expect(sheet.queryByRole("button", { name: "永久删除用户" })).toBeNull();
   });
 
   it("resets UserDetails role on status change and resets TeamDetails transfer candidate and rotate form", async () => {

@@ -208,6 +208,7 @@ export interface AdminUser {
   createLimit: number | null;
   userMb: number | null;
   bytes: number;
+  hasCreatedContent: boolean;
 }
 
 export interface AdminTeam {
@@ -227,6 +228,7 @@ export interface AdminTeam {
   inviteLimit: number;
   allowRegistration: boolean;
   inviteHistory: { userId: string; at: string }[];
+  isEmptySoloTeam: boolean;
 }
 
 export interface AdminLogQuery {
@@ -351,6 +353,7 @@ export interface AdminActions {
   review: { ids: string[]; approve: boolean; reason?: string };
   user: { id: string } & (
     | { action: "disable" | "enable" | "logout" | "reset" }
+    | { action: "delete"; deleteTeamId?: string }
     | { action: "quota"; createLimit: number | null; userMb: number | null }
     | { action: "role"; role: Exclude<AdminRole, "root"> }
     | { action: "password"; password: string }

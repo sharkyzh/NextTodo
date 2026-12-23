@@ -199,6 +199,11 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
             var previous = UserState(user);
             switch (input.Action)
             {
+                case "delete":
+                    if (role != "root" || defaults.Role(user) == "root") throw Denied();
+                    await DeleteUserAsync(user, input.DeleteTeamId, ct);
+                    if (input.DeleteTeamId is Guid teamId) Log(actor, "team.delete", teamId.ToString(), "");
+                    break;
                 case "disable" when user.Status == "active":
                     user.Status = "disabled";
                     user.TokenVersion++;
@@ -264,6 +269,38 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
                 throw MailUnavailable();
             }
         }
+    }
+
+    private async Task DeleteUserAsync(User user, Guid? deleteTeamId, CancellationToken ct)
+    {
+        var id = user.Id;
+        if (await db.Workspaces.AnyAsync(w => w.CreatedByUserId == id && w.Id != deleteTeamId, ct))
+            throw UseCaseException.Conflict("USER_OWNS_TEAM",
+                new("该用户仍拥有未确认删除的团队，请刷新或先移交团队。",
+                    "This user owns a team outside the confirmed deletion. Refresh or transfer ownership first."));
+        if (deleteTeamId is Guid teamId)
+        {
+            var team = await db.EmptySoloWorkspaces.SingleOrDefaultAsync(w => w.Id == teamId && w.CreatedByUserId == id, ct)
+                ?? throw UseCaseException.Conflict("TEAM_NOT_EMPTY_OR_CHANGED",
+                    new("团队已变更或不再是单人空团队，请刷新后重试。",
+                        "The team has changed or is no longer an empty one-person team. Refresh and try again."));
+            db.Workspaces.Remove(team);
+        }
+        if (await db.Projects.AnyAsync(p => p.CreatedByUserId == id, ct)
+            || await db.Tasks.IgnoreQueryFilters().AnyAsync(t => t.CreatedByUserId == id, ct))
+            throw UseCaseException.Conflict("USER_HAS_CONTENT",
+                new("该用户创建的项目或任务仍存在（含回收站），无法永久删除账号。",
+                    "This user still has projects or tasks they created, including tasks in the trash."));
+        if (await db.WorkspaceMembers.AnyAsync(m => m.WorkspaceId != deleteTeamId && m.UserId == id && m.Role == WorkspaceRole.Admin
+            && !db.WorkspaceMembers.Any(other => other.WorkspaceId == m.WorkspaceId
+                && other.UserId != id && other.Role == WorkspaceRole.Admin), ct))
+            throw UseCaseException.Conflict("LAST_ADMIN_CONFLICT", BackendMessages.CannotRemoveLastAdmin);
+
+        await db.Tasks.IgnoreQueryFilters().Where(t => t.AssigneeId == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.AssigneeId, (Guid?)null)
+                .SetProperty(t => t.EmailReminder, false)
+                .SetProperty(t => t.UpdatedAt, Now), ct);
+        db.Users.Remove(user);
     }
 
     private static object UserState(User user)

@@ -84,15 +84,18 @@ public sealed class AdminDashboard(NextTodoDbContext db, SitePolicy policy, Site
             .Select(g => new { g.Key.UserId, g.Key.WorkspaceId, Bytes = g.Sum(x => x.Bytes) }).ToListAsync(ct);
         var personal = usage.ToLookup(x => x.UserId);
         var shared = usage.ToLookup(x => x.WorkspaceId);
+        var creators = (await db.Projects.Select(p => p.CreatedByUserId)
+            .Union(db.Tasks.IgnoreQueryFilters().Select(t => t.CreatedByUserId)).ToListAsync(ct)).ToHashSet();
         var users = people.Select(u => new AdminUserDto(
             u.Id, u.Email, u.DisplayName, u.AvatarColor, u.Status, defaults.Role(u), u.CreatedAt, u.LastLoginAt,
             u.ReviewedAt, u.Reason, u.Rejection, names.GetValueOrDefault(u.InvitedTeamId ?? Guid.Empty),
-            u.CreateLimit, u.UserMb, personal[u.Id].Sum(x => x.Bytes))).ToList();
+            u.CreateLimit, u.UserMb, personal[u.Id].Sum(x => x.Bytes), creators.Contains(u.Id))).ToList();
+        var emptySoloTeams = (await db.EmptySoloWorkspaces.Select(w => w.Id).ToListAsync(ct)).ToHashSet();
         var teams = groups.Select(w => new AdminTeamDto(
             w.Id, w.Name, w.CreatedByUserId, w.CreatedAt, w.Disabled, w.MemberLimit, w.TeamMb,
             counts.GetValueOrDefault(w.Id), shared[w.Id].Sum(x => x.Bytes), members[w.Id].ToList(),
             w.InviteRevoked, w.InviteExpiresAt, w.InviteUses, w.InviteLimit, w.AllowRegistration,
-            history.GetValueOrDefault(w.Id) ?? [])).ToList();
+            history.GetValueOrDefault(w.Id) ?? [], emptySoloTeams.Contains(w.Id))).ToList();
         var start = now.Date.AddDays(-29);
         var end = now.Date.AddDays(1);
         var taskCounts = await db.Tasks.Where(t => t.CreatedAt >= start && t.CreatedAt < end)

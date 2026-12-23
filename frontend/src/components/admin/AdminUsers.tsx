@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import {
   AdminDialog,
   Confirm,
+  ConfirmDialog,
   Details,
   DetailSheet,
   LimitField,
@@ -707,6 +708,7 @@ function UserDetails({ user }: { user: AdminUser }) {
     navigate,
   } = useAdmin();
   const { id, email, status } = user;
+  const [confirmDelete, setConfirmDelete] = useState<{ deleteTeamId?: string }>();
   const [role, setRole] = useState(user.role);
   const [password, setPassword] = useState("");
   const trimmedPassword = password.trim();
@@ -716,6 +718,8 @@ function UserDetails({ user }: { user: AdminUser }) {
     canEdit && current.id !== id && (root || user.role === "none");
   const active = status === "active";
   const ownedTeams = teams.filter((team) => team.ownerId === id);
+  const deleteTeam = ownedTeams.length === 1 && ownedTeams[0].isEmptySoloTeam ? ownedTeams[0] : undefined;
+  const blockedByTeam = ownedTeams.length > 0 && !deleteTeam;
   const joinedTeams = teams.filter((team) => team.memberIds.includes(id));
 
   const recentLogs = useMemo(
@@ -973,6 +977,43 @@ function UserDetails({ user }: { user: AdminUser }) {
           </ul>
         )}
       </Panel>
+      {root && current.id !== id && user.role !== "root" && (
+        <Panel title={t("admin.deleteUser")}>
+          {blockedByTeam && (
+            <p className="text-sm text-text-secondary">{t("admin.deleteUserOwnsTeam")}</p>
+          )}
+          {user.hasCreatedContent && (
+            <p className="text-sm text-text-secondary">{t("admin.deleteUserHasContent")}</p>
+          )}
+          {!blockedByTeam && !user.hasCreatedContent && (
+            <ConfirmDialog
+              open={!!confirmDelete && confirmDelete.deleteTeamId === deleteTeam?.id}
+              onOpenChange={(open) => setConfirmDelete(open ? { deleteTeamId: deleteTeam?.id } : undefined)}
+              title={t("admin.deleteUser")}
+              detail={
+                <>
+                  <div>{email}</div>
+                  {deleteTeam && (
+                    <div className="mt-1 font-medium text-danger-text">
+                      {t("admin.deleteUserWithTeam", { name: deleteTeam.name })}
+                    </div>
+                  )}
+                </>
+              }
+              description={t("admin.deleteUserWarning")}
+              confirmLabel={t("admin.deleteUser")}
+              danger
+              busy={busy}
+              onConfirm={() => save("user", { id, action: "delete", ...confirmDelete })}
+              trigger={
+                <Button variant="destructive-outline" disabled={busy} className="max-lg:min-h-11">
+                  {t("admin.deleteUser")}
+                </Button>
+              }
+            />
+          )}
+        </Panel>
+      )}
     </>
   );
 }

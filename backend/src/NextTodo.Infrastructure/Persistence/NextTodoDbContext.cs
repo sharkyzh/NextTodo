@@ -21,6 +21,16 @@ public sealed class NextTodoDbContext(DbContextOptions<NextTodoDbContext> option
     public DbSet<TaskTag> TaskTags => Set<TaskTag>();
     public DbSet<Notification> Notifications => Set<Notification>();
 
+    // The dashboard and the delete transaction must agree, including tasks in the trash.
+    internal IQueryable<Workspace> EmptySoloWorkspaces => Workspaces.Where(w =>
+        w.Members.Any(m => m.UserId == w.CreatedByUserId)
+        && !w.Members.Any(m => m.UserId != w.CreatedByUserId)
+        && !w.Projects.Any() && !w.Tags.Any()
+        && !Tasks.IgnoreQueryFilters().Any(t => t.WorkspaceId == w.Id)
+        && !Set<LibraryEntry>().Any(e => e.WorkspaceId == w.Id)
+        && !Set<PushChannel>().Any(c => c.WorkspaceId == w.Id)
+        && !Users.Any(u => u.InvitedTeamId == w.Id && u.Status == "pending"));
+
     [DbFunction("nexttodo_contains_ignore_case")]
     public static bool ContainsIgnoreCase(string value, string term)
         => value.Contains(term, StringComparison.OrdinalIgnoreCase);

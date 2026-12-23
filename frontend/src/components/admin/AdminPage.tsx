@@ -450,7 +450,17 @@ export default function AdminPage({
       ) {
         return false;
       }
-      if (action === "settings") {
+      const deletedId = action === "user" && "action" in body && body.action === "delete" ? body.id : null;
+      if (deletedId) {
+        setData((prev) => prev && ({
+          ...prev,
+          users: prev.users.filter((user) => user.id !== deletedId),
+          teams: prev.teams.filter((team) => team.ownerId !== deletedId).map((team) => ({
+            ...team,
+            memberIds: team.memberIds.filter((id) => id !== deletedId),
+          })),
+        }));
+      } else if (action === "settings") {
         const committed = { ...(body as AdminActions["settings"]) };
         setData((prev) => (prev ? { ...prev, settings: committed } : prev));
       } else if (action === "smtp") {
@@ -487,7 +497,7 @@ export default function AdminPage({
       ) {
         const allReviewed =
           action === "review" && !reloaded.users.some((item) => item.status === "pending");
-        pushToast({ title: t(allReviewed ? "admin.reviewClear" : "admin.saved"), tone: "success" });
+        pushToast({ title: t(deletedId ? "admin.userDeleted" : allReviewed ? "admin.reviewClear" : "admin.saved"), tone: "success" });
       }
       return true;
     } catch (err) {
