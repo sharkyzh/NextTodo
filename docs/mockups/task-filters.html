@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'">
+  <link rel="icon" href="data:,">
+  <title>NextTodo · 今天 · 筛选栏方案对比</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: light-dark(#f2f5fb,#10141e);
+      --surface: light-dark(#fff,#1d2434);
+      --ink: light-dark(#111c33,#edf1ff);
+      --text: light-dark(#374766,#c1cce0);
+      --muted: light-dark(#62718b,#a4b2ce);
+      --line: light-dark(#dbe2f0,#35405a);
+      --brand: light-dark(#4f46e5,#acaaff);
+      --active: light-dark(#e5e7ff,#30315b);
+      --hover: light-dark(#e5ebf6,#2c354b);
+      --lane: light-dark(#e9eef8,#171d2b);
+      --head: linear-gradient(105deg,light-dark(#e7ebf8,#20243c),light-dark(#e9eff8,#192436));
+      --pad: 24px;
+      --height: 36px;
+      background: var(--canvas);
+      color: var(--ink);
+      font: 13px/1.5 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    }
+    :root.dark { color-scheme: dark }
+    * { box-sizing: border-box }
+    body,h1,h2,p { margin: 0 }
+    body { min-height: 100dvh; display: flex; flex-direction: column }
+    svg { width: 15px; height: 15px; stroke: currentColor; stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; flex: none }
+    .row,button,.pair,.meta,.panel-title,nav { display: flex; align-items: center; gap: 7px }
+    button,.static {
+      justify-content: center; background: transparent; color: var(--text); border: 1px solid transparent;
+      padding: 0 10px; font: inherit; font-size: 12px; font-weight: 500;
+      height: var(--height); border-radius: 8px; white-space: nowrap;
+    }
+    button { cursor: pointer }
+    button:hover { background: var(--hover); color: var(--ink) }
+    button:focus-visible,select:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
+    button[aria-pressed=true],button[aria-expanded=true],.active { color: var(--brand); background: var(--active); font-weight: 600 }
+    header { justify-content: space-between; padding: 9px var(--pad); min-height: 76px; background: var(--head); border-bottom: 1px solid var(--line) }
+    h1 { font-size: 22px; line-height: 1.35 }
+    header p { margin-top: 3px; color: var(--text) }
+    #stats { font-size: 12px; color: var(--brand); background: color-mix(in srgb,var(--surface) 56%,transparent); padding: 2px 9px; border-radius: 20px }
+    .views { gap: 0 }
+    .views [aria-pressed=true] { background: color-mix(in srgb,var(--brand) 12%,transparent) }
+    .primary { background: #4f46e5; color: #fff; font-weight: 600; padding-inline: 14px }
+    button.primary:hover { color: white; background: #4338ca }
+    main { margin: 0 var(--pad); flex: 1 }
+    main.list { width: min(calc(100% - 2 * var(--pad)),1040px); margin-inline: auto }
+    #tools { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 14px 0; flex-wrap: wrap }
+    #tools:empty { margin: 0 0 18px }
+    .strip { gap: 6px; flex-wrap: wrap }
+    .lead { color: var(--muted); font-size: 12px; gap: 6px }
+    .lead::after,.divide { content: ""; width: 1px; height: 16px; background: color-mix(in srgb,var(--muted) 26%,transparent); margin: 0 2px 0 8px }
+    .chevron { width: 13px; color: var(--muted) }
+    .pair { gap: 0; border-radius: 8px }
+    .pair.active,.active.trigger { box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--brand) 22%,transparent) }
+    .pair.active button { color: inherit; font-weight: 600; background: none }
+    .pair.active button:hover { background: color-mix(in srgb,var(--brand) 10%,transparent) }
+    .pair.active button:first-child { padding-right: 4px }
+    .remove { padding: 0 7px; width: 30px }
+    .remove svg { width: 13px }
+    .reset { color: var(--muted); padding-inline: 8px }
+    .glass {
+      border-radius: 12px; border: 1px solid color-mix(in srgb,var(--surface) 80%,var(--line));
+      background: linear-gradient(110deg,color-mix(in srgb,var(--surface) 86%,transparent),color-mix(in srgb,var(--surface) 53%,transparent));
+      box-shadow: 0 2px 6px #1628580b,0 0 0 1px var(--line); padding: 4px; gap: 3px; backdrop-filter: blur(16px);
+    }
+    .glass>.divide { margin: 0 2px; height: 14px }
+    .glass>.lead { padding-left: 9px }
+    .grouping { margin-left: auto; color: var(--muted); font-size: 12px }
+    select { color: var(--text); font: inherit; padding: 0 6px; height: var(--height); border: 1px solid var(--line); border-radius: 8px; background: var(--surface) }
+    .grouping select { background: transparent; border: none; padding: 0 2px; cursor: pointer }
+    option { color: var(--ink); background: var(--surface) }
+    .board { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px }
+    .lane { padding: 0 11px 12px; min-height: 330px; background: var(--lane); border-radius: 16px; border: 1px solid var(--line) }
+    h2 { padding: 0 5px; height: 48px; font-size: 14px }
+    .count { font-size: 12px; font-weight: 500; color: var(--muted); background: color-mix(in srgb,var(--surface) 75%,transparent); padding: 0 6px; border-radius: 6px }
+    .dot { border: 2px solid var(--dot); width: 10px; height: 10px; border-radius: 50%; background: color-mix(in srgb,var(--dot) 20%,transparent); display: inline-block }
+    article { padding: 15px; background: var(--surface); border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 1px 2px #1c2f5906 }
+    article+article { margin-top: 9px }
+    .title { font-weight: 600; font-size: 14px; gap: 9px }
+    .title svg { color: var(--muted); width: 17px; height: 17px }
+    .done .title { color: var(--muted); text-decoration: line-through }
+    .done .title svg { color: #16aa82 }
+    .meta { color: var(--muted); font-size: 12px; margin: 16px 0 0 26px; gap: 11px; flex-wrap: wrap }
+    .meta .row { gap: 4px }
+    .meta svg { width: 14px; height: 14px }
+    .tag,.avatar { font-size: 11px; color: var(--tone); background: color-mix(in srgb,var(--tone) 10%,transparent); border-radius: 6px; padding: 2px 7px }
+    .avatar { margin-left: auto; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; padding: 0; font-weight: 600; background: color-mix(in srgb,var(--tone) 16%,transparent) }
+    .list article { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+    .list .meta { margin: 0; min-width: 245px }
+    .empty { text-align: center; color: var(--muted); padding: 34px 0; font-size: 12px }
+    .empty button { margin: 10px auto; color: var(--brand) }
+    dialog { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 5px; box-shadow: 0 12px 36px #18284920,0 1px 4px #18284908; margin: 0; position: fixed; width: 192px }
+    dialog::backdrop { background: transparent }
+    dialog button { width: 100%; justify-content: flex-start }
+    dialog .selected { color: var(--brand); background: var(--active) }
+    dialog .selected svg { margin-left: auto }
+    dialog.full { width: 306px; padding: 16px }
+    .panel-title { font-size: 15px; font-weight: 600; justify-content: space-between; margin-bottom: 10px }
+    dialog label { display: grid; grid-template-columns: 72px 1fr; align-items: center; margin: 12px 0; color: var(--text) }
+    .panel-title button,dialog .row button { justify-content: center; width: auto }
+    dialog .row { justify-content: space-between }
+    footer { margin-top: 36px; padding: 12px var(--pad); background: var(--surface); border-top: 1px solid var(--line); justify-content: space-between; flex-wrap: wrap }
+    .caption { font-size: 12px; color: var(--muted) }
+    .caption strong { color: var(--text); font-size: 13px }
+    nav { gap: 4px }
+    .preview { border: 1px solid var(--line) }
+    #theme { width: var(--height); padding: 0 }
+    @media(max-width:1023px),(pointer:coarse) {
+      :root { --height: 44px }
+      .remove { width: 44px }
+    }
+    @media(max-width:1023px) {
+      :root { --pad: 16px }
+      header { flex-wrap: wrap }
+      #tools { margin-block: 10px }
+      .board { grid-template-columns: 1fr }
+      .lane { min-height: 0 }
+      .empty { padding: 10px 0 }
+      dialog.full { width: 100%; border-radius: 18px 18px 0 0; max-width: none; margin: auto 0 0; padding: 14px 20px max(20px,env(safe-area-inset-bottom)) }
+      dialog.full::backdrop { background: #0f172a55 }
+      .list article { display: block }
+      .list .meta { margin: 12px 0 0 26px; min-width: 0 }
+      .caption, nav, .divide, .static.save { display: none }
+      footer { justify-content: center }
+    }
+    @media(max-width:600px) {
+      header { padding-top: 14px }
+      #actions { width: 100%; gap: 4px; flex-wrap: wrap }
+      #actions .primary { margin-left: auto }
+      .grouping { order: -1; margin-left: 0 }
+      .meta { gap: 8px }
+      .strip { gap: 5px }
+    }
+    @media(max-width:365px) {
+      #actions button,#actions .primary { padding-inline: 6px; gap: 4px }
+    }
+  </style>
+</head>
+<body>
+  <header class="row">
+    <div>
+      <div class="row"><h1>今天</h1><span id="stats" aria-live="polite"></span></div>
+      <p>今天到期及需要优先处理的逾期任务。</p>
+    </div>
+    <div id="actions" class="row"></div>
+  </header>
+  <main>
+    <div id="tools"></div>
+    <div id="tasks"></div>
+  </main>
+  <footer class="row">
+    <div class="caption row"><strong>NextTodo</strong><span class="divide"></span>筛选栏预览</div>
+    <nav aria-label="预览方案">
+      <button data-mode="A">A　轻量平铺</button>
+      <button data-mode="B">B　收纳到页头</button>
+      <button data-mode="C">C　紧凑玻璃栏</button>
+    </nav>
+    <div class="row">
+      <button id="sample" class="preview">预览已选状态</button>
+      <button id="theme" aria-label="切换深浅色"></button>
+    </div>
+  </footer>
+  <dialog aria-label="筛选条件"></dialog>
+  <script>
+    const $ = selector => document.querySelector(selector);
+    const paths = {
+      filter:'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+      person:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2q0-5 8-5t8 5v2',
+      flag:'M5 22V4q4-3 8 0t7 0v10q-3 3-7 0t-8 0',
+      tag:'M3 4a1 1 0 0 1 1-1h8l9 9a2 2 0 0 1 0 2l-7 7a2 2 0 0 1-2 0l-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+      down:'m6 9 6 6 6-6', close:'m6 6 12 12M6 18 18 6', check:'m5 12 4 4L19 6',
+      reset:'M4 10a8.5 8.5 0 1 1 2 8M4 4v6h6', list:'M4 6h.5M4 12h.5M4 18h.5M9 6h12M9 12h12M9 18h12',
+      board:'M4 5v11M12 5v6M20 5v15',save:'M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4z',
+      plus:'M12 4v16M4 12h16', date:'M3 6q0-1 1-1h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1zM8 3v4M16 3v4M3 10h18',
+      circle:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0',moon:'M21 14A9.3 9.3 0 0 1 10 3a9.3 9.3 0 1 0 11 11Z',
+      sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+      group:'m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5'
+    };
+    function icon(name, cls='') {
+      const path = name === 'done' ? paths.circle + paths.check : paths[name];
+      return `<svg aria-hidden="true" class="${cls}" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
+    }
+    const fields = [
+      ['负责人','person',['我','陈晨','林夏']],
+      ['优先级','flag',['高优先级','中优先级','低优先级']],
+      ['标签','tag',['产品','设计','研发']],
+      ['状态','circle',['待处理','进行中','已完成']]
+    ];
+    // 每行依次为任务标题、时间、负责人、优先级、标签、状态。
+    const tasks = [
+      ['确认下个版本的需求范围','09:30',0,0,0,0],
+      ['整理用户访谈记录','14:00',1,1,0,0],
+      ['补充移动端交互说明','17:30',2,2,1,0],
+      ['评审任务筛选交互稿','11:00',0,0,1,1],
+      ['联调日历提醒接口','16:00',1,1,2,1],
+      ['更新组件库图标','09:00',2,2,1,2],
+      ['合并周报导出功能','10:30',0,1,2,2]
+    ];
+    const tones = ['light-dark(#534bc4,#acaaff)','light-dark(#a04676,#f5a4d9)','light-dark(#087d77,#65dacc)'];
+    const flags = ['#e4505d','#e59b2b','#5591e9'];
+    const narrow = matchMedia('(max-width:1023px)');
+    const dialog = $('dialog');
+    let mode='A', list=false, group=3, filters=[-1,-1,-1,-1];
+    const keys = () => list ? [0,1,3,2] : [0,1,2];
+    const selected = () => keys().filter(k => filters[k] >= 0);
+    function chip(k) {
+      const [name,symbol,options] = fields[k];
+      const value = options[filters[k]];
+      return `<span class="pair ${value ? 'active' : ''}">
+        <button data-pick="${k}" aria-label="${value ? name+'，'+value : name}" aria-haspopup="dialog">${icon(symbol)}${value || name}${value ? '' : icon('down','chevron')}</button>
+        ${value ? `<button class="remove" data-remove="${k}" aria-label="清除${name}">${icon('close')}</button>` : ''}
+      </span>`;
+    }
+    function render(focus) {
+      const on = selected();
+      const compact = narrow.matches || mode === 'B';
+      const grouping = list ? '' : `<label class="grouping row">${icon('group')}分组<select id="group" aria-label="看板分组">${[3,0,1].map(k=>`<option value="${k}" ${k===group?'selected':''}>${fields[k][0]}</option>`).join('')}</select></label>`;
+      const groupInHeader = compact && !narrow.matches;
+      $('#actions').innerHTML = `
+        ${groupInHeader ? grouping : ''}
+        ${compact ? `<button class="trigger ${on.length ? 'active' : ''}" id="open" aria-haspopup="dialog">${icon('filter')}筛选${on.length ? ' ('+on.length+')' : ''}</button><span class="divide"></span>` : ''}
+        <div class="row views"><button data-view="list" aria-pressed="${list}">${icon('list')}列表</button><button data-view="board" aria-pressed="${!list}">${icon('board')}看板</button></div>
+        <span class="row static save">${icon('save')}保存视图</span>
+        <span class="row static primary">${icon('plus')}新建任务</span>`;
+      const glass = mode === 'C' && !compact;
+      const controls = (compact ? on : keys()).map(chip).join(glass ? '<span class="divide"></span>' : '');
+      const strip = controls ? `<div class="strip row ${glass?'glass':''}">
+        ${compact ? '' : `<span class="lead row">${icon('filter')}${glass?'':'筛选'}</span>`}
+        ${controls}
+        ${on.length ? `<button class="reset" data-reset>${icon('reset')}重置</button>` : ''}
+      </div>` : '';
+      $('#tools').innerHTML = strip + (groupInHeader ? '' : grouping);
+      $('main').classList.toggle('list',list);
+      document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+      $('#sample').textContent = on.length ? '清除已选条件' : '预览已选状态';
+      $('#theme').innerHTML = icon(document.documentElement.classList.contains('dark')?'sun':'moon');
+      renderTasks();
+      if (focus) ($(focus) || $('#open') || $('[data-pick]'))?.focus({preventScroll:true});
+    }
+    function card([title,time,owner,priority,tag,status]) {
+      return `<article class="${status===2?'done':''}">
+        <div class="row title">${icon(status===2?'done':'circle')}${title}</div>
+        <div class="meta">
+          <span class="row">${icon('date')}${time}</span>
+          <span class="row" title="${fields[1][2][priority]}" style="color:${flags[priority]}">${icon('flag')}</span>
+          <span class="tag" style="--tone:${tones[tag]}"># ${fields[2][2][tag]}</span>
+          <span class="avatar" title="${fields[0][2][owner]}" style="--tone:${tones[owner]}">${fields[0][2][owner][0]}</span>
+        </div>
+      </article>`;
+    }
+    function renderTasks() {
+      const visible = tasks.filter(task=>selected().every(k=>task[2+k]===filters[k]));
+      const done = visible.filter(t=>t[5]===2).length;
+      $('#stats').textContent = `${visible.length-done} 未完成 · ${done} 已完成`;
+      const colors = group===3 ? ['#93a1ba','#6271ef','#1bb78c'] : group===1 ? flags : tones;
+      $('#tasks').className = list || !visible.length ? '' : 'board';
+      $('#tasks').innerHTML = !visible.length ? '<div class="empty">没有符合条件的任务<button data-reset>重置筛选</button></div>' :
+        list ? visible.map(card).join('') : fields[group][2].map((label,i)=>{
+          const items = visible.filter(t=>t[2+group]===i);
+          return `<section class="lane">
+            <h2 class="row"><span class="dot" style="--dot:${colors[i]}"></span>${label}<span class="count">${items.length}</span></h2>
+            ${items.map(card).join('') || '<p class="empty">暂无任务</p>'}
+          </section>`;
+        }).join('');
+    }
+    function openFilters(trigger) {
+      const full = trigger.id==='open' || narrow.matches;
+      const k = Number(trigger.dataset.pick);
+      const options = i => ['全部'+fields[i][0],...fields[i][2]];
+      dialog.className = full ? 'full' : '';
+      dialog.innerHTML = full ? `
+        <div class="panel-title">筛选任务<button aria-label="关闭" data-close>${icon('close')}</button></div>
+        ${keys().map(i=>`<label>${fields[i][0]}<select data-field="${i}">${options(i).map((o,j)=>`<option value="${j-1}" ${filters[i]===j-1?'selected':''}>${o}</option>`).join('')}</select></label>`).join('')}
+        <div class="row"><button data-clear>重置</button><button class="primary" data-apply>应用</button></div>` :
+        options(k).map((o,j)=>`<button data-value="${j-1}" data-key="${k}" class="${filters[k]===j-1?'selected':''}">${o}${filters[k]===j-1?icon('check'):''}</button>`).join('');
+      dialog.removeAttribute('style');
+      dialog.showModal();
+      if (!narrow.matches) {
+        const r = trigger.getBoundingClientRect();
+        const left = full ? r.right-dialog.offsetWidth : r.left;
+        dialog.style.left = Math.max(8,Math.min(innerWidth-dialog.offsetWidth-8,left))+'px';
+        dialog.style.top = Math.max(8,Math.min(innerHeight-dialog.offsetHeight-8,r.bottom+5))+'px';
+      }
+      (dialog.querySelector('.selected') || dialog.querySelector('select')).focus();
+    }
+    document.addEventListener('click',e=>{
+      if (e.target===dialog) {
+        const r=dialog.getBoundingClientRect();
+        if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) dialog.close();
+        return;
+      }
+      const b=e.target.closest('button');
+      if (!b) return;
+      const d=b.dataset;
+      if (d.mode) { mode=d.mode; render() }
+      else if (d.view) { list=d.view==='list'; render(`[data-view="${d.view}"]`) }
+      else if (b.id==='theme') { document.documentElement.classList.toggle('dark'); render() }
+      else if (b.id==='sample' && !selected().length) { filters[0]=filters[1]=0; render() }
+      else if (b.id==='sample' || 'reset' in d) { keys().forEach(k=>filters[k]=-1); render(b.id?'#sample':'#open') }
+      else if (b.id==='open' || 'pick' in d) openFilters(b);
+      else if ('close' in d) dialog.close();
+      else if ('clear' in d) dialog.querySelectorAll('select').forEach(s=>s.value='-1');
+      else if ('apply' in d) {
+        dialog.querySelectorAll('select').forEach(s=>filters[s.dataset.field]=Number(s.value));
+        dialog.close(); render('#open');
+      } else if ('value' in d || 'remove' in d) {
+        const k=d.key ?? d.remove;
+        filters[k]=Number(d.value ?? -1);
+        dialog.close(); render(narrow.matches?'#open':`[data-pick="${k}"]`);
+      }
+    });
+    document.addEventListener('change',e=>{
+      if (e.target.id==='group') { group=Number(e.target.value); renderTasks() }
+    });
+    dialog.addEventListener('keydown',e=>{
+      if (!e.target.matches('[data-value]') || !['ArrowUp','ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      const buttons=[...dialog.querySelectorAll('button')];
+      buttons[(buttons.indexOf(e.target)+(e.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length].focus();
+    });
+    narrow.addEventListener('change',()=>{ dialog.close(); render() });
+    render();
+  </script>
+</body>
+</html>

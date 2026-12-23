@@ -1,4 +1,4 @@
-import { useRef, type Ref } from "react";
+import { useRef, type ReactNode, type Ref } from "react";
 import { useIsDesktop } from "@/lib/useMediaQuery";
 import { filterChipClass, FilterToolbar, MobileFilters } from "@/components/FilterToolbar";
 import type {
@@ -11,11 +11,16 @@ import type {
 import {
   Bookmark,
   CalendarDays,
+  CircleDashed,
+  Flag,
   Kanban,
   List,
   Plus,
   RotateCcw,
+  Tag,
+  UserRound,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { AppHeader } from "@/components/AppShell";
 import { Avatar } from "@/components/ui/Avatar";
@@ -60,6 +65,7 @@ export const EMPTY_TASK_FILTERS: TaskFilters = {
   tagId: "",
 };
 
+type FilterKey = Exclude<keyof TaskFilters, "advanced">;
 const ALL_SENTINEL = "__all__";
 
 interface WorkspaceHeaderProps {
@@ -75,6 +81,8 @@ interface WorkspaceHeaderProps {
   };
   onSaveView?: () => void;
   dashboardRefreshRef?: Ref<HTMLDivElement>;
+  boardGroupRef?: Ref<HTMLDivElement>;
+  renderTools?: (controls: ReactNode) => ReactNode;
   editingSavedView?: boolean;
   filters: TaskFilters;
   members: WorkspaceMemberDto[];
@@ -112,10 +120,13 @@ export function WorkspaceHeader({
   mobileMenuTriggerRef,
   expandSidebarTriggerRef,
   dashboardRefreshRef,
+  boardGroupRef,
+  renderTools = controls => controls,
 }: WorkspaceHeaderProps) {
   const { locale, t } = useI18n();
   const desktop = useIsDesktop();
   const filterTrigger = useRef<HTMLButtonElement>(null);
+  const desktopTriggers = useRef<Partial<Record<FilterKey, HTMLButtonElement | null>>>({});
   const priorityOptions = getPriorityOptions(locale);
   const isDashboard = !personalView && navigation.kind === "dashboard";
   const isCalendar = navigation.kind === "calendar" || personalView?.presentation === "calendar";
@@ -155,7 +166,7 @@ export function WorkspaceHeader({
   const showStatusFilter =
     (isCalendar || displayMode === "list") && !isArchivedView && !isCompletedView;
 
-  const activeFilters: { key: keyof TaskFilters; label: string }[] = [];
+  const activeFilters: { key: FilterKey; label: string }[] = [];
   if (!isMine && filters.assigneeId) {
     const label = filters.assigneeId === "me" ? t("header.assignedToMe")
       : filters.assigneeId === "unassigned" ? t("header.unassigned")
@@ -191,9 +202,54 @@ export function WorkspaceHeader({
 
   const emptyFilters: TaskFilters = {
     ...EMPTY_TASK_FILTERS,
+    advanced: filters.advanced,
     assigneeId: isMine ? "me" : "",
     status: isBoard ? filters.status : "",
   };
+  function trigger(valueSet: TaskFilters, mobile: boolean, key: FilterKey, Icon: LucideIcon, ariaLabel: string, placeholder?: string) {
+    const active = !mobile && activeFilters.find(item => item.key === key);
+    const selected = key === "assigneeId" && isMine ? "" : valueSet[key];
+    const emptyLabel = mobile && placeholder ? t("header.anyFilter") : placeholder;
+    const control = (
+      <SelectTrigger
+        ref={mobile ? undefined : node => { desktopTriggers.current[key] = node; }}
+        aria-label={ariaLabel}
+        title={active ? active.label : undefined}
+        data-filter-active={selected || undefined}
+        className={cn(
+          "h-9 text-text-secondary shadow-none",
+          !mobile && "min-w-0 [&>span>span]:truncate",
+          key === "assigneeId" && "max-w-[180px]",
+          key === "tagId" && "max-w-[170px]",
+          active && "rounded-r-none border-r-0 pr-1 [&>svg]:hidden",
+        )}
+      >
+        {!mobile && <Icon className="size-3.5" aria-hidden="true" />}
+        <SelectValue>{active ? active.label : valueSet[key] ? undefined : emptyLabel}</SelectValue>
+      </SelectTrigger>
+    );
+    if (mobile) return control;
+    return (
+      <div className={cn("inline-flex items-center", active && (key === "assigneeId" || key === "tagId") && "min-w-0")}>
+        {control}
+        {desktop && active && (
+          <button
+            type="button"
+            aria-label={t("header.removeFilter", { label: active.label })}
+            data-filter-active
+            className="flex h-9 w-8 shrink-0 items-center justify-center rounded-r-lg border border-l-0 hover:bg-brand-badge-bg focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
+            onClick={() => {
+              desktopTriggers.current[key]?.focus();
+              onChangeFilters({ ...filters, [key]: "" });
+            }}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    );
+  }
+
   const renderFilters = (valueSet: TaskFilters, update: (next: TaskFilters) => void, mobile = false) => (
     <>
       {mobile && <span>{t("inspector.assignee")}</span>}
@@ -207,14 +263,7 @@ export function WorkspaceHeader({
           })
         }
       >
-        <SelectTrigger
-          size="default"
-          aria-label={t("header.filterAssigneeAria")}
-          data-filter-active={(!isMine && valueSet.assigneeId) || undefined}
-          className="h-9 max-w-[180px] text-text-secondary shadow-none"
-        >
-          <SelectValue>{valueSet.assigneeId ? undefined : t(mobile ? "header.anyFilter" : "inspector.assignee")}</SelectValue>
-        </SelectTrigger>
+        {trigger(valueSet, mobile, "assigneeId", UserRound, t("header.filterAssigneeAria"), t("inspector.assignee"))}
         <SelectContent>
           <SelectItem value={ALL_SENTINEL}>
             {t("header.assigneeAll")}
@@ -252,14 +301,7 @@ export function WorkspaceHeader({
           })
         }
       >
-        <SelectTrigger
-          size="default"
-          aria-label={t("header.filterPriorityAria")}
-          data-filter-active={valueSet.priority || undefined}
-          className="h-9 text-text-secondary shadow-none"
-        >
-          <SelectValue>{valueSet.priority ? undefined : t(mobile ? "header.anyFilter" : "inspector.priority")}</SelectValue>
-        </SelectTrigger>
+        {trigger(valueSet, mobile, "priority", Flag, t("header.filterPriorityAria"), t("inspector.priority"))}
         <SelectContent>
           <SelectItem value={ALL_SENTINEL}>
             {t("header.priorityAll")}
@@ -289,14 +331,7 @@ export function WorkspaceHeader({
             })
           }
         >
-          <SelectTrigger
-            size="default"
-            aria-label={t("header.filterStatusAria")}
-            data-filter-active={valueSet.status || undefined}
-            className="h-9 text-text-secondary shadow-none"
-          >
-            <SelectValue />
-          </SelectTrigger>
+          {trigger(valueSet, mobile, "status", CircleDashed, t("header.filterStatusAria"))}
           <SelectContent>
             <SelectItem value={ALL_SENTINEL}>
               {t(includeCompleted ? "calendar.statusAll" : "header.statusOpen")}
@@ -342,14 +377,7 @@ export function WorkspaceHeader({
           })
         }
       >
-        <SelectTrigger
-          size="default"
-          aria-label={t("header.filterTagAria")}
-          data-filter-active={valueSet.tagId || undefined}
-          className="h-9 max-w-[170px] text-text-secondary shadow-none"
-        >
-          <SelectValue>{valueSet.tagId ? undefined : t(mobile ? "header.anyFilter" : "inspector.tags")}</SelectValue>
-        </SelectTrigger>
+        {trigger(valueSet, mobile, "tagId", Tag, t("header.filterTagAria"), t("inspector.tags"))}
         <SelectContent>
           <SelectItem value={ALL_SENTINEL}>{t("header.tagAll")}</SelectItem>
           {tags.map((tag) => (
@@ -491,21 +519,37 @@ export function WorkspaceHeader({
     >
 
       {!isDashboard && (
-        <FilterToolbar className="mx-auto mt-5 hidden w-[calc(100%-3rem)] max-w-6xl flex-wrap items-center gap-2 space-y-0 lg:flex">
-          {renderFilters(filters, onChangeFilters)}
-          {hasActiveFilters && (
-            <Button
-              variant="ghost"
-              onClick={() => onChangeFilters(emptyFilters)}
-              className="h-9 text-primary hover:bg-brand-badge-bg hover:text-primary"
-            >
-              <RotateCcw className="size-3.5" />
-              <span>{t("header.clearFilters", { count: activeFilterCount })}</span>
-            </Button>
-          )}
-        </FilterToolbar>
+        <div className="px-4 pt-1 sm:px-6 lg:overflow-y-auto lg:pt-3 lg:pb-1 lg:[scrollbar-gutter:stable]">
+          <FilterToolbar className={cn(
+            "task-filters @container flex flex-wrap items-center gap-1.5 space-y-0 border-0 bg-transparent p-0",
+            isCalendar ? "mx-auto max-w-screen-2xl" : !isBoard && "task-list-width",
+          )}>
+            {renderTools(
+              <div className="hidden min-w-0 flex-1 flex-wrap items-center gap-1.5 lg:flex @2xl:flex-nowrap">
+                <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+                {renderFilters(filters, onChangeFilters)}
+                {hasActiveFilters && (
+                  <Button
+                    variant="ghost"
+                    aria-label={t("header.clearFilters", { count: activeFilterCount })}
+                    title={t("common.resetFilters")}
+                    onClick={() => {
+                      desktopTriggers.current[activeFilters[0].key]?.focus();
+                      onChangeFilters(emptyFilters);
+                    }}
+                    className="h-9 px-2 text-muted-foreground hover:bg-brand-badge-bg hover:text-primary"
+                  >
+                    <RotateCcw className="size-3.5" />
+                    <span className="hidden @3xl:inline">{t("common.resetFilters")}</span>
+                  </Button>
+                )}
+                {isBoard && desktop && <div ref={boardGroupRef} className="ml-auto" />}
+              </div>,
+            )}
+          </FilterToolbar>
+        </div>
       )}
-      {!isDashboard && hasActiveFilters && (
+      {!isDashboard && !desktop && hasActiveFilters && (
         <div className="mt-2 flex flex-wrap gap-1.5 px-4 sm:px-6 lg:hidden">
           {activeFilters.map(({ key, label }) => (
             <button

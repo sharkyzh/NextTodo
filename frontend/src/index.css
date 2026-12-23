@@ -588,6 +588,14 @@ input[type="checkbox"]:focus-visible {
   box-shadow: none;
 }
 
+.task-filters [data-slot="select-trigger"]:not([data-filter-active]) {
+  @apply border-transparent bg-transparent hover:bg-accent data-[state=open]:bg-accent;
+}
+
+@media (pointer: coarse) {
+  .task-filters [data-slot="select-trigger"] { min-height: 2.75rem; }
+}
+
 [data-filter-active] {
   border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
   color: var(--primary);

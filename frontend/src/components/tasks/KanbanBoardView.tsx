@@ -5,6 +5,7 @@ import {
   useState,
   type Ref,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   DndContext,
   DragOverlay,
@@ -44,6 +45,7 @@ import {
   Calendar,
   Ellipsis,
   GripVertical,
+  Layers,
   ListChecks,
   Plus,
   Repeat,
@@ -52,6 +54,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/badge";
 import { TaskCheckMark, TaskTags } from "@/components/tasks/TaskCardParts";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -82,6 +85,7 @@ import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 import { QuickAddBar } from "@/components/tasks/QuickAddBar";
 
 interface KanbanBoardViewProps {
+  groupTarget?: HTMLDivElement | null;
   tasks: TaskDto[];
   projectsById: Map<string, ProjectDto>;
   members?: WorkspaceMemberDto[];
@@ -641,6 +645,7 @@ function KanbanColumn({
 }
 
 export function KanbanBoardView({
+  groupTarget,
   tasks,
   projectsById,
   members = [],
@@ -923,7 +928,34 @@ export function KanbanBoardView({
       onDragCancel={() => setActiveDragId(null)}
       onDragEnd={handleDragEnd}
     >
-      {onPatchTask && (
+      {onPatchTask && isDesktop && groupTarget && createPortal(
+        <Select
+          value={groupBy}
+          disabled={composingStatus !== null}
+          onValueChange={next => {
+            if (next === "status" || next === "assignee" || next === "priority") {
+              setGroupBy(next);
+              setMobileStatus("");
+            }
+          }}
+        >
+          <SelectTrigger
+            aria-label={t("kanban.groupByAria")}
+            className="h-9 text-text-secondary shadow-none"
+          >
+            <Layers className="size-3.5" aria-hidden="true" />
+            <span className="hidden text-muted-foreground @3xl:inline">{t("kanban.groupByAria")}</span>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="status">{t("inspector.status")}</SelectItem>
+            <SelectItem value="assignee">{t("inspector.assignee")}</SelectItem>
+            <SelectItem value="priority">{t("inspector.priority")}</SelectItem>
+          </SelectContent>
+        </Select>,
+        groupTarget,
+      )}
+      {onPatchTask && (!isDesktop || !groupTarget) && (
         <div
           role="group"
           aria-label={t("kanban.groupByAria")}

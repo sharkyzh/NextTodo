@@ -46,6 +46,7 @@ const INBOX_SENTINEL = "__inbox__";
 
 interface QuickAddBarProps {
   inputRef?: Ref<HTMLInputElement>;
+  templateRef?: Ref<HTMLDivElement>;
   navigation: NavigationSelection;
   projects: ProjectDto[];
   members: WorkspaceMemberDto[];
@@ -60,6 +61,7 @@ interface QuickAddBarProps {
 
 export function QuickAddBar({
   inputRef,
+  templateRef,
   navigation,
   projects,
   members,
@@ -217,7 +219,7 @@ export function QuickAddBar({
         columnStatus ? "mb-3" : "mb-2 md:mb-4",
       )}
     >
-      <div className="flex min-h-12 items-center gap-2.5 px-3.5 py-2.5 max-md:py-0.5">
+      <div className={cn("flex min-h-12 items-center gap-2.5 px-3.5 max-md:py-0.5", templateRef ? "py-1" : "py-2.5")}>
         <Plus className="h-4 w-4 shrink-0 text-primary" />
         <input
           ref={inputRef}
@@ -289,6 +291,7 @@ export function QuickAddBar({
             N
           </kbd>
         )}
+        {templateRef && <div ref={templateRef} className="flex shrink-0 items-center" />}
         <Button
           type="submit"
           size="sm"

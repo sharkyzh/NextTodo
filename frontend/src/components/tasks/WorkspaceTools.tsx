@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import { BookMarked, ListChecks, SlidersHorizontal, Trash2 } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { BookMarked, ListChecks, SlidersHorizontal } from "lucide-react";
 import type { TaskDto, ProjectDto, TagDto, WorkspaceMemberDto } from "@contracts/api";
 import { useI18n } from "@/lib/i18n";
 import { emptyRules, hasRules, ruleLabels, type TaskRules, type Rule } from "@/lib/taskRules";
@@ -8,10 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TemplatesPanel } from "./TaskTemplates";
-import { TrashPanel } from "./TrashPanel";
 import { BulkPanel } from "./BulkPanel";
 
 interface WorkspaceToolsProps {
+  children?: ReactNode;
+  templateTarget?: HTMLDivElement | null;
   workspaceId: string;
   userId: string;
   members: WorkspaceMemberDto[];
@@ -93,43 +95,57 @@ function RulesEditor({ rules, onApply, projects, members, tags }: Pick<Workspace
 
 export function WorkspaceTools(props: WorkspaceToolsProps) {
   const { t } = useI18n();
-  const { workspaceId, userId, tasks, projects, members, tags, onChanged, rules } = props;
-  const panels = [
-    ["rules", SlidersHorizontal, t("tools.advancedFilters")],
-    ["bulk", ListChecks, t("tools.bulkActions")],
-    ["templates", BookMarked, t("tools.templates")],
-    ["trash", Trash2, t("tools.trash")],
-  ] as const;
-  const [panel, setPanel] = useState<typeof panels[number][0] | null>(null);
+  const { workspaceId, userId, tasks, projects, members, tags, onChanged, rules, children, templateTarget } = props;
+  const titles = {
+    rules: t("tools.advancedFilters"),
+    bulk: t("tools.bulkActions"),
+    templates: t("tools.templates"),
+  };
+  const [panel, setPanel] = useState<keyof typeof titles | null>(null);
   const [busy, setBusy] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const openerRef = useRef<HTMLButtonElement>(null);
-  function select(task: TaskDto) {
-    setPanel(null);
-    props.onSelect(task);
+  const ruleCount = rules
+    ? rules.rules.length + rules.exclude.length + rules.projects.length + rules.tags.length + rules.people.length
+    : 0;
+
+  function open(key: keyof typeof titles, opener: HTMLButtonElement) {
+    openerRef.current = opener;
+    setPanel(key);
   }
+
+  const templates = (
+    <Button type="button" size="sm" variant="ghost" aria-label={titles.templates} title={titles.templates}
+      className="h-9 shrink-0 gap-1.5 px-2 text-xs text-text-secondary max-lg:size-11 max-lg:p-0 pointer-coarse:min-h-11"
+      onClick={event => open("templates", event.currentTarget)}>
+      <BookMarked className="size-3.5" aria-hidden="true" />
+      <span className={templateTarget ? "hidden lg:inline" : "hidden @4xl:inline"}>{titles.templates}</span>
+    </Button>
+  );
+
   return <>
-    <div className="mb-2.5 flex flex-wrap items-center gap-1 text-text-secondary">
-      {panels.map(([key, Icon, label]) => {
-        const rulesActive = key === "rules" && hasRules(rules);
-        return <Button type="button" key={key} size="sm"
-          variant={rulesActive ? "secondary" : "ghost"}
-          disabled={key === "bulk" && !tasks.length}
-          className={cn(
-            "h-8 gap-1.5 rounded-lg px-2.5 text-xs max-lg:min-h-11",
-            rulesActive
-              ? "border border-primary/35 bg-active-surface/75 font-medium text-primary hover:bg-active-surface"
-              : "text-text-secondary hover:text-foreground",
-          )}
-          onClick={event => {
-            openerRef.current = key === "rules" || key === "bulk" ? event.currentTarget : null;
-            setPanel(key);
-          }}>
-          <Icon className="size-3.5" aria-hidden="true" />
-          <span>{label}</span>
-          {rulesActive && <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />}
-        </Button>;
-      })}
+    <Button type="button" variant="ghost" aria-label={titles.rules} title={titles.rules}
+      data-filter-active={ruleCount || undefined}
+      aria-description={ruleCount ? t("header.activeFilterCount", { count: ruleCount }) : undefined}
+      className={cn(
+        "h-9 gap-1.5 px-2 text-xs text-text-secondary max-lg:min-h-11 pointer-coarse:min-h-11",
+        ruleCount ? "border hover:bg-brand-badge-bg hover:text-primary" : "-ml-2",
+      )}
+      onClick={event => open("rules", event.currentTarget)}>
+      <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+      <span className="hidden lg:inline">{t("header.filters")}</span>
+      <span className="lg:hidden">{titles.rules}</span>
+      {ruleCount > 0 && <span aria-hidden="true" className="font-semibold tabular-nums">{ruleCount}</span>}
+    </Button>
+    {children}
+    <div className="ml-auto flex items-center gap-1">
+      {templateTarget ? createPortal(templates, templateTarget) : templates}
+      <Button type="button" variant="ghost" disabled={!tasks.length} aria-label={titles.bulk} title={titles.bulk}
+        className="h-9 gap-1.5 px-2 text-xs text-text-secondary max-lg:min-h-11 pointer-coarse:min-h-11"
+        onClick={event => open("bulk", event.currentTarget)}>
+        <ListChecks className="size-3.5" aria-hidden="true" />
+        {titles.bulk}
+      </Button>
     </div>
     <Dialog open={panel !== null} onOpenChange={open => { if (!open && !busy) setPanel(null); }}>
       <DialogContent aria-describedby={undefined} className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl"
@@ -144,11 +160,15 @@ export function WorkspaceTools(props: WorkspaceToolsProps) {
           openerRef.current.focus({ preventScroll: true });
         }}>
         <DialogTitle ref={titleRef} tabIndex={-1} className="outline-none">
-          {panels.find(([key]) => key === panel)?.[2]}
+          {panel && titles[panel]}
         </DialogTitle>
         {panel === "rules" && <RulesEditor {...props} onApply={next => { props.onApply(next); setPanel(null); }} />}
-        {panel === "templates" && <TemplatesPanel {...{ workspaceId, userId, projects, tags }} onCreated={task => { onChanged(); select(task); }} />}
-        {panel === "trash" && <TrashPanel workspaceId={workspaceId} onRestored={onChanged} />}
+        {panel === "templates" && <TemplatesPanel {...{ workspaceId, userId, projects, tags }} onCreated={task => {
+          onChanged();
+          openerRef.current = null;
+          setPanel(null);
+          props.onSelect(task);
+        }} />}
         {panel === "bulk" && <BulkPanel {...{ workspaceId, tasks, projects, members, tags, onChanged }} onBusyChange={setBusy} />}
       </DialogContent>
     </Dialog>

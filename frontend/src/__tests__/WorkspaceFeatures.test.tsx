@@ -218,6 +218,7 @@ describe("Personal task views", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const { pathname, searchParams } = new URL(String(input), window.location.origin);
       if (pathname.endsWith("/summary")) return okJson(SUMMARY);
+      if (pathname.endsWith("/tasks/trash")) return okJson([]);
       if (pathname.endsWith("/library/views")) {
         if (init?.method === "POST") {
           const { name, shared: team, view } = JSON.parse(String(init.body));
@@ -258,6 +259,31 @@ describe("Personal task views", () => {
       await act(async () => requests[index](okJson({ items: [{ ...ownTask, title }] })));
     };
   }
+
+  it("changes board grouping and clears one desktop filter without losing the other", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(`nexttodo_display_mode_${ADMIN_WORKSPACE.id}`, "board");
+    render(workspace());
+    await screen.findByText(ownTask.title);
+    const header = within(screen.getByRole("banner"));
+    const grouping = header.getByRole("combobox", { name: "看板分组" });
+    await user.click(grouping);
+    await user.click(screen.getByRole("option", { name: "优先级" }));
+    expect(grouping).toHaveTextContent("优先级");
+    expect(screen.queryByRole("group", { name: "看板分组" })).toBeNull();
+
+    await user.click(header.getByRole("combobox", { name: "按负责人筛选" }));
+    await user.click(screen.getByRole("option", { name: "指派给我" }));
+    const priority = header.getByRole("combobox", { name: "按优先级筛选" });
+    await user.click(priority);
+    await user.click(screen.getByRole("option", { name: "高" }));
+    await waitFor(() => expect(queries.at(-1)?.get("priority")).toBe("high"));
+    await user.click(header.getByRole("button", { name: "移除筛选「高优先级」" }));
+    expect(priority).toHaveFocus();
+    await waitFor(() => expect(queries.at(-1)?.has("priority")).toBe(false));
+    expect(queries.at(-1)?.get("assigneeId")).toBe("me");
+    expect(header.getByRole("combobox", { name: "看板分组" })).toHaveTextContent("优先级");
+  });
 
   it.each(["list", "board"])("keeps %s results inert during fast navigation and delays the skeleton", async (mode) => {
     localStorage.setItem(`nexttodo_display_mode_${ADMIN_WORKSPACE.id}`, mode);
@@ -339,6 +365,35 @@ describe("Personal task views", () => {
     }
   });
 
+  it("keeps tools reachable from the toolbar, quick add form and sidebar without submitting the draft", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(`nexttodo_display_mode_${ADMIN_WORKSPACE.id}`, "list");
+    render(workspace());
+    await screen.findByText(ownTask.title);
+    const header = within(screen.getByRole("banner"));
+    expect(header.getByRole("button", { name: "高级筛选" })).toBeEnabled();
+    expect(header.getByRole("button", { name: "批量操作" })).toBeEnabled();
+    const templates = screen.getByRole("button", { name: "任务模板" });
+    const draft = screen.getByPlaceholderText(/添加今天要完成的任务/);
+    expect(draft.closest("form")).toContainElement(templates);
+    await user.type(draft, "未提交");
+    await user.click(templates);
+    expect(await screen.findByText("暂无模板")).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(templates).toHaveFocus());
+    expect(draft).toHaveValue("未提交");
+    expect(created).toHaveLength(0);
+
+    const trash = screen.getByRole("button", { name: "回收站" });
+    expect(screen.getByRole("button", { name: "已归档" }).parentElement).toContainElement(trash);
+    await user.click(trash);
+    expect(await screen.findByText("暂无可恢复的任务")).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trash).toHaveFocus());
+    await user.click(header.getByRole("button", { name: "看板" }));
+    expect(await header.findByRole("button", { name: "任务模板" })).toBeVisible();
+  });
+
   it("opens advanced filters without focusing the match selector and restores keyboard focus on Escape", async () => {
     const user = userEvent.setup();
     render(workspace());
@@ -372,6 +427,7 @@ describe("Personal task views", () => {
     await user.click(filters.getByRole("button", { name: "排除由我负责" }));
     await user.click(filters.getByRole("button", { name: "应用筛选" }));
     await screen.findByText(otherTask.title);
+    expect(screen.getByRole("button", { name: "高级筛选" })).toHaveTextContent("1");
     expect(screen.queryByText(ownTask.title)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "保存视图" }));
     const form = within(screen.getByRole("dialog", { name: "保存视图" }));

@@ -100,6 +100,7 @@ interface SidebarProps {
   onToggleTagFilter: (tagId: string) => void;
   onOpenCommandPalette: () => void;
   onOpenNotifications: () => void;
+  onOpenTrash?: (trigger: HTMLElement) => void;
   onOpenSettings: (returnFocusTo: HTMLElement | null) => void;
   onOpenTeamModal: (tab: TeamModalTab) => void;
   onCreateProject: () => void;
@@ -182,6 +183,7 @@ export function Sidebar({
   onToggleTagFilter,
   onOpenCommandPalette,
   onOpenNotifications,
+  onOpenTrash,
   onOpenSettings,
   onOpenTeamModal,
   onCreateProject,
@@ -308,6 +310,11 @@ export function Sidebar({
             </DropdownMenuItem>
           ))}
         </RailMenu>
+        {onOpenTrash && (
+          <SidebarIcon label={t("tools.trash")} onClick={event => onOpenTrash(event.currentTarget)}>
+            <Trash2 />
+          </SidebarIcon>
+        )}
         {onSelectPersonalView && (
           <RailMenu label={t("savedViews.section")} icon={<Bookmark />} current={!settingsPageOpen && !!activePersonalViewId}>
             <DropdownMenuItem onSelect={() => onSelectPersonalView(MY_TASKS_VIEW_ID)}>
@@ -694,6 +701,12 @@ export function Sidebar({
                 </button>
               );
             })}
+            {onOpenTrash && (
+              <button type="button" className={PINNED_VIEW_CLASS} onClick={event => onOpenTrash(event.currentTarget)}>
+                <Trash2 className="size-4 text-muted-foreground" aria-hidden="true" />
+                {t("tools.trash")}
+              </button>
+            )}
           </div>
         </nav>
 

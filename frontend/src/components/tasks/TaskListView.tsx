@@ -1,13 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import {
   DndContext,
+  DragOverlay,
   KeyboardSensor,
   PointerSensor,
   closestCenter,
+  rectIntersection,
+  useDroppable,
   useSensor,
   useSensors,
   type Announcements,
+  type CollisionDetection,
   type DragEndEvent,
+  type DragMoveEvent,
   type DraggableAttributes,
   type ScreenReaderInstructions,
 } from "@dnd-kit/core";
@@ -90,44 +95,59 @@ interface TaskListViewProps {
   onAddTask?: () => void;
 }
 
-export function computeSameStatusListReorder(
+const listStatuses: TaskStatus[] = ["in_progress", "todo", "done"];
+
+function groupStatusOf(id: string) {
+  return listStatuses.find((status) => id === `list-group-${status}`);
+}
+
+export function computeListReorder(
   tasks: TaskDto[],
   activeId: string,
   overId: string,
   disabled: boolean,
+  insertAfter = false,
 ): { request: ReorderTasksRequest; optimisticTasks: TaskDto[] } | null {
   if (disabled || activeId === overId) return null;
 
-  const activeTask = tasks.find((t) => t.id === activeId);
-  const overTask = tasks.find((t) => t.id === overId);
-  if (!activeTask || !overTask) return null;
+  const activeTask = tasks.find((task) => task.id === activeId);
+  const overTask = tasks.find((task) => task.id === overId);
+  const status = overTask?.status ?? groupStatusOf(overId);
+  if (!activeTask || activeTask.isArchived || !status || overTask?.isArchived) return null;
 
-  // Never reorder completed tasks or silently change a task's status in List View
-  if (activeTask.status === "done" || activeTask.status !== overTask.status) {
-    return null;
+  const group = tasks.filter((task) => task.status === status && !task.isArchived);
+  const index = overTask ? group.indexOf(overTask) : 0;
+  if (activeTask.status === status) {
+    const oldIndex = group.indexOf(activeTask);
+    if (status === "done" || oldIndex === index) return null;
+
+    const reordered = arrayMove(group, oldIndex, index);
+    let cursor = 0;
+    return {
+      request: { status, orderedTaskIds: reordered.map((task) => task.id), movedTaskId: activeId },
+      optimisticTasks: tasks.map((task) =>
+        task.status === status && !task.isArchived ? reordered[cursor++] : task,
+      ),
+    };
   }
 
-  const groupStatus = activeTask.status;
-  const statusTasks = tasks.filter((t) => t.status === groupStatus);
-  const oldIndex = statusTasks.findIndex((t) => t.id === activeId);
-  const newIndex = statusTasks.findIndex((t) => t.id === overId);
-  if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) {
-    return null;
-  }
-
-  const reorderedGroup = arrayMove(statusTasks, oldIndex, newIndex);
-  const orderedTaskIds = reorderedGroup.map((t) => t.id);
-
-  let groupCursor = 0;
-  const optimisticTasks = tasks.map((item) =>
-    item.status === groupStatus ? reorderedGroup[groupCursor++] : item,
-  );
+  const moved = {
+    ...activeTask,
+    status,
+    completedAt: status === "done" ? new Date().toISOString() : null,
+  };
+  const optimisticTasks = tasks.filter((task) => task.id !== activeId);
+  const anchor = overTask ?? group[0];
+  const position = anchor ? optimisticTasks.indexOf(anchor) : optimisticTasks.length;
+  optimisticTasks.splice(position + (overTask && insertAfter ? 1 : 0), 0, moved);
 
   return {
     request: {
-      status: groupStatus,
-      orderedTaskIds,
-      movedTaskId: activeTask.id,
+      status,
+      orderedTaskIds: optimisticTasks
+        .filter((task) => task.status === status && !task.isArchived)
+        .map((task) => task.id),
+      movedTaskId: activeId,
     },
     optimisticTasks,
   };
@@ -141,6 +161,7 @@ interface TaskRowViewProps {
   density: ListDensity;
   showCompletionDate?: boolean;
   isDragging?: boolean;
+  insert?: "before" | "after";
   rowRef?: Ref<HTMLDivElement>;
   style?: CSSProperties;
   dragHandle?: {
@@ -160,6 +181,7 @@ function TaskRowView({
   density,
   showCompletionDate = false,
   isDragging = false,
+  insert,
   rowRef,
   style,
   dragHandle,
@@ -205,8 +227,10 @@ function TaskRowView({
         isCompact
           ? "gap-1.5 rounded-lg px-2 py-1.5"
           : "gap-1.5 rounded-xl px-2 py-2.5",
+        insert === "before" && "before:absolute before:inset-x-0 before:-top-1 before:h-0.5 before:bg-primary",
+        insert === "after" && "after:absolute after:inset-x-0 after:-bottom-1 after:h-0.5 after:bg-primary",
         isDragging
-          ? "z-20 border-primary bg-popover opacity-90 shadow-[var(--shadow-md)]"
+          ? "border-primary bg-popover opacity-35"
           : selected
             ? "border-primary/60 bg-active-surface/55 shadow-[var(--shadow-sm)]"
             : "border-border/75 bg-card shadow-[var(--shadow-sm)] hover:border-input hover:bg-[color-mix(in_srgb,var(--card)_95%,var(--primary))]",
@@ -478,25 +502,8 @@ function TaskRowView({
   );
 }
 
-interface SortableTaskRowProps {
-  task: TaskDto;
-  project: ProjectDto | undefined;
-  showProjectBadge: boolean;
-  selected: boolean;
-  density: ListDensity;
-  onSelect: () => void;
-  onChangeStatus: (status: TaskStatus) => void;
-}
-
-function SortableTaskRow({
-  task,
-  project,
-  showProjectBadge,
-  selected,
-  density,
-  onSelect,
-  onChangeStatus,
-}: SortableTaskRowProps) {
+function SortableTaskRow(props: TaskRowViewProps) {
+  const { task } = props;
   const {
     attributes,
     listeners,
@@ -504,28 +511,67 @@ function SortableTaskRow({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: task.id, disabled: task.status === "done" });
-
-  const style: CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-  };
+  } = useSortable({
+    id: task.id,
+    disabled: { draggable: task.isArchived, droppable: task.isArchived },
+  });
 
   return (
     <TaskRowView
-      task={task}
-      project={project}
-      showProjectBadge={showProjectBadge}
-      selected={selected}
-      density={density}
+      {...props}
       isDragging={isDragging}
       rowRef={setNodeRef}
-      style={style}
-      dragHandle={{ attributes, listeners }}
-      onSelect={onSelect}
-      onChangeStatus={onChangeStatus}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      dragHandle={task.isArchived ? undefined : { attributes, listeners }}
     />
   );
+}
+
+function ListGroupHeader({ status, count, compact }: {
+  status: TaskStatus;
+  count: number;
+  compact: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const meta = getStatusMeta(status, locale);
+  const { setNodeRef, isOver } = useDroppable({ id: `list-group-${status}` });
+
+  return (
+    <div
+      ref={setNodeRef}
+      data-drop-over={isOver || undefined}
+      className={cn(
+        "flex items-center gap-2 rounded-lg px-1",
+        count === 0
+          ? "min-h-12 border border-dashed border-input px-3"
+          : compact ? "mb-1" : "mb-1.5",
+        isOver && "bg-active-surface ring-1 ring-primary",
+      )}
+    >
+      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: meta.dotColor }} />
+      <h2 className="text-[13px] font-semibold text-text-secondary">{meta.label}</h2>
+      <Badge variant="muted" className="tabular-nums px-1.5 py-0">{count}</Badge>
+      {count === 0 && (
+        <span className="text-xs text-muted-foreground">{t("kanban.dropHere")}</span>
+      )}
+    </div>
+  );
+}
+
+const listCollision: CollisionDetection = (args) => {
+  if (!args.pointerCoordinates) return closestCenter(args);
+
+  // Include the gap between adjacent rows without accepting drops outside the list.
+  const { x, y } = args.pointerCoordinates;
+  return rectIntersection({
+    ...args,
+    collisionRect: { left: x, right: x + 1, top: y - 8, bottom: y + 8, width: 1, height: 16 },
+  });
+};
+
+function insertAfterRow({ active, over }: DragMoveEvent) {
+  const rect = active.rect.current.translated;
+  return !!rect && !!over && rect.top + rect.height / 2 > over.rect.top + over.rect.height / 2;
 }
 
 export function TaskListView({
@@ -613,19 +659,21 @@ export function TaskListView({
     isArchivedView ||
     (navigation.kind === "view" && navigation.view === "upcoming");
 
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [insertion, setInsertion] = useState<{ id: string; edge: "before" | "after" } | null>(null);
   const statusGroups = useMemo(() => {
-    const order: TaskStatus[] = ["in_progress", "todo", "done"];
-    return order
-      .map((status) => ({
-        status,
-        meta: getStatusMeta(status, locale),
-        items: visibleTasks.filter((task) =>
-          (task.id === finishing?.task.id && finishing.navigation === navigation
-            ? finishing.task.status : task.status) === status,
-        ),
-      }))
-      .filter((group) => group.items.length > 0);
-  }, [visibleTasks, finishing, navigation, locale]);
+    const groups = listStatuses.map((status) => ({
+      status,
+      meta: getStatusMeta(status, locale),
+      items: visibleTasks.filter((task) =>
+        (task.id === finishing?.task.id && finishing.navigation === navigation
+          ? finishing.task.status : task.status) === status,
+      ),
+    }));
+    // Append empty targets during a drag so the source stays under the pointer.
+    const populated = groups.filter((group) => group.items.length > 0);
+    return activeId ? [...populated, ...groups.filter((group) => !group.items.length)] : populated;
+  }, [visibleTasks, finishing, navigation, locale, activeId]);
 
   const tasksById = useMemo(
     () => new Map(tasks.map((item) => [item.id, item])),
@@ -636,8 +684,10 @@ export function TaskListView({
     announcements: Announcements;
     screenReaderInstructions: ScreenReaderInstructions;
   }>(() => {
-    const labelOf = (id: string | number) =>
-      tasksById.get(String(id))?.title ?? String(id);
+    const labelOf = (id: string | number) => {
+      const status = groupStatusOf(String(id));
+      return status ? getStatusMeta(status, locale).label : tasksById.get(String(id))?.title ?? String(id);
+    };
 
     return {
       screenReaderInstructions: {
@@ -664,21 +714,37 @@ export function TaskListView({
           t("dnd.dragCancel", { title: labelOf(active.id) }),
       },
     };
-  }, [tasksById, t]);
+  }, [tasksById, locale, t]);
+
+  const clearDrag = () => {
+    setActiveId(null);
+    setInsertion(null);
+  };
+
+  const updateInsertion = (event: DragMoveEvent) => {
+    const target = event.over && tasksById.get(String(event.over.id));
+    if (!target || target.status === tasksById.get(String(event.active.id))?.status) {
+      setInsertion(null);
+      return;
+    }
+    const edge = insertAfterRow(event) ? "after" : "before";
+    setInsertion((current) => current?.id === target.id && current.edge === edge
+      ? current : { id: target.id, edge });
+  };
 
   const handleDragEnd = (event: DragEndEvent) => {
+    clearDrag();
     const { active, over } = event;
     if (!over) return;
 
-    const result = computeSameStatusListReorder(
+    const result = computeListReorder(
       tasks,
       String(active.id),
       String(over.id),
       isChronologicalView,
+      insertAfterRow(event),
     );
-    if (!result) return;
-
-    onReorderTasks(result.request, result.optimisticTasks);
+    if (result) onReorderTasks(result.request, result.optimisticTasks);
   };
 
   if (loading) {
@@ -781,113 +847,70 @@ export function TaskListView({
     );
   }
 
-  const showGroupHeaders = statusGroups.length > 1;
+  const showGroupHeaders = statusGroups.filter((group) => group.items.length > 0).length > 1;
+  const activeTask = activeId ? tasksById.get(activeId) : undefined;
 
   return (
-    <div
-      ref={listRef}
-      data-density={density}
-      data-grouped={showGroupHeaders || undefined}
-      className={cn("group/list relative", isCompact ? "space-y-2.5 pb-6" : "space-y-4 pb-8")}
+    <DndContext
+      sensors={sensors}
+      collisionDetection={listCollision}
+      accessibility={dndAccessibility}
+      onDragStart={({ active }) => setActiveId(String(active.id))}
+      onDragMove={updateInsertion}
+      onDragOver={updateInsertion}
+      onDragCancel={clearDrag}
+      onDragEnd={handleDragEnd}
     >
-      {statusGroups.map((group) => {
-        const isGroupSortable = group.status !== "done";
-        const groupTaskIds = group.items.map((t) => t.id);
-
-        const groupHeader = showGroupHeaders ? (
-          <div
-            className={cn(
-              "flex items-center gap-2 px-1",
-              isCompact ? "mb-1" : "mb-1.5",
-            )}
+      <div
+        ref={listRef}
+        data-density={density}
+        data-grouped={showGroupHeaders || undefined}
+        className={cn("group/list relative", isCompact ? "space-y-2.5 pb-6" : "space-y-4 pb-8")}
+      >
+        {statusGroups.map(({ status, items, meta }) => (
+          <section
+            key={status}
+            aria-label={t("taskList.statusGroupAria", { status: meta.label })}
           >
-            <span
-              className="h-2 w-2 rounded-full"
-              style={{ backgroundColor: group.meta.dotColor }}
-            />
-            <h2 className="text-[13px] font-semibold text-text-secondary">
-              {group.meta.label}
-            </h2>
-            <Badge variant="muted" className="tabular-nums px-1.5 py-0">
-              {group.items.length}
-            </Badge>
-          </div>
-        ) : null;
-
-        if (!isGroupSortable) {
-          return (
-            <section
-              key={group.status}
-              aria-label={t("taskList.statusGroupAria", {
-                status: group.meta.label,
-              })}
+            {(showGroupHeaders || items.length === 0) && (
+              <ListGroupHeader status={status} count={items.length} compact={isCompact} />
+            )}
+            <SortableContext
+              id={`list-group-${status}`}
+              items={items.map((task) => task.id)}
+              strategy={status === "done" ? () => null : verticalListSortingStrategy}
             >
-              {groupHeader}
-              <div className={cn(isCompact ? "space-y-1" : "space-y-1.5")}>
-                {group.items.map((task) => (
-                  <TaskRowView
+              <div className={isCompact ? "space-y-1" : "space-y-1.5"}>
+                {items.map((task) => (
+                  <SortableTaskRow
                     key={task.id}
                     task={task}
-                    project={
-                      task.projectId
-                        ? projectsById.get(task.projectId)
-                        : undefined
-                    }
+                    project={task.projectId ? projectsById.get(task.projectId) : undefined}
                     showProjectBadge={navigation.kind !== "project"}
                     selected={task.id === selectedTaskId}
                     density={density}
+                    insert={insertion?.id === task.id ? insertion.edge : undefined}
                     onSelect={() => onSelectTask(task.id)}
-                    onChangeStatus={(status) => onChangeTaskStatus(task.id, status)}
+                    onChangeStatus={(status) => changeStatus(task, status)}
                     onArchiveTask={onArchiveTask}
                   />
                 ))}
               </div>
-            </section>
-          );
-        }
-
-        return (
-          <section
-            key={group.status}
-            aria-label={t("taskList.statusGroupAria", {
-              status: group.meta.label,
-            })}
-          >
-            {groupHeader}
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              accessibility={dndAccessibility}
-              onDragEnd={handleDragEnd}
-            >
-              <SortableContext
-                id={`list-group-${group.status}`}
-                items={groupTaskIds}
-                strategy={verticalListSortingStrategy}
-              >
-                <div className={cn(isCompact ? "space-y-1" : "space-y-1.5")}>
-                  {group.items.map((task) => (
-                    <SortableTaskRow
-                      key={task.id}
-                      task={task}
-                      project={
-                        task.projectId
-                          ? projectsById.get(task.projectId)
-                          : undefined
-                      }
-                      showProjectBadge={navigation.kind !== "project"}
-                      selected={task.id === selectedTaskId}
-                      density={density}
-                      onSelect={() => onSelectTask(task.id)}
-                      onChangeStatus={(status) => changeStatus(task, status)}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
-            </DndContext>
+            </SortableContext>
           </section>
-        );
-      })}
-    </div>
+        ))}
+      </div>
+      <DragOverlay dropAnimation={null}>
+        {activeTask && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none flex h-full items-center gap-2 rounded-xl border border-primary bg-popover/80 px-3 text-sm text-popover-foreground shadow-[var(--shadow-md)]"
+          >
+            <GripVertical className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">{activeTask.title}</span>
+          </div>
+        )}
+      </DragOverlay>
+    </DndContext>
   );
 }

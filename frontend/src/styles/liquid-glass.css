@@ -74,7 +74,7 @@
 :root[data-liquid-glass] :where(
   [data-slot="card"]:not([data-glass-surface="auth-card"]),
   [data-glass-surface="admin-banner"],
-  [data-glass-surface="filter-toolbar"],
+  [data-glass-surface="filter-toolbar"]:not(.task-filters),
   [data-glass-surface="composer"],
   [data-glass-surface="kanban-column"],
   [data-glass-surface="calendar"],
@@ -238,7 +238,7 @@
 }
 
 :root[data-liquid-glass] :where(
-  [data-glass-surface="filter-toolbar"] [data-slot="select-trigger"]:not([data-filter-active]),
+  [data-glass-surface="filter-toolbar"]:not(.task-filters) [data-slot="select-trigger"]:not([data-filter-active]),
   .glass-button-default
 ):not(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
   background-color: var(--glass-surface, var(--card));

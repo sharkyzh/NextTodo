@@ -19,7 +19,7 @@ import {
 } from "@/components/tasks/WorkspaceHeader";
 import {
   TaskListView,
-  computeSameStatusListReorder,
+  computeListReorder,
 } from "@/components/tasks/TaskListView";
 import { TaskInspector } from "@/components/tasks/TaskInspector";
 import { QuickAddBar } from "@/components/tasks/QuickAddBar";
@@ -313,7 +313,7 @@ describe("Stage 4 frontend fixes", () => {
     expect(screen.queryByRole("combobox", { name: "按状态筛选" })).not.toBeInTheDocument();
   });
 
-  it("disables DnD completely in completed TaskListView and enforces same-status-only reordering in open views", () => {
+  it("keeps completed history read-only and supports reordering within and across open list groups", () => {
     const tInProg1 = makeTask({ id: "t-ip-1", title: "Build UI", status: "in_progress", position: 0 });
     const tInProg2 = makeTask({ id: "t-ip-2", title: "Fix DnD", status: "in_progress", position: 1 });
     const tTodo1 = makeTask({ id: "t-todo-1", title: "Write tests", status: "todo", position: 0 });
@@ -358,14 +358,46 @@ describe("Stage 4 frontend fixes", () => {
     expect(screen.getByRole("heading", { name: "待办" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^拖拽排序/i })).toHaveLength(4);
 
-    // Pure reorder helper checks:
-    // 1. Disabled in completed view
-    expect(computeSameStatusListReorder([tDone1], tDone1.id, tDone1.id, true)).toBeNull();
-    // 2. Cross-status drag is strictly rejected (never silently changes status)
-    expect(computeSameStatusListReorder(openTasks, tInProg1.id, tTodo1.id, false)).toBeNull();
-    expect(computeSameStatusListReorder(openTasks, tTodo1.id, tInProg2.id, false)).toBeNull();
-    // 3. Same-status drag reorders ONLY that status group and sends only that status's orderedTaskIds
-    const sameStatusResult = computeSameStatusListReorder(
+    expect(computeListReorder(openTasks, tTodo1.id, tInProg2.id, true)).toBeNull();
+    expect(computeListReorder(openTasks, tTodo1.id, tTodo1.id, false)).toBeNull();
+    expect(computeListReorder(openTasks, tTodo1.id, "missing", false)).toBeNull();
+    expect(computeListReorder(openTasks, "missing", tTodo1.id, false)).toBeNull();
+
+    const moved = computeListReorder(openTasks, tTodo1.id, tInProg2.id, false);
+    expect(moved?.request).toEqual({
+      status: "in_progress",
+      orderedTaskIds: [tInProg1.id, tTodo1.id, tInProg2.id],
+      movedTaskId: tTodo1.id,
+    });
+    expect(moved?.optimisticTasks.map((task) => [task.id, task.status])).toEqual([
+      [tInProg1.id, "in_progress"],
+      [tTodo1.id, "in_progress"],
+      [tInProg2.id, "in_progress"],
+      [tTodo2.id, "todo"],
+    ]);
+    expect(tTodo1.status).toBe("todo");
+    expect(computeListReorder(openTasks, tInProg1.id, tTodo2.id, false, true)?.request).toEqual({
+      status: "todo",
+      orderedTaskIds: [tTodo1.id, tTodo2.id, tInProg1.id],
+      movedTaskId: tInProg1.id,
+    });
+
+    const empty = computeListReorder([tTodo1], tTodo1.id, "list-group-in_progress", false);
+    expect(empty?.request).toEqual({
+      status: "in_progress", orderedTaskIds: [tTodo1.id], movedTaskId: tTodo1.id,
+    });
+    const completed = computeListReorder(openTasks, tTodo1.id, "list-group-done", false);
+    expect(completed?.optimisticTasks.find((task) => task.id === tTodo1.id)).toMatchObject({
+      status: "done", completedAt: expect.any(String),
+    });
+    const reopened = computeListReorder([tDone1, tTodo1], tDone1.id, tTodo1.id, false);
+    expect(reopened?.optimisticTasks[0]).toMatchObject({
+      id: tDone1.id, status: "todo", completedAt: null,
+    });
+    expect(computeListReorder([tDone1, { ...tDone1, id: "other" }], tDone1.id, "other", false)).toBeNull();
+    expect(computeListReorder([{ ...tDone1, isArchived: true }, tTodo1], tDone1.id, tTodo1.id, false)).toBeNull();
+
+    const sameStatusResult = computeListReorder(
       openTasks,
       tTodo1.id,
       tTodo2.id,
@@ -383,6 +415,46 @@ describe("Stage 4 frontend fixes", () => {
       "t-todo-2:todo",
       "t-todo-1:todo",
     ]);
+  });
+
+  it("lets a keyboard drag reach an empty status group and only saves on drop", async () => {
+    const user = userEvent.setup();
+    const task = makeTask({ id: "start", title: "Start task", status: "todo" });
+    const onReorderTasks = vi.fn();
+    // jsdom has no layout. Place the empty targets below the one visible task.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const group = this.closest("section")?.getAttribute("aria-label");
+      const top = group === "进行中任务" ? 60 : group === "已完成任务" ? 120 : 0;
+      return new DOMRect(0, top, 320, 48);
+    });
+    render(
+      <TaskListView
+        tasks={[task]}
+        projectsById={new Map()}
+        navigation={{ kind: "view", view: "today" }}
+        selectedTaskId={null}
+        hasActiveFilters={false}
+        loading={false}
+        onSelectTask={vi.fn()}
+        onChangeTaskStatus={vi.fn()}
+        onReorderTasks={onReorderTasks}
+        onResetFilters={vi.fn()}
+      />,
+    );
+    const handle = screen.getByRole("button", { name: "拖拽排序「Start task」" });
+    handle.focus();
+    await user.keyboard("[Space]{ArrowDown}");
+    expect(await screen.findByRole("heading", { name: "进行中" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("heading", { name: "进行中" })).not.toBeInTheDocument();
+    expect(onReorderTasks).not.toHaveBeenCalled();
+
+    handle.focus();
+    await user.keyboard("[Space]{ArrowDown}[Space]");
+    expect(onReorderTasks).toHaveBeenCalledExactlyOnceWith(
+      { status: "in_progress", movedTaskId: task.id, orderedTaskIds: [task.id] },
+      [{ ...task, status: "in_progress", completedAt: null }],
+    );
   });
 
   function renderInspector(task: TaskDto) {

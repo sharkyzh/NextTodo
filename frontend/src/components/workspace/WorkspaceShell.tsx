@@ -45,6 +45,7 @@ import { ApiError, apiRequest, getErrorMessage, isAbortError } from "@/api/clien
 import { filterTasks, hasRules } from "@/lib/taskRules";
 import type { ViewStorage } from "@/components/tasks/SavedTaskViewDialog";
 import { WorkspaceTools } from "@/components/tasks/WorkspaceTools";
+import { TrashPanel } from "@/components/tasks/TrashPanel";
 import {
   WorkDashboard,
   type DashboardTaskSync,
@@ -454,6 +455,8 @@ export function WorkspaceShell({
   const [personalPresentation, setPersonalPresentation] = useState<SavedTaskViewPresentation>("list");
   const [savedViewDialogOpen, setSavedViewDialogOpen] = useState(false);
   const savedViewTriggerRef = useRef<HTMLElement | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const trashTriggerRef = useRef<HTMLElement | null>(null);
   const [synced, setSynced] = useState<{ key: string; views: SavedTaskView[] }>();
   const viewsPath = `/workspaces/${workspaceId}/library/views`;
   const localViews = savedViewState.key === savedViewsKey ? savedViewState.views : [];
@@ -486,6 +489,7 @@ export function WorkspaceShell({
     setSavedViewState({ key: savedViewsKey, views: readSavedTaskViews(savedViewsKey) });
     setPersonalViewId(null);
     setSavedViewDialogOpen(false);
+    setTrashOpen(false);
   }, [savedViewsKey, savedViewState.key]);
   const [calendarDate, setCalendarDate] = useState(() => new Date());
   const [calendarMode, setCalendarMode] = useState<TaskCalendarMode>("month");
@@ -572,6 +576,8 @@ export function WorkspaceShell({
     useState<TaskDto | null>(null);
   const [dashboardRefreshSeq, setDashboardRefreshSeq] = useState(0);
   const [dashboardRefreshTarget, setDashboardRefreshTarget] = useState<HTMLDivElement | null>(null);
+  const [boardGroupTarget, setBoardGroupTarget] = useState<HTMLDivElement | null>(null);
+  const [templateTarget, setTemplateTarget] = useState<HTMLDivElement | null>(null);
   const bumpDashboardRefresh = useCallback(
     () => setDashboardRefreshSeq((v) => v + 1),
     [],
@@ -5465,6 +5471,11 @@ export function WorkspaceShell({
           }));
         }}
         onOpenCommandPalette={openCommandPalette}
+        onOpenTrash={trigger => {
+          trashTriggerRef.current = mobileSidebarOpen ? getLiveMobileMenuTrigger() : trigger;
+          setMobileSidebarOpen(false);
+          setTrashOpen(true);
+        }}
         onOpenNotifications={() => {
           const fromMobile = mobileSidebarOpen || !isDesktopViewport;
           notificationReturnFocusRef.current = fromMobile
@@ -5535,6 +5546,25 @@ export function WorkspaceShell({
               onChangePresentation: setPersonalPresentation,
             } : undefined}
             dashboardRefreshRef={setDashboardRefreshTarget}
+            boardGroupRef={setBoardGroupTarget}
+            renderTools={controls => (
+              <WorkspaceTools
+                key={savedViewsKey}
+                workspaceId={workspaceId}
+                userId={user.id}
+                members={members}
+                projects={projects}
+                tags={tags}
+                tasks={loadedTaskQuery === taskQuery && !tasksError ? visibleTasks : []}
+                rules={filters.advanced}
+                onApply={advanced => setFilters({ ...filters, advanced })}
+                onChanged={reloadWorkspaceTasks}
+                onSelect={handleSelectListSourceTask}
+                templateTarget={templateTarget}
+              >
+                {controls}
+              </WorkspaceTools>
+            )}
             onSaveView={isDoneView || isDashboardView ? undefined : openSavedViewDialog}
             editingSavedView={Boolean(editableView)}
             filters={filters}
@@ -5577,19 +5607,6 @@ export function WorkspaceShell({
             )}
             {renderPageSection(isDashboardView ? null : isCalendarView ? (
               <div className="mx-auto max-w-screen-2xl">
-                <WorkspaceTools
-                  key={workspaceId}
-                  workspaceId={workspaceId}
-                  userId={user.id}
-                  members={members}
-                  projects={projects}
-                  tags={tags}
-                  tasks={loadedTaskQuery === taskQuery && !tasksError ? visibleTasks : []}
-                  rules={filters.advanced}
-                  onApply={advanced => setFilters({ ...filters, advanced })}
-                  onChanged={reloadWorkspaceTasks}
-                  onSelect={handleSelectListSourceTask}
-                />
                 {tasksError && (
                   <div
                     role="alert"
@@ -5626,19 +5643,6 @@ export function WorkspaceShell({
               </div>
             ) : effectiveDisplayMode === "list" ? (
               <div className="task-list-width">
-                <WorkspaceTools
-                  key={workspaceId}
-                  workspaceId={workspaceId}
-                  userId={user.id}
-                  members={members}
-                  projects={projects}
-                  tags={tags}
-                  tasks={loadedTaskQuery === taskQuery && !tasksError ? visibleTasks : []}
-                  rules={filters.advanced}
-                  onApply={advanced => setFilters({ ...filters, advanced })}
-                  onChanged={reloadWorkspaceTasks}
-                  onSelect={handleSelectListSourceTask}
-                />
                 {tasksError && (
                   <div
                     role="alert"
@@ -5678,6 +5682,7 @@ export function WorkspaceShell({
                 {!isDoneView && (
                   <QuickAddBar
                     inputRef={quickAddRef}
+                    templateRef={setTemplateTarget}
                     navigation={navigation}
                     projects={projects}
                     members={members}
@@ -5714,19 +5719,6 @@ export function WorkspaceShell({
               </div>
             ) : (
               <>
-                <WorkspaceTools
-                  key={workspaceId}
-                  workspaceId={workspaceId}
-                  userId={user.id}
-                  members={members}
-                  projects={projects}
-                  tags={tags}
-                  tasks={loadedTaskQuery === taskQuery && !tasksError ? visibleTasks : []}
-                  rules={filters.advanced}
-                  onApply={advanced => setFilters({ ...filters, advanced })}
-                  onChanged={reloadWorkspaceTasks}
-                  onSelect={handleSelectListSourceTask}
-                />
                 {tasksError && (
                   <div
                     role="alert"
@@ -5749,6 +5741,7 @@ export function WorkspaceShell({
                 )}
                 <div {...resultsProps}>
                   <KanbanBoardView
+                    groupTarget={boardGroupTarget}
                     tasks={visibleTasks}
                     onPatchTask={handlePatchTask}
                     projectsById={projectsById}
@@ -5865,6 +5858,18 @@ export function WorkspaceShell({
           onDeleteSubtask={handleDeleteSubtask}
         />
       )}
+
+      <Dialog key={savedViewsKey} open={trashOpen && savedViewState.key === savedViewsKey} onOpenChange={setTrashOpen}>
+        <DialogContent aria-describedby={undefined} showCloseButton closeLabel={t("common.close")}
+          className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl"
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            restoreFocusIfLost([trashTriggerRef.current, getLiveMobileMenuTrigger, getLiveExpandSidebarTrigger]);
+          }}>
+          <DialogTitle>{t("tools.trash")}</DialogTitle>
+          <TrashPanel workspaceId={workspaceId} onRestored={reloadWorkspaceTasks} />
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(calendarComposerDay && isCalendarView && !settingsPageOpen)} onOpenChange={(open) => {
         if (!open) setCalendarComposerDay(null);
