@@ -2,7 +2,7 @@
 const { execFileSync } = require("node:child_process");
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
-const { releaseVersion } = require("./version.cjs");
+const { githubChannel, releaseVersion } = require("./version.cjs");
 
 const headings = {
   breaking: "重要变更", security: "安全更新", feat: "新增功能", fix: "问题修复",
@@ -152,7 +152,7 @@ function releaseNotes({ version, entries }) {
 
 if (require.main === module) {
   const root = resolve(__dirname, "..");
-  const channel = process.env.GITHUB_ACTIONS === "true" ? process.env.GITHUB_REF_NAME
+  const channel = process.env.GITHUB_ACTIONS === "true" ? githubChannel()
     : existsSync(join(root, ".git")) ? execFileSync("git", ["-C", root, "branch", "--show-current"], { encoding: "utf8" }).trim() : "";
   const file = process.env.NEXTTODO_RELEASE_TAGS;
   const tags = file && new Set(readFileSync(file, "utf8").split(/\r?\n/));

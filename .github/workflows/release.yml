@@ -2,18 +2,21 @@ name: Publish NextTodo for Windows and Linux
 
 on:
   push:
-    branches: [master, Dev]
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.server_url == 'https://github.com' && github.repository == 'sharkyzh/NextTodo' && !github.event.deleted
+    if: github.server_url == 'https://github.com' && github.repository == 'sharkyzh/NextTodo' && github.event.created && !github.event.deleted
     runs-on: windows-latest
     timeout-minutes: 35
     outputs:
       version: ${{ steps.plan.outputs.version }}
+      channel: ${{ steps.plan.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,10 +27,8 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - name: Compare the pushed versions
+      - name: Validate the release tag, version and channel
         id: plan
-        env:
-          BEFORE: ${{ github.event.before }}
         run: node Deploy/release-plan.cjs
       - name: Test changelog generation offline
         if: steps.plan.outputs.version
@@ -75,8 +76,9 @@ jobs:
         if: steps.plan.outputs.version
         env:
           VERSION: ${{ steps.plan.outputs.version }}
+          CHANNEL: ${{ steps.plan.outputs.channel }}
         run: |
-          ./Deploy/package-release.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA -Channel $env:GITHUB_REF_NAME -OutputDirectory "$env:RUNNER_TEMP/release"
+          ./Deploy/package-release.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA -Channel $env:CHANNEL -OutputDirectory "$env:RUNNER_TEMP/release"
           Copy-Item -LiteralPath Deploy/dist/release-notes.md -Destination "$env:RUNNER_TEMP/release/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outputs.version
@@ -135,62 +137,31 @@ jobs:
         with:
           name: release-packages
           path: release
-      - name: Publish a new tag and its assets
+      - name: Publish the verified tag and its assets
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
+          CHANNEL: ${{ needs.build.outputs.channel }}
         working-directory: release
         shell: bash
         run: |
           set -euo pipefail
           tag="v$VERSION"
           args=(--latest)
-          if [[ "$GITHUB_REF_NAME" == Dev ]]; then
+          if [[ "$CHANNEL" == Dev ]]; then
             args=(--prerelease --latest=false)
           fi
-          # Never replace an existing release or attach a build to a different commit.
-          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
-          if grep -Fxq "refs/tags/$tag" <<< "$refs"; then
-            echo "::error::Tag $tag already exists"
+          # Publish only the original mirrored tag. Never create or move it here.
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::GitHub tag $tag points to another object."
             exit 1
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$tag" <<< "$releases"; then
+            echo "::error::Release or draft $tag already exists."
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --target "$GITHUB_SHA" \
             --title "NextTodo $tag" --notes-file release-notes.md "${args[@]}" \
             ./nexttodo-*.zip ./nexttodo-*.zip.sha256 ./manifest.json ./manifest-linux-x64.json
-
-  sync-stable-tag:
-    needs: [build, publish]
-    if: github.ref_name == 'master' && needs.build.outputs.version
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Mirror only the published stable tag to Gitea
-        shell: bash
-        env:
-          VERSION: ${{ needs.build.outputs.version }}
-          GITEA_URL: ${{ secrets.GITEA_REPO_URL }}
-          GITEA_USER: ${{ secrets.GITEA_USERNAME }}
-          GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$GITEA_URL$GITEA_USER$GITEA_TOKEN" ]]; then
-            echo "::warning::Gitea tag sync is not configured. See Deploy/README.md."
-            exit 0
-          fi
-          [[ "$GITEA_URL" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+\.git$ ]]
-          [[ -n "$GITEA_USER" && -n "$GITEA_TOKEN" && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          export GIT_ASKPASS="$RUNNER_TEMP/gitea-askpass" GIT_TERMINAL_PROMPT=0
-          cat > "$GIT_ASKPASS" <<'EOF'
-          #!/bin/sh
-          case "$1" in
-            Username*) printf '%s\n' "$GITEA_USER" ;;
-            Password*) printf '%s\n' "$GITEA_TOKEN" ;;
-            *) exit 1 ;;
-          esac
-          EOF
-          chmod 700 "$GIT_ASKPASS"
-          git -c http.followRedirects=false push --no-follow-tags "$GITEA_URL" "$GITHUB_SHA:refs/tags/v$VERSION"

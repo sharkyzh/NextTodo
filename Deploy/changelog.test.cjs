@@ -25,8 +25,95 @@ function fixture(t) {
     }
     git("commit", "--allow-empty", "-m", message);
   };
-  return { root, run, git, commit };
+  return { root, run, git, commit, env };
 }
+
+function releaseFixture(t) {
+  const repo = fixture(t);
+  const { root, env, git, run } = repo;
+  env.GIT_ALLOW_PROTOCOL = "file";
+  mkdirSync(join(root, "Deploy"));
+  for (const name of ["version.cjs", "changelog.cjs", "push-release.cjs", "release-plan.cjs"]) {
+    copyFileSync(join(__dirname, name), join(root, "Deploy", name));
+  }
+  git("init", "--bare", "--template=", "gitea.git");
+  git("remote", "add", "origin", join(root, "gitea.git"));
+  const remote = (...args) => git("--git-dir=gitea.git", ...args);
+  const push = () => run(process.execPath, "Deploy/push-release.cjs");
+  return { ...repo, remote, push };
+}
+
+test("Dev publishes only the committed tip and its Beta tag, which survives mirror sync", t => {
+  const { root, git, commit, remote, push, run, env } = releaseFixture(t);
+  commit("feat: First", "1.2.3");
+  git("tag", "-a", "unrelated", "-m", "unrelated");
+  git("config", "push.followTags", "true");
+  commit("fix: Second");
+  const head = git("rev-parse", "HEAD");
+  const tag = "v1.2.3-beta.2";
+  writeFileSync(join(root, "version.json"), '{"version":"9.9.9"}');
+  push();
+  push();
+  assert.equal(remote("tag"), tag);
+  assert.equal(remote("rev-parse", "refs/heads/Dev"), head);
+  assert.equal(git("rev-parse", "refs/tags/" + tag), head);
+  git("init", "--bare", "--template=", "github.git");
+  for (let i = 0; i < 2; i++) remote("push", "--mirror", join(root, "github.git"));
+  assert.equal(git("--git-dir=github.git", "rev-parse", "refs/tags/" + tag), head);
+
+  git("restore", "version.json");
+  git("switch", "--detach", tag);
+  const output = join(root, "plan.txt");
+  Object.assign(env, { GITHUB_ACTIONS: "true", GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: tag,
+    GITHUB_SHA: head, GITHUB_OUTPUT: output });
+  run(process.execPath, "Deploy/release-plan.cjs");
+  assert.equal(readFileSync(output, "utf8"), "version=1.2.3-beta.2\nchannel=Dev\n");
+  assert.equal(run(process.execPath, "Deploy/version.cjs"), "1.2.3-beta.2");
+  assert.equal(run(process.execPath, "Deploy/changelog.cjs"), "1.2.3-beta.2");
+  env.GITHUB_REF_NAME = "v1.2.3-beta.3";
+  git("tag", env.GITHUB_REF_NAME);
+  assert.throws(() => run(process.execPath, "Deploy/release-plan.cjs"), /does not match/);
+  assert.throws(push, /Dev .* master/);
+});
+
+test("master pushes without releasing until the committed base version changes", t => {
+  const { root, git, commit, remote, push, env, run } = releaseFixture(t);
+  git("switch", "-c", "master");
+  commit("feat: Stable", "1.0.0");
+  git("push", "origin", "master");
+  commit("docs: No version change");
+  push();
+  assert.equal(remote("tag"), "");
+  assert.equal(remote("rev-parse", "master"), git("rev-parse", "HEAD"));
+  commit("feat: New stable", "1.1.0");
+  push();
+  assert.equal(remote("tag"), "v1.1.0");
+  git("switch", "--detach", "v1.1.0");
+  const output = join(root, "plan.txt");
+  Object.assign(env, { GITHUB_ACTIONS: "true", GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.1.0",
+    GITHUB_SHA: git("rev-parse", "HEAD"), GITHUB_OUTPUT: output });
+  run(process.execPath, "Deploy/release-plan.cjs");
+  assert.equal(readFileSync(output, "utf8"), "version=1.1.0\nchannel=master\n");
+  assert.equal(run(process.execPath, "Deploy/changelog.cjs"), "1.1.0");
+});
+
+test("a conflicting release tag or rejected atomic push leaves the remote branch unchanged", t => {
+  const { git, commit, remote, push } = releaseFixture(t);
+  commit("feat: First", "1.0.0");
+  const first = git("rev-parse", "HEAD");
+  git("push", "origin", "Dev");
+  commit("fix: Second");
+  remote("config", "receive.advertiseAtomic", "false");
+  assert.throws(push, /atomic/);
+  assert.equal(remote("rev-parse", "Dev"), first);
+  assert.equal(remote("tag"), "");
+  assert.equal(git("tag"), "");
+  remote("config", "receive.advertiseAtomic", "true");
+  remote("tag", "v1.0.0-beta.2", first);
+  assert.throws(push, /v1\.0\.0-beta\.2/);
+  assert.equal(remote("rev-parse", "Dev"), first);
+  assert.equal(remote("rev-parse", "v1.0.0-beta.2"), first);
+});
 
 test("each first-parent commit gets its Beta, including merged changes and skipped notes", t => {
   const { root, git, commit } = fixture(t);

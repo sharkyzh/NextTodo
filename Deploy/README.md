@@ -8,7 +8,7 @@ Linux x64 的 systemd + Nginx 和 Docker Compose 部署步骤见 Linux 包根目
 
 - `master` 使用基础版本。仅 `Dev` 自动追加 `-beta.N`。从最近一次修改 `version.json` 的提交开始计为 1，沿第一父提交链每次提交加 1，合并视作一次。请只在调整基础版本时改动该文件，未提交的版本调整会预览为 `beta.1`。Beta 构建需要完整历史，正式发布请在对应分支上构建，避免分离 HEAD。
 - `node Deploy/version.cjs` 可预览当前版本。前端「设置 → 关于 NextTodo」显示静态页面的构建版本，`/api/health` 的 `version`、后台诊断和系统更新显示运行中的后端版本。单独发布一个组件后两者可能不同。
-- 在线更新只检测已发布的安装包。正式版需要改变基础版本号，Beta 版随推送发布。同一提交在不同通道产生不同版本时也可安装。程序集的产品版本包含完整 Git 提交号，用于校验构建来源。
+- 在线更新只检测已发布的安装包。正式版需要改变基础版本号，Beta 版由发布推送脚本自动打标签。同一提交在不同通道产生不同版本时也可安装。程序集的产品版本包含完整 Git 提交号，用于校验构建来源。
 
 ## 更新日志
 
@@ -29,36 +29,38 @@ Changelog:
 - 支持验证通知账号
 ```
 
-运行 `node --test Deploy/changelog.test.cjs` 可在临时 Git 仓库中验证生成和钩子行为。
+运行 `node --test Deploy/changelog.test.cjs` 可在临时 Git 仓库中验证更新日志、钩子、发布推送和标签校验。
 
 ## GitHub Actions 自动发布
 
-Gitea 继续作为开发仓库。分支推送同步至 [sharkyzh/NextTodo](https://github.com/sharkyzh/NextTodo) 后，由 `.github/workflows/release.yml` 在 GitHub 执行。无需在服务器保存 GitHub Token。
+发布前完成检查并提交代码，确认当前分支为 `Dev` 或 `master`、`origin` 指向 Gitea。在仓库根目录执行以下命令，替代本次发布的普通 `git push`。
+
+```sh
+node Deploy/push-release.cjs
+```
+
+脚本仅使用已提交的版本和当前分支末尾提交，通过一次 `git push --atomic` 将分支和本次轻量标签一起推送到 Gitea。成功后在本地保留同名标签。Gitea 将分支和标签镜像到 [sharkyzh/NextTodo](https://github.com/sharkyzh/NextTodo)，GitHub Actions 仅在新建版本标签时打包，无需在 GitHub 配置 Gitea 写入密钥。
 
 | 推送 | 结果 |
 | --- | --- |
 | `master` 的 `version.json` 中版本值改变 | 发布正式版 `vX.Y.Z`，标记为 Latest |
-| `master` 版本值不变 | 跳过发布，包括只改 JSON 排版和首次同步工作流 |
-| `Dev` 每次推送 | 为推送末尾的提交发布 `vX.Y.Z-beta.N`，标记为 Pre-release |
+| `master` 版本值不变 | 只推送分支，包括只改 JSON 排版和首次同步工作流 |
+| `Dev` 有新提交 | 为推送末尾的提交发布 `vX.Y.Z-beta.N`，标记为 Pre-release |
+| 远程分支已是当前提交 | 不重复推送，不补打历史标签 |
+| 普通 `git push` 只推送分支 | 不创建版本标签，不触发新工作流 |
 
-1. 确保 GitHub 仓库允许 Actions、工作流可获得 `contents: write` 发布权限，Gitea 镜像凭据能同步 `.github/workflows`。建议只镜像分支，避免强制镜像删除 GitHub 创建的发布标签。保护两个发布分支，尤其是工作流文件。
+1. 确保 GitHub 仓库允许 Actions、发布任务可获得 `contents: write` 权限，Gitea 推送镜像同时同步分支、标签和 `.github/workflows`。保护两个发布分支和版本标签，尤其是工作流文件。
 2. Windows 构建任务以只读权限检出完整历史，执行类型检查、前后端测试和离线升级测试，再运行 `Deploy/package-release.ps1`。任一检查失败都不会进入发布任务。前端测试进程使用纽约时区以覆盖夏令时跳变。
-3. Ubuntu 任务校验两个包的 SHA256，用临时数据启动 Linux 包中的 Docker Compose，检查 API 版本和前端路由。通过后独立发布任务使用 GitHub 自带的 `GITHUB_TOKEN` 创建标签和 [Release](https://github.com/sharkyzh/NextTodo/releases)，上传两个完整 ZIP、各自的 `.sha256` 和清单。Windows 更新器继续读取 `manifest.json`，Linux 使用 `manifest-linux-x64.json`。禁止复用已有标签。发布前请确认包内不含服务器配置、真实数据和密钥。公开仓库发布的附件对所有人可见。
+3. Ubuntu 任务校验两个包的 SHA256，用临时数据启动 Linux 包中的 Docker Compose，检查 API 版本和前端路由。通过后独立发布任务使用 GitHub 自带的 `GITHUB_TOKEN` 核对标签并创建 [Release](https://github.com/sharkyzh/NextTodo/releases)，上传两个完整 ZIP、各自的 `.sha256` 和清单。Windows 更新器继续读取 `manifest.json`，Linux 使用 `manifest-linux-x64.json`。发布前请确认包内不含服务器配置、真实数据和密钥。公开仓库发布的附件对所有人可见。
 4. 在 [Actions](https://github.com/sharkyzh/NextTodo/actions/workflows/release.yml) 查看结果。首次正式发布时把基础版本提升至未发布的新版本并同步到 `master`。没有正式版时，正式通道会提示暂无发布包，不会自动改用 Beta。
 
-### 同步正式版标签到 Gitea
+### 标签校验与重试
 
-GitHub Release 使用本次构建生成的 Markdown 说明，超长内容会提示查看软件内的完整日志。GitHub 正式发布成功后，独立任务 `sync-stable-tag` 会将同一提交的 `vX.Y.Z` 标签推送到 Gitea。Beta 标签仅保留在 GitHub。请让镜像只同步分支，避免覆盖两端标签。
+Gitea 全量推送镜像会删除仅存在于 GitHub 的标签。新流程由 Gitea 保存标签，GitHub 校验标签、提交、分支归属和版本号，发布前再次校验标签指向。首次切换时，发布提交必须包含新版工作流和脚本，`master` 也需要合入这些改动后才能使用新流程。
 
-在 GitHub 仓库的 Settings → Secrets and variables → Actions 中配置以下三个仓库密钥。运行器须能直接通过 HTTPS 访问 Gitea。
-
-| 密钥 | 内容 |
-| --- | --- |
-| `GITEA_REPO_URL` | 目标仓库的 HTTPS 克隆地址，以 `.git` 结尾，不含用户名或凭据 |
-| `GITEA_USERNAME` | 有权创建正式版标签的专用账号 |
-| `GITEA_TOKEN` | 该账号具备目标仓库写权限的访问令牌，尽量限制授权范围 |
-
-全部未配置时会警告并跳过。配置不完整、网络失败或同名标签指向其他提交时，同步任务会失败，已完成的 GitHub 发布保留。修复后仅重跑失败任务。同一标签已指向同一提交时可安全重试，不会强制推送。
+- 分支不能快进、同名标签指向其他对象或服务器不支持原子推送时停止。先检查远端分支和标签，无需强制推送。
+- 构建失败后标签仍保留。临时故障可在 Actions 中重跑原任务。需要修改代码时，提交修复后使用新版本标签，正式版还须调整基础版本号。
+- 已有同名 Release 或草稿时不会覆盖。历史丢失的标签和草稿需单独核对原始提交与附件后恢复。
 
 ## 构建 ZIP
 

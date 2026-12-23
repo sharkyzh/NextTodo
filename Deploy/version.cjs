@@ -3,6 +3,14 @@ const { execFileSync } = require("node:child_process");
 const { existsSync, readFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 
+function githubChannel() {
+  const { GITHUB_REF_TYPE: type, GITHUB_REF_NAME: ref } = process.env;
+  if (type !== "tag") return ref;
+  if (/^v\d+\.\d+\.\d+-beta\.[1-9]\d*$/.test(ref)) return "Dev";
+  if (/^v\d+\.\d+\.\d+$/.test(ref)) return "master";
+  throw new Error("Expected a NextTodo release tag.");
+}
+
 function releaseVersion(root, branch, commit) {
   const git = (...args) => execFileSync("git", ["-C", root, ...args], {
     encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -19,8 +27,8 @@ function releaseVersion(root, branch, commit) {
   }
 
   // Actions checks out the exact push SHA, so HEAD can be detached.
-  if (!branch && process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_REF_TYPE === "branch") {
-    branch = process.env.GITHUB_REF_NAME;
+  if (!branch && process.env.GITHUB_ACTIONS === "true") {
+    branch = githubChannel();
   }
   if (!branch && existsSync(join(root, ".git"))) branch = git("branch", "--show-current");
   if (branch !== "Dev") return version;
@@ -48,4 +56,4 @@ if (require.main === module) {
   console.log(releaseVersion(repo || resolve(__dirname, ".."), branch, commit));
 }
 
-module.exports = { releaseVersion };
+module.exports = { githubChannel, releaseVersion };
