@@ -85,6 +85,7 @@ import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 import { QuickAddBar } from "@/components/tasks/QuickAddBar";
 
 interface KanbanBoardViewProps {
+  automaticSort?: boolean;
   groupTarget?: HTMLDivElement | null;
   tasks: TaskDto[];
   projectsById: Map<string, ProjectDto>;
@@ -460,6 +461,7 @@ function SortableKanbanCard({
 }
 
 function KanbanColumn({
+  automaticSort,
   column,
   columns,
   tasks,
@@ -483,6 +485,7 @@ function KanbanColumn({
   archivingCompleted,
   onCreateTask,
 }: {
+  automaticSort: boolean;
   column: BoardColumn;
   columns: BoardColumn[];
   tasks: TaskDto[];
@@ -596,7 +599,7 @@ function KanbanColumn({
         </div>
       )}
 
-      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+      <SortableContext items={ids} strategy={automaticSort ? () => null : verticalListSortingStrategy}>
         <div className="flex-1 space-y-2">
           {tasks.map((task) => (
             <SortableKanbanCard
@@ -663,6 +666,7 @@ export function KanbanBoardView({
   onCreateTask,
   onPatchTask,
   onReorderTasks,
+  automaticSort = false,
 }: KanbanBoardViewProps) {
   const { locale, t } = useI18n();
   const [groupBy, setGroupBy] = useState<GroupBy>("status");
@@ -808,7 +812,7 @@ export function KanbanBoardView({
     const target = columns.find(col => targetTask
       ? groupKey(targetTask, groupBy) === col.value : toColumnId(col.value) === overId);
     if (!target) return;
-    if (!target.patch.status) {
+    if (automaticSort || !target.patch.status) {
       if (groupKey(movedTask, groupBy) !== target.value) void onPatchTask?.(activeId, target.patch);
       return;
     }
@@ -1008,6 +1012,7 @@ export function KanbanBoardView({
         {columns.map((col) => (
           <KanbanColumn
             key={col.value}
+            automaticSort={automaticSort}
             column={col}
             columns={columns}
             tasks={groups.get(col.value) ?? []}
@@ -1039,7 +1044,7 @@ export function KanbanBoardView({
             archivingCompleted={archivingCompleted}
             onMoveTask={(task, target) => {
               const status = target.patch.status;
-              if (status) moveToColumn(task, status, grouped[status].length);
+              if (status && !automaticSort) moveToColumn(task, status, grouped[status].length);
               else void onPatchTask?.(task.id, target.patch);
             }}
             onCreateTask={onCreateTask}

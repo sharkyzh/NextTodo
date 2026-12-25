@@ -80,6 +80,7 @@ import { cn } from "@/lib/utils";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 
 interface TaskListViewProps {
+  automaticSort?: boolean;
   tasks: TaskDto[];
   projectsById: Map<string, ProjectDto>;
   navigation: NavigationSelection;
@@ -586,6 +587,7 @@ export function TaskListView({
   onChangeTaskStatus,
   onArchiveTask,
   onReorderTasks,
+  automaticSort = false,
   onResetFilters,
   onAddTask,
 }: TaskListViewProps) {
@@ -734,6 +736,7 @@ export function TaskListView({
 
   const handleDragEnd = (event: DragEndEvent) => {
     clearDrag();
+    if (automaticSort) return;
     const { active, over } = event;
     if (!over) return;
 
@@ -848,6 +851,7 @@ export function TaskListView({
   }
 
   const showGroupHeaders = statusGroups.filter((group) => group.items.length > 0).length > 1;
+  const Row = automaticSort ? TaskRowView : SortableTaskRow;
   const activeTask = activeId ? tasksById.get(activeId) : undefined;
 
   return (
@@ -882,7 +886,7 @@ export function TaskListView({
             >
               <div className={isCompact ? "space-y-1" : "space-y-1.5"}>
                 {items.map((task) => (
-                  <SortableTaskRow
+                  <Row
                     key={task.id}
                     task={task}
                     project={task.projectId ? projectsById.get(task.projectId) : undefined}

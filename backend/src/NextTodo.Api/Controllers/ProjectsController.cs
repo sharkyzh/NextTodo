@@ -24,6 +24,11 @@ public sealed class ProjectsController(ProjectUseCases useCases) : ControllerBas
         CancellationToken cancellationToken)
         => StatusCode(StatusCodes.Status201Created, await useCases.CreateAsync(CurrentUser.RequireId(User), wid, request, cancellationToken));
 
+    [HttpPost("reorder")]
+    public async Task<ActionResult<ListResponse<ProjectDto>>> Reorder(
+        Guid wid, [FromBody] ReorderProjectsRequest request, CancellationToken cancellationToken)
+        => Ok(await useCases.ReorderAsync(CurrentUser.RequireId(User), wid, request, cancellationToken));
+
     [HttpPatch("{pid:guid}")]
     public async Task<ActionResult<ProjectDto>> Update(
         Guid wid,

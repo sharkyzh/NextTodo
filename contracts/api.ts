@@ -460,6 +460,10 @@ export interface CreateProjectRequest {
   description?: string | null;
 }
 
+export interface ReorderProjectsRequest {
+  orderedProjectIds: string[];
+}
+
 export interface UpdateProjectRequest {
   name?: string;
   color?: string;
@@ -569,6 +573,12 @@ export interface TaskDto extends TaskSchedule {
   updatedAt: string;
   tags: TagDto[];
   subtasks: SubtaskDto[];
+}
+
+export type TaskSortField = "priority" | "dueAt" | "createdAt" | "updatedAt" | "title";
+export interface TaskSortRule {
+  field: TaskSortField;
+  direction: "asc" | "desc";
 }
 
 export interface TaskQueryParams {

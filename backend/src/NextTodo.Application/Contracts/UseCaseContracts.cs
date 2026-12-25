@@ -148,6 +148,8 @@ public sealed class CreateProjectRequest
     public string? Description { get; set; }
 }
 
+public sealed record ReorderProjectsRequest(Guid[] OrderedProjectIds);
+
 public sealed class UpdateProjectRequest
 {
     public Optional<string?> Name { get; set; }

@@ -1,3 +1,5 @@
+import type { TaskSortRule } from "@contracts/api";
+import { validSort } from "./taskSort";
 import type { NavigationSelection } from "@/components/sidebar/Sidebar";
 import type { TaskFilters } from "@/components/tasks/WorkspaceHeader";
 import { validRules } from "./taskRules";
@@ -18,6 +20,7 @@ export interface SavedTaskView {
   name: string;
   scope: SavedTaskViewScope;
   filters: TaskFilters;
+  sort?: TaskSortRule[];
   presentation: SavedTaskViewPresentation;
   includeCompleted: boolean;
 }
@@ -37,7 +40,7 @@ export function isSavedTaskView(value: unknown): value is SavedTaskView {
     : scope?.kind === "view" && ["inbox", "today", "upcoming", "all"].includes(scope.view);
   return typeof view.id === "string" && view.id.length > 0 && view.id !== MY_TASKS_VIEW_ID &&
     typeof view.name === "string" && view.name.trim().length > 0 && view.name.length <= SAVED_VIEW_NAME_LIMIT &&
-    validScope &&
+    validScope && (view.sort === undefined || validSort(view.sort)) &&
     (view.presentation === "list" || view.presentation === "calendar") &&
     typeof view.includeCompleted === "boolean" && Boolean(filters &&
       (filters.advanced === undefined || validRules(filters.advanced)) &&

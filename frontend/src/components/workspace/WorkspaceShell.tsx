@@ -28,6 +28,7 @@ import type {
   TaskDetailsPlacement,
   TaskDetailsWidth,
   TaskDto,
+  TaskSortRule,
   TaskQueryParams,
   ThemeMode,
   ThemePalette,
@@ -53,6 +54,9 @@ import {
 } from "@/components/tasks/WorkDashboard";
 import { fromDateInputEndOfDay, toDateInputValue } from "@/lib/dates";
 import { formatNotificationContent, useI18n } from "@/lib/i18n";
+import { sortTasks } from "@/lib/taskSort";
+import { useTaskSorts } from "@/lib/useTaskSorts";
+import { TaskSortMenu } from "@/components/tasks/TaskSortMenu";
 import {
   isFocusableLiveElement,
   queryLiveSidebarTrigger,
@@ -457,15 +461,18 @@ export function WorkspaceShell({
   const [trashRefreshSeq, setTrashRefreshSeq] = useState(0);
   const [synced, setSynced] = useState<{ key: string; views: SavedTaskView[] }>();
   const viewsPath = `/workspaces/${workspaceId}/library/views`;
+  const { sorts, changeSort, receiveSorts } = useTaskSorts(user.id, workspaceId);
+  const [savedSort, setSavedSort] = useState<TaskSortRule[]>([]);
   const localViews = savedViewState.key === savedViewsKey ? savedViewState.views : [];
   const remoteViews = synced?.key === savedViewsKey ? synced.views : [];
   const savedViews = [...localViews, ...remoteViews];
   useEffect(() => {
     const controller = new AbortController();
-    apiRequest<{items: (Pick<SavedTaskView, "id" | "ownerId" | "name" | "shared"> & { data: SavedTaskView })[]}>(
+    apiRequest<{taskSorts?: Record<string, TaskSortRule[]>; items: (Pick<SavedTaskView, "id" | "ownerId" | "name" | "shared"> & { data: SavedTaskView })[]}>(
       viewsPath, { signal: controller.signal },
-    ).then(({ items }) => {
+    ).then(({ items, taskSorts }) => {
       if (controller.signal.aborted) return;
+      receiveSorts(taskSorts);
       const views = items.map(({ data, id, ownerId, name, shared }) =>
         ({ ...data, id, ownerId, name, shared })).filter(isSavedTaskView);
       setSynced({ key: savedViewsKey, views });
@@ -475,12 +482,15 @@ export function WorkspaceShell({
       }
     });
     return () => controller.abort();
-  }, [viewsPath, savedViewsKey, pushToast]);
+  }, [viewsPath, savedViewsKey, pushToast, receiveSorts]);
   const isMyTasks = savedViewState.key === savedViewsKey && personalViewId === MY_TASKS_VIEW_ID;
   const selectedSavedView = savedViews.find((view) => view.id === personalViewId);
   const editableView = selectedSavedView?.ownerId && selectedSavedView.ownerId !== user.id ? undefined : selectedSavedView;
   const isPersonalView = isMyTasks || Boolean(selectedSavedView);
   const navigation = isMyTasks ? ALL_TASKS_SCOPE : selectedSavedView?.scope ?? workspaceNavigation;
+  const sortScope = isMyTasks ? MY_TASKS_VIEW_ID : navigation.kind === "project" ? navigation.projectId
+    : navigation.kind === "view" ? navigation.view : "";
+  const taskSort = selectedSavedView ? savedSort : sorts[sortScope] ?? [];
 
   useEffect(() => {
     if (savedViewState.key === savedViewsKey) return;
@@ -557,6 +567,8 @@ export function WorkspaceShell({
   // Core workspace entities
   const [summary, setSummary] = useState<WorkspaceSummaryCountsDto | null>(null);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const [pendingProjectOrder, setPendingProjectOrder] = useState<string[] | null>(null);
+  const projectOrderVersion = useRef(0);
   const [tags, setTags] = useState<TagDto[]>([]);
   const [members, setMembers] = useState<WorkspaceMemberDto[]>([]);
   const [tasks, setTasks] = useState<TaskDto[]>([]);
@@ -2022,6 +2034,7 @@ export function WorkspaceShell({
     setBoardAddRequested(false);
     setCalendarComposerDay(null);
     setPersonalFilters(saved?.filters ?? { ...EMPTY_TASK_FILTERS, assigneeId: "me" });
+    setSavedSort(saved?.sort ?? []);
     setPersonalPresentation(saved?.presentation ?? "list");
     setPersonalViewId(id);
     setCalendarDate(new Date());
@@ -2057,6 +2070,7 @@ export function WorkspaceShell({
       scope: navigation.kind === "view" || navigation.kind === "project" ? navigation : ALL_TASKS_SCOPE,
       filters: effectiveDisplayMode === "board" && !isCalendarView ? { ...filters, status: "" } : filters,
       presentation: isCalendarView ? "calendar" : "list",
+      sort: taskSort,
       includeCompleted,
     };
     let error = null;
@@ -2069,6 +2083,7 @@ export function WorkspaceShell({
       const result = await apiRequest<{ id: string }>(path, {
         method: "POST", body: { name, shared: storage === "team", view: {
           scope: saved.scope, filters: saved.filters, presentation: saved.presentation, includeCompleted: saved.includeCompleted,
+          sort: saved.sort,
         } },
       });
       saved.id = result.id;
@@ -2081,6 +2096,7 @@ export function WorkspaceShell({
     }
     if (!error) {
       setPersonalFilters(saved.filters);
+      setSavedSort(saved.sort ?? []);
       setPersonalPresentation(saved.presentation);
       setPersonalViewId(saved.id);
       setSavedViewDialogOpen(false);
@@ -2313,6 +2329,8 @@ export function WorkspaceShell({
   useEffect(() => {
     if (prevWorkspaceIdRef.current === workspaceId) return;
     prevWorkspaceIdRef.current = workspaceId;
+    projectOrderVersion.current++;
+    setPendingProjectOrder(null);
     tasksAbortRef.current?.abort();
     metadataAbortRef.current?.abort();
     countsAbortRef.current?.abort();
@@ -2376,6 +2394,7 @@ export function WorkspaceShell({
     const controller = new AbortController();
     metadataAbortRef.current = controller;
     const reqId = ++metadataReqIdRef.current;
+    const orderVersion = projectOrderVersion.current;
     countsReqIdRef.current++;
 
     try {
@@ -2393,7 +2412,7 @@ export function WorkspaceShell({
         return;
       }
       setSummary(summaryRes);
-      setProjects(projectsRes.items);
+      if (orderVersion === projectOrderVersion.current) setProjects(projectsRes.items);
       setTags(tagsRes.items);
       setMembers(
         reconcileMembersWithCurrentUser(membersRes.items, userRef.current),
@@ -2421,6 +2440,7 @@ export function WorkspaceShell({
     const controller = new AbortController();
     countsAbortRef.current = controller;
     const reqId = ++countsReqIdRef.current;
+    const orderVersion = projectOrderVersion.current;
 
     try {
       const [summaryRes, projectsRes] = await Promise.all([
@@ -2435,7 +2455,7 @@ export function WorkspaceShell({
         return;
       }
       setSummary(summaryRes);
-      setProjects(projectsRes.items);
+      if (orderVersion === projectOrderVersion.current) setProjects(projectsRes.items);
       setUnreadCount(summaryRes.unreadNotificationCount);
     } catch {
       // silent background refresh failure
@@ -2505,9 +2525,11 @@ export function WorkspaceShell({
     </div>
   );
   const displayedView = holdResults && loadedView ? loadedView : taskView;
-  const visibleTasks = loadedTaskQuery === displayedView.query
+  const filteredTasks = loadedTaskQuery === displayedView.query
     ? filterTasks(tasks, displayedView.filters.advanced, user.id)
     : [];
+  const visibleTasks = useMemo(() => isCalendarView ? filteredTasks : sortTasks(filteredTasks, taskSort, locale),
+    [filteredTasks, isCalendarView, taskSort, locale]);
   const resultsRef = useRef<HTMLDivElement>(null);
   const resultsProps = {
     ref: resultsRef,
@@ -4917,6 +4939,36 @@ export function WorkspaceShell({
   );
 
   // Project & Tag sidebar mutations (Admin only)
+  const sidebarProjects = useMemo(() => {
+    if (!pendingProjectOrder) return projects;
+    const order = new Map(pendingProjectOrder.map((id, index) => [id, index]));
+    return [...projects].sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size));
+  }, [pendingProjectOrder, projects]);
+
+  async function reorderProjects(orderedProjectIds: string[]) {
+    if (pendingProjectOrder || activeWorkspace.role !== "admin") return;
+    const version = ++projectOrderVersion.current;
+    const current = () => isMountedRef.current && userRef.current.id === user.id &&
+      prevWorkspaceIdRef.current === workspaceId && version === projectOrderVersion.current;
+    setPendingProjectOrder(orderedProjectIds);
+    try {
+      const { items } = await api.projects.reorder(workspaceId, { orderedProjectIds });
+      if (!current()) return;
+      // Only merge order, preserving later edits, archiving and task counts.
+      const order = new Map(items.map(p => [p.id, p.sortOrder]));
+      setProjects(prev => prev.map(p => ({ ...p, sortOrder: order.get(p.id) ?? p.sortOrder }))
+        .sort((a, b) => a.sortOrder - b.sortOrder));
+    } catch (err) {
+      if (current()) pushToast({ title: tRef.current("sidebar.sortError"), description: getErrorMessage(err), tone: "error" });
+    } finally {
+      if (current()) {
+        projectOrderVersion.current++;
+        setPendingProjectOrder(null);
+        void refreshCountsAndProjects();
+      }
+    }
+  }
+
   const handleToggleArchiveProject = useCallback(
     async (project: ProjectDto) => {
       try {
@@ -5453,7 +5505,9 @@ export function WorkspaceShell({
         workspaces={workspaces}
         activeWorkspace={activeWorkspace}
         summary={summary}
-        projects={projects}
+        projects={sidebarProjects}
+        onReorderProjects={reorderProjects}
+        reorderingProjects={pendingProjectOrder !== null}
         tags={tags}
         navigation={navigation}
         savedViews={savedViews}
@@ -5576,6 +5630,16 @@ export function WorkspaceShell({
                 onSelect={handleSelectListSourceTask}
                 templateTarget={templateTarget}
               >
+                {!isCalendarView && sortScope && <TaskSortMenu
+                  key={personalViewId ?? sortScope}
+                  savedView={Boolean(selectedSavedView)}
+                  chronological={isDoneView || (navigation.kind === "view" && navigation.view === "upcoming")}
+                  rules={taskSort}
+                  onApply={rules => {
+                    if (selectedSavedView) setSavedSort(rules);
+                    else changeSort(sortScope, rules, () => pushToast({ title: tRef.current("sort.syncError"), tone: "error" }));
+                  }}
+                />}
                 {controls}
               </WorkspaceTools>
             )}
@@ -5704,6 +5768,7 @@ export function WorkspaceShell({
 
                 <div {...resultsProps}>
                   <TaskListView
+                    automaticSort={taskSort.length > 0}
                     onAddTask={focusNewTask}
                     tasks={visibleTasks}
                     projectsById={projectsById}
@@ -5751,6 +5816,7 @@ export function WorkspaceShell({
                 )}
                 <div {...resultsProps}>
                   <KanbanBoardView
+                    automaticSort={taskSort.length > 0}
                     groupTarget={boardGroupTarget}
                     tasks={visibleTasks}
                     onPatchTask={handlePatchTask}

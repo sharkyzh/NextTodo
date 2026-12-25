@@ -1,3 +1,5 @@
+import { arrayMove } from "@dnd-kit/sortable";
+import { ProjectOrder, ProjectRow } from "./ProjectOrder";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { AppSidebar, SidebarIcon, SidebarRail, SidebarToggle, sidebarItemClass as PINNED_VIEW_CLASS, sidebarStyles } from "@/components/AppShell";
 import type { CollapseMode } from "@/lib/useDesktopSidebar";
@@ -13,6 +15,10 @@ import { useSiteAccess } from "@/components/admin/SiteAccess";
 import { isUnmodifiedPrimaryClick } from "@/components/admin/adminRoutes";
 import {
   Archive,
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  ArrowUpToLine,
   Bell,
   Bookmark,
   Calendar,
@@ -106,6 +112,8 @@ interface SidebarProps {
   onOpenTeam: (destination: TeamDestination) => void;
   onCreateProject: () => void;
   onEditProject: (project: ProjectDto) => void;
+  onReorderProjects?: (ids: string[]) => void;
+  reorderingProjects?: boolean;
   onToggleArchiveProject: (project: ProjectDto) => void;
   onDeleteProject: (project: ProjectDto) => void;
   onCreateTag: () => void;
@@ -189,6 +197,8 @@ export function Sidebar({
   onOpenTeam,
   onCreateProject,
   onEditProject,
+  onReorderProjects,
+  reorderingProjects,
   onToggleArchiveProject,
   onDeleteProject,
   onCreateTag,
@@ -220,6 +230,11 @@ export function Sidebar({
   const isAdmin = activeWorkspace.role === "admin";
   const activeProjects = projects.filter((p) => !p.isArchived);
   const archivedProjects = projects.filter((p) => p.isArchived);
+  const sortable = isAdmin && !!onReorderProjects && activeProjects.length > 1;
+  function moveProject(from: number, to: number) {
+    if (!sortable || reorderingProjects || from < 0 || to < 0 || from === to || to >= activeProjects.length) return;
+    onReorderProjects?.(arrayMove(activeProjects, from, to).map(project => project.id));
+  }
 
   const getCountForView = (view: SmartView): number | null => {
     if (!summary) return null;
@@ -776,17 +791,15 @@ export function Sidebar({
             </p>
           ) : (
             <div className="space-y-0.5">
-              {activeProjects.map((project) => {
+              <ProjectOrder projects={activeProjects} onMove={moveProject}>
+              {activeProjects.map((project, index) => {
                 const isSelected =
                   !settingsPageOpen &&
                   !activePersonalViewId && navigation.kind === "project" &&
                   navigation.projectId === project.id;
 
                 return (
-                  <div
-                    key={project.id}
-                    className="group relative flex items-center"
-                  >
+                  <ProjectRow key={project.id} project={project} sortable={sortable} busy={reorderingProjects}>
                     <button
                       type="button"
                       data-sidebar-nav-item="project"
@@ -863,6 +876,22 @@ export function Sidebar({
                             <Pencil className="h-3 w-3" />
                             {t("common.edit")}
                           </DropdownMenuItem>
+                          {sortable && <>
+                            <DropdownMenuSeparator />
+                            {([
+                              ["sidebar.toTop", ArrowUpToLine, 0],
+                              ["sidebar.moveUp", ArrowUp, index - 1],
+                              ["sidebar.moveDown", ArrowDown, index + 1],
+                              ["sidebar.toBottom", ArrowDownToLine, activeProjects.length - 1],
+                            ] as const).map(([key, Icon, to]) => (
+                              <DropdownMenuItem key={key}
+                                disabled={reorderingProjects || index === to || to < 0 || to >= activeProjects.length}
+                                onSelect={() => moveProject(index, to)}>
+                                <Icon className="size-3" />{t(key)}
+                              </DropdownMenuItem>
+                            ))}
+                            <DropdownMenuSeparator />
+                          </>}
                           <DropdownMenuItem
                             onSelect={() => onToggleArchiveProject(project)}
                           >
@@ -880,9 +909,10 @@ export function Sidebar({
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
-                  </div>
+                  </ProjectRow>
                 );
               })}
+              </ProjectOrder>
             </div>
           )}
 

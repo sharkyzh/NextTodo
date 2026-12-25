@@ -23,7 +23,7 @@ internal sealed class LibraryEntry
     public LibraryItem ToItem() => new(Id, OwnerId, Name, Shared, JsonSerializer.Deserialize<JsonElement>(Data));
 }
 
-public sealed class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessService access, ITaskStore tasks)
+public sealed class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessService access, ITaskStore tasks, IUnitOfWork unit)
 {
     internal const string SchemaSql = """
         CREATE TABLE IF NOT EXISTS LibraryEntries (
@@ -66,6 +66,61 @@ public sealed class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessServic
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) &&
         value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    private static void ValidateSort(JsonElement sort)
+    {
+        if (sort.ValueKind != JsonValueKind.Array || sort.GetArrayLength() > 5) throw Invalid();
+        var seen = new HashSet<string>();
+        foreach (var rule in sort.EnumerateArray())
+        {
+            var field = Field(rule, "field");
+            if (field is not ("priority" or "dueAt" or "createdAt" or "updatedAt" or "title") ||
+                !seen.Add(field) || Field(rule, "direction") is not ("asc" or "desc") ||
+                rule.EnumerateObject().Count() != 2)
+                throw Invalid();
+        }
+    }
+
+    private IQueryable<LibraryEntry> Sorts(Guid user, Guid wid) =>
+        db.Set<LibraryEntry>().Where(x => x.WorkspaceId == wid && x.OwnerId == user && x.Kind == "task-sort");
+
+    public async Task<Dictionary<string, JsonElement>> ReadSortsAsync(Guid user, Guid wid, CancellationToken ct)
+    {
+        await access.RequireMembershipAsync(wid, user, ct);
+        var entries = await Sorts(user, wid).AsNoTracking().ToListAsync(ct);
+        return entries.ToDictionary(x => x.Name, x => x.ToItem().Data);
+    }
+
+    public async Task SaveSortAsync(Guid user, Guid wid, string kind, string scope, JsonElement sort, CancellationToken ct)
+    {
+        if (kind != "views") throw Missing();
+        await using var tx = await unit.BeginWriteAsync(ct);
+        await access.RequireMembershipAsync(wid, user, ct);
+        ValidateSort(sort);
+        if (scope is not ("all" or "today" or "inbox" or "upcoming" or "completed" or "archived" or "my-tasks"))
+        {
+            if (!Guid.TryParseExact(scope, "D", out var projectId)) throw Invalid();
+            await access.ValidateProjectInWorkspaceAsync(wid, projectId, ct);
+            scope = projectId.ToString();
+        }
+
+        var entry = await Sorts(user, wid).SingleOrDefaultAsync(x => x.Name == scope, ct);
+        if (sort.GetArrayLength() == 0)
+        {
+            if (entry != null) db.Remove(entry);
+        }
+        else
+        {
+            var data = JsonSerializer.Serialize(sort);
+            if (entry != null) entry.Data = data;
+            else db.Add(new LibraryEntry
+            {
+                Id = Guid.NewGuid(), WorkspaceId = wid, OwnerId = user, Kind = "task-sort", Name = scope, Data = data
+            });
+        }
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
     private static string ViewData(JsonElement? input)
     {
         if (input is not { ValueKind: JsonValueKind.Object } view ||
@@ -80,6 +135,7 @@ public sealed class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessServic
             (Field(filters, "assigneeId") is not ("" or "me" or "unassigned") && !Guid.TryParse(Field(filters, "assigneeId"), out _)) ||
             (Field(filters, "tagId") != "" && !Guid.TryParse(Field(filters, "tagId"), out _)))
             throw Invalid();
+        if (view.TryGetProperty("sort", out var sort)) ValidateSort(sort);
         var json = view.GetRawText();
         if (json.Length > 8192) throw Invalid();
         return json;

@@ -24,6 +24,34 @@ public sealed class ProjectUseCases(
         return new ListResponse<ProjectDto>(items);
     }
 
+    public async Task<ListResponse<ProjectDto>> ReorderAsync(
+        Guid userId, Guid wid, ReorderProjectsRequest request, CancellationToken cancellationToken)
+    {
+        await using var tx = await unitOfWork.BeginWriteAsync(cancellationToken);
+        await access.RequireAdminAsync(wid, userId, cancellationToken);
+        var ids = request.OrderedProjectIds;
+        if (ids is not { Length: > 0 } || ids.Contains(Guid.Empty) || ids.Distinct().Count() != ids.Length)
+            throw UseCaseException.InvalidInput("INVALID_PROJECT_ORDER",
+                new("请提供不重复的项目列表。", "Provide a list of distinct projects."));
+
+        var active = await projects.ListActiveProjectsForUpdateAsync(wid, cancellationToken);
+        var byId = active.ToDictionary(p => p.Id);
+        if (ids.Length != active.Count || !ids.All(byId.ContainsKey))
+            throw UseCaseException.Conflict("PROJECT_LIST_CHANGED",
+                new("项目列表已变化，请刷新后重试。", "Projects have changed. Refresh and try again."));
+
+        // Keep archived slots intact so restored projects retain their place.
+        var slots = active.Select(p => p.SortOrder).Order().ToArray();
+        var distinct = slots.Distinct().Count() == slots.Length;
+        for (var i = 0; i < ids.Length; i++)
+            byId[ids[i]].SortOrder = distinct ? slots[i] : i;
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        var result = await projects.ListProjectsAsync(wid, cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return new ListResponse<ProjectDto>(result);
+    }
+
     public async Task<ProjectDto> CreateAsync(
         Guid userId,
         Guid wid,

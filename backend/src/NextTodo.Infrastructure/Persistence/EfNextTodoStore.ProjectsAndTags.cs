@@ -14,6 +14,9 @@ internal sealed partial class EfNextTodoStore
     public Task<Project?> FindProjectForUpdateAsync(Guid workspaceId, Guid projectId, CancellationToken cancellationToken)
         => _db.Projects.FirstOrDefaultAsync(project => project.WorkspaceId == workspaceId && project.Id == projectId, cancellationToken);
 
+    public Task<List<Project>> ListActiveProjectsForUpdateAsync(Guid workspaceId, CancellationToken cancellationToken)
+        => _db.Projects.Where(p => p.WorkspaceId == workspaceId && !p.IsArchived).ToListAsync(cancellationToken);
+
     public async Task<List<ProjectDto>> ListProjectsAsync(Guid wid, CancellationToken cancellationToken)
     {
         var rows = await _db.Projects
@@ -21,6 +24,7 @@ internal sealed partial class EfNextTodoStore
             .Where(p => p.WorkspaceId == wid)
             .OrderBy(p => p.SortOrder)
             .ThenBy(p => p.CreatedAt)
+            .ThenBy(p => p.Id)
             .Select(p => new
             {
                 Project = p,

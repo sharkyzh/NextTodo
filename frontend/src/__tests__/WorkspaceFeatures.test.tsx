@@ -14,6 +14,7 @@ import type {
 } from "@contracts/api";
 import { I18nProvider } from "@/lib/i18n";
 import { ThemeProvider } from "@/lib/theme";
+import { sortTasks, validSort } from "@/lib/taskSort";
 import { ToastProvider } from "@/components/ui/ToastProvider";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 import { TaskInspector } from "@/components/tasks/TaskInspector";
@@ -259,6 +260,155 @@ describe("Personal task views", () => {
       await act(async () => requests[index](okJson({ items: [{ ...ownTask, title }] })));
     };
   }
+
+  it("uses absolute due times, keeps missing dates last and preserves manual order", () => {
+    const rows = [
+      { ...ownTask, id: "a", dueAt: null },
+      { ...ownTask, id: "b", dueAt: "2027-01-01T00:30:00+08:00" },
+      { ...ownTask, id: "c", dueAt: "2026-12-31T12:00:00-05:00" },
+      { ...ownTask, id: "d", dueAt: "2026-12-31T18:00:00Z", priority: "urgent" as const },
+    ];
+    expect(sortTasks(rows, [{ field: "priority", direction: "desc" }, { field: "dueAt", direction: "asc" }], "zh-CN")
+      .map(t => t.id)).toEqual(["d", "b", "c", "a"]);
+    expect(sortTasks(rows, [{ field: "dueAt", direction: "desc" }], "en").map(t => t.id)).toEqual(["d", "c", "b", "a"]);
+    expect(sortTasks(rows, [], "en").map(t => t.id)).toEqual(["a", "b", "c", "d"]);
+    const numeric = [{ ...ownTask, title: "Task 10" }, { ...otherTask, title: "Task 2" }];
+    expect(sortTasks(numeric, [{ field: "title", direction: "asc" }], "en")[0].title).toBe("Task 2");
+    expect(validSort([{ field: "unknown", direction: "asc" }])).toBe(false);
+    expect(validSort(Array(2).fill({ field: "title", direction: "asc" }))).toBe(false);
+  });
+
+  it("loads personal ordering and restores manual order without reordering tasks", async () => {
+    const user = userEvent.setup();
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    const initial = [{ field: "title", direction: "asc" }];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/library/views") && init?.method !== "POST") {
+        return okJson({ items: shared, taskSorts: { today: initial } });
+      }
+      return fallback(input, init);
+    });
+    render(workspace());
+    await screen.findByText(ownTask.title);
+    const ids = () => [...document.querySelectorAll("[data-task-id]")].map(row => row.getAttribute("data-task-id"));
+    await waitFor(() => expect(ids()).toEqual([otherTask.id, ownTask.id]));
+    await user.click(screen.getByRole("button", { name: "排序" }));
+    const dialog = within(screen.getByRole("dialog", { name: "排序" }));
+    await user.click(dialog.getByRole("button", { name: "手动排序" }));
+    await user.click(dialog.getByRole("button", { name: "确定" }));
+    await waitFor(() => expect(ids()).toEqual([ownTask.id, otherTask.id]));
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/library/views/sort/today"),
+      expect.objectContaining({ method: "POST", body: "[]" }));
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/tasks/reorder"), expect.anything());
+  });
+
+  it("keeps a new sort over a late preference read and isolates failed writes after switching workspace", async () => {
+    const user = userEvent.setup();
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    let finishRead!: (res: Response) => void;
+    let finishWrite!: (res: Response) => void;
+    const read = new Promise<Response>(resolve => { finishRead = resolve; });
+    const write = new Promise<Response>(resolve => { finishWrite = resolve; });
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (String(input).endsWith("/w-1/library/views")) return read;
+      if (String(input).endsWith("/w-1/library/views/sort/today")) return write;
+      return fallback(input, init);
+    });
+    const app = render(workspace());
+    await screen.findByText(ownTask.title);
+    await user.click(screen.getByRole("button", { name: "排序" }));
+    const dialog = within(screen.getByRole("dialog", { name: "排序" }));
+    await user.click(dialog.getByRole("button", { name: "任务名称" }));
+    await user.click(dialog.getByRole("button", { name: "确定" }));
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/w-1/library/views/sort/today"), expect.anything());
+    await act(async () => finishRead(okJson({ items: [], taskSorts: {} })));
+    expect(screen.getByRole("button", { name: "排序" })).toHaveTextContent("1");
+    app.rerender(workspace(ADMIN_USER, otherWorkspace));
+    await act(async () => finishWrite(new Response(null, { status: 409 })));
+    expect(screen.getByRole("button", { name: "排序" })).not.toHaveTextContent("1");
+    expect(screen.queryByText("排序已应用，但未能同步到账号")).toBeNull();
+  });
+
+  it("saves the project sort in the team view and restores it for another member", async () => {
+    const user = userEvent.setup();
+    const app = render(workspace());
+    await screen.findByText(ownTask.title);
+    await user.click(screen.getByRole("button", { name: /^Product Launch 2$/ }));
+    await screen.findByText(ownTask.title);
+    await user.click(screen.getByRole("button", { name: "排序" }));
+    const dialog = within(screen.getByRole("dialog", { name: "排序" }));
+    await user.click(dialog.getByRole("button", { name: "优先级" }));
+    await user.click(dialog.getByRole("button", { name: "任务名称" }));
+    await user.click(dialog.getByRole("button", { name: "确定" }));
+    const sort = [{ field: "priority", direction: "desc" }, { field: "title", direction: "asc" }];
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/library/views/sort/p-1"),
+      expect.objectContaining({ body: JSON.stringify(sort) }));
+    await user.click(screen.getByRole("button", { name: "保存视图" }));
+    const form = within(screen.getByRole("dialog", { name: "保存视图" }));
+    await user.type(form.getByRole("textbox"), "按优先级查看");
+    await user.selectOptions(form.getByRole("combobox"), "team");
+    await user.click(form.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(shared).toMatchObject([{ shared: true, data: { sort } }]));
+    app.unmount();
+    render(workspace(MEMBER_USER, MEMBER_WORKSPACE));
+    await user.click(await screen.findByRole("button", { name: /按优先级查看/ }));
+    expect(screen.getByRole("button", { name: "排序" })).toHaveTextContent("2");
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/tasks/reorder"), expect.anything());
+  });
+
+  it("moves active projects only, and rolls back when saving fails", async () => {
+    const user = userEvent.setup();
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    const second = { ...PROJECTS[0], id: "p-2", name: "Design", sortOrder: 1 };
+    let active = [PROJECTS[0], second];
+    const archived = { ...second, id: "p-3", isArchived: true };
+    const orders: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/projects/reorder")) {
+        orders.push(JSON.parse(String(init?.body)));
+        if (orders.length > 1) return new Response(null, { status: 409 });
+        active = [second, PROJECTS[0]].map((p, sortOrder) => ({ ...p, sortOrder }));
+        return okJson({ items: [...active, archived] });
+      }
+      if (String(input).endsWith("/projects")) return okJson({ items: [...active, archived] });
+      return fallback(input, init);
+    });
+    const app = render(workspace());
+    const order = () => [...document.querySelectorAll("[data-project-options-trigger]")].map(b => b.getAttribute("data-project-options-trigger"));
+    const options = () => screen.findByRole("button", { name: "项目「Design」的操作" });
+    await user.click(await options());
+    await user.click(screen.getByRole("menuitem", { name: "移到顶部" }));
+    await waitFor(() => expect(order()).toEqual(["p-2", "p-1"]));
+    expect(orders).toEqual([{ orderedProjectIds: ["p-2", "p-1"] }]);
+    await user.click(await options());
+    await user.click(screen.getByRole("menuitem", { name: "下移" }));
+    await screen.findByText("未能保存项目顺序");
+    expect(order()).toEqual(["p-2", "p-1"]);
+    app.unmount();
+    render(workspace(MEMBER_USER, MEMBER_WORKSPACE));
+    await screen.findByText("Design");
+    expect(order()).toEqual([]);
+    expect(screen.queryByRole("button", { name: /拖拽排序项目/ })).toBeNull();
+  });
+
+  it("patches only the status when moving a sorted board card", async () => {
+    const user = userEvent.setup();
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    localStorage.setItem(`nexttodo_display_mode_${ADMIN_WORKSPACE.id}`, "board");
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/library/views")) {
+        return okJson({ items: [], taskSorts: { today: [{ field: "title", direction: "asc" }] } });
+      }
+      if (init?.method === "PATCH") return okJson({ task: { ...ownTask, status: "in_progress" } });
+      return fallback(input, init);
+    });
+    render(workspace());
+    await user.click(await screen.findByRole("button", { name: "更改「自己的待办」所在列" }));
+    await user.click(screen.getByRole("menuitem", { name: "移至进行中" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/tasks/t-rec"),
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ status: "in_progress" }) })));
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/tasks/reorder"), expect.anything());
+  });
 
   it("changes board grouping and clears one desktop filter without losing the other", async () => {
     const user = userEvent.setup();

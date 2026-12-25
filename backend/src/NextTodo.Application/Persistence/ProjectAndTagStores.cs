@@ -8,6 +8,7 @@ public interface IProjectStore
     Task<bool> ProjectExistsAsync(Guid workspaceId, Guid projectId, CancellationToken cancellationToken);
     Task<Project?> FindProjectForUpdateAsync(Guid workspaceId, Guid projectId, CancellationToken cancellationToken);
     Task<List<ProjectDto>> ListProjectsAsync(Guid workspaceId, CancellationToken cancellationToken);
+    Task<List<Project>> ListActiveProjectsForUpdateAsync(Guid workspaceId, CancellationToken cancellationToken);
     Task<int?> GetMaxProjectSortOrderAsync(Guid workspaceId, CancellationToken cancellationToken);
     Task<int> CountOpenProjectTasksAsync(Guid projectId, CancellationToken cancellationToken);
     void Add(Project project);

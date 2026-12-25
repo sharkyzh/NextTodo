@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using NextTodo.Api.Infrastructure;
@@ -12,7 +13,19 @@ public sealed class WorkspaceLibraryController(WorkspaceLibrary library) : Contr
 {
     [HttpGet]
     public async Task<IActionResult> List(Guid wid, string kind, CancellationToken ct)
-        => Ok(new { items = await library.ListAsync(CurrentUser.RequireId(User), wid, kind, ct) });
+    {
+        var user = CurrentUser.RequireId(User);
+        var items = await library.ListAsync(user, wid, kind, ct);
+        if (kind == "views") return Ok(new { items, taskSorts = await library.ReadSortsAsync(user, wid, ct) });
+        return Ok(new { items });
+    }
+
+    [HttpPost("sort/{scope}")]
+    public async Task<IActionResult> SaveSort(Guid wid, string kind, string scope, [FromBody] JsonElement sort, CancellationToken ct)
+    {
+        await library.SaveSortAsync(CurrentUser.RequireId(User), wid, kind, scope, sort, ct);
+        return NoContent();
+    }
 
     [HttpPost]
     [HttpPost("{id:guid}")]

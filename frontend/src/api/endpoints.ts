@@ -24,6 +24,7 @@ import type {
   RegenerateInviteCodeResponse,
   InvitePreviewResponse,
   RegisterRequest,
+  ReorderProjectsRequest,
   ReorderSubtasksRequest,
   ReorderTasksRequest,
   ReorderTasksResponse,
@@ -192,6 +193,11 @@ export const api = {
   },
 
   projects: {
+    reorder: (workspaceId: string, body: ReorderProjectsRequest) =>
+      apiRequest<ListResponse<ProjectDto>>(`/workspaces/${workspaceId}/projects/reorder`, {
+        method: "POST",
+        body,
+      }),
     list: (workspaceId: string, signal?: AbortSignal) =>
       apiRequest<ListResponse<ProjectDto>>(
         `/workspaces/${workspaceId}/projects`,
