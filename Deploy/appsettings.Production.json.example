@@ -1,9 +1,9 @@
 {
   "ConnectionStrings": {
-    "Default": "Data Source=D:/NextTodo/data/nexttodo.db"
+    "Default": "Data Source=C:/tools/NextTodo/data/nexttodo.db"
   },
   "Attachments": {
-    "RootPath": "D:/NextTodo/data/attachments"
+    "RootPath": "C:/tools/NextTodo/data/attachments"
   },
   "Cors": {
     "AllowedOrigins": ["https://todo.example.com"]

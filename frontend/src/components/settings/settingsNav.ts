@@ -6,6 +6,7 @@ export type SettingsSectionId =
   | "mcp"
   | "shortcuts"
   | "workspaces"
+  | "transfer"
   | "about";
 
 export const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
@@ -16,6 +17,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
   "mcp",
   "shortcuts",
   "workspaces",
+  "transfer",
   "about",
 ];
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
   AdminLogPage,
@@ -268,11 +268,16 @@ describe("site administration", () => {
     );
     await user.click(screen.getByRole("button", { name: "立即升级" }));
     const dialog = screen.getByRole("alertdialog");
-    expect(within(dialog).getByText(latest)).toBeInTheDocument();
+    expect(dialog).toHaveAccessibleName("确认升级？");
+    expect(dialog).toHaveTextContent("正式版");
     expect(dialog).toHaveTextContent("v1.0.0");
-    expect(dialog).toHaveTextContent(sha256);
+    expect(dialog).toHaveTextContent("更新了提醒功能");
+    expect(dialog).toHaveAccessibleDescription(/重启服务.*暂停写入.*升级失败.*回滚.*备份时点/s);
+    expect(dialog).not.toHaveTextContent(/SHA256|master/);
+    expect(dialog).not.toHaveTextContent(latest.slice(0, 10));
+    expect(dialog).not.toHaveTextContent(sha256);
     expect(submit).toHaveBeenCalledTimes(1);
-    await user.click(within(dialog).getByRole("button", { name: "确认" }));
+    await user.click(within(dialog).getByRole("button", { name: "立即升级" }));
     expect(submit).toHaveBeenLastCalledWith({ action: "install", channel: "master", commit: latest, sha256 });
     const toggle = screen.getByRole("switch", { name: "每天自动更新" });
     expect(toggle).not.toBeChecked();
@@ -289,6 +294,129 @@ describe("site administration", () => {
   };
   const updateStatus = { currentVersion: "1.0.0", online: true, queued: false };
   const progress = { downloadedBytes: 1048576, step: null, recovery: null, accessDenied: false };
+
+  it("previews Beta release notes and restores focus on Escape without installing", async () => {
+    const user = userEvent.setup();
+    const notes = "## 重要变更\n\n- 请先备份\n\n## 新增功能\n\n- 支持**提醒**\n\n## 工程维护\n\n- 更新构建脚本\n";
+    vi.spyOn(api.admin, "updates").mockResolvedValue({
+      ...updateStatus,
+      state: { ...updateState, phase: "available", channel: "Dev", latestVersion: "1.1.0-beta.2",
+        release: { ...updateState.release!, notes } },
+    });
+    const submit = vi.spyOn(api.admin, "submitUpdate").mockResolvedValue(undefined);
+    render(<AdminUpdates />);
+    const install = await screen.findByRole("button", { name: "立即升级" });
+    await user.click(install);
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("v1.0.0");
+    expect(dialog).toHaveTextContent("v1.1.0-beta.2");
+    expect(dialog).toHaveTextContent("Beta 版");
+    expect(dialog).not.toHaveTextContent("Dev");
+    expect(within(dialog).getByText("请先备份")).toBeVisible();
+    expect(within(dialog).getByText("提醒").tagName).toBe("STRONG");
+    const maintenance = within(dialog).getByText("更新构建脚本");
+    expect(maintenance).not.toBeVisible();
+    await user.click(within(dialog).getByText("工程维护"));
+    expect(maintenance).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(install).toHaveFocus());
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("allows cancellation when the release has no notes", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.admin, "updates").mockResolvedValue({
+      ...updateStatus, state: { ...updateState, phase: "available" },
+    });
+    const submit = vi.spyOn(api.admin, "submitUpdate").mockResolvedValue(undefined);
+    render(<AdminUpdates />);
+    await user.click(await screen.findByRole("button", { name: "立即升级" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("本版本暂无可展示的更新内容。");
+    expect(within(dialog).getByRole("button", { name: "立即升级" })).toBeEnabled();
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("requires fresh confirmation when polling replaces the package for the same version", async () => {
+    vi.useFakeTimers();
+    try {
+      const state = { ...updateState, phase: "available" as const };
+      const read = vi.spyOn(api.admin, "updates").mockResolvedValue({ ...updateStatus, state });
+      const submit = vi.spyOn(api.admin, "submitUpdate").mockResolvedValue(undefined);
+      render(<AdminUpdates />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      fireEvent.click(screen.getByRole("button", { name: "立即升级" }));
+      expect(screen.getByRole("alertdialog")).toBeVisible();
+      const sha256 = "d".repeat(64);
+      read.mockResolvedValue({
+        ...updateStatus, state: { ...state, release: { ...state.release!, sha256, notes: "重新打包" } },
+      });
+      await act(() => vi.advanceTimersByTimeAsync(15000));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(submit).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "立即升级" }));
+      const dialog = screen.getByRole("alertdialog");
+      expect(dialog).toHaveTextContent("重新打包");
+      fireEvent.click(within(dialog).getByRole("button", { name: "立即升级" }));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(submit).toHaveBeenCalledWith({ action: "install", channel: "master", commit: state.latest, sha256 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the GitHub quota and unlocks checks at the reset time without polling GitHub", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-31T15:59:58Z"));
+      const retryAt = Date.now() / 1000 + 3;
+      const submit = vi.spyOn(api.admin, "submitUpdate").mockResolvedValue(undefined);
+      vi.spyOn(api.admin, "updates").mockResolvedValue({
+        ...updateStatus,
+        state: { ...updateState, phase: "checkFailed", history: [
+          { result: "checkFailed", channel: "master", at: retryAt - 3, automatic: false, commit: null,
+            version: null, checkError: { code: "rateLimit", limit: 60, retryAt } },
+        ] },
+      });
+      render(<AdminUpdates />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      const status = screen.getByRole("status", { name: "系统更新" });
+      expect(status).toHaveTextContent("60/60 次");
+      expect(status).toHaveTextContent(new Date(retryAt * 1000).toLocaleString("zh-CN"));
+      const check = screen.getByRole("button", { name: /检查更新/ });
+      const channel = screen.getByRole("combobox", { name: "更新通道" });
+      expect(check).toBeDisabled();
+      expect(channel).toBeDisabled();
+      expect(screen.getByRole("switch")).toBeEnabled();
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(check).toHaveTextContent("0:01");
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(check).toBeEnabled();
+      expect(channel).toBeEnabled();
+      expect(status).toHaveTextContent("可以重新检查更新");
+      expect(submit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps old check failures readable and displays the specific reason for a denied request", async () => {
+    const entry = { result: "checkFailed" as const, automatic: false, commit: null, version: null, channel: null };
+    vi.spyOn(api.admin, "updates").mockResolvedValue({
+      ...updateStatus,
+      state: { ...updateState, phase: "checkFailed", history: [
+        { ...entry, at: 1797650000, checkError: { code: "forbidden", limit: null, retryAt: null } },
+        { ...entry, at: 1797640000 },
+      ] },
+    });
+    render(<AdminUpdates />);
+    await waitFor(() => expect(screen.getByRole("status", { name: "系统更新" })).toHaveTextContent("拒绝了请求（403）"));
+    expect(screen.getByRole("button", { name: "检查更新" })).toBeEnabled();
+    expect(screen.getByText(/worker.log/)).not.toBeVisible();
+    expect(screen.getAllByText(/拒绝了请求/)).toHaveLength(2);
+  });
 
   it("shows the latest failure and lets admins inspect older update results independently", async () => {
     const user = userEvent.setup();
@@ -2177,7 +2305,7 @@ describe("site administration", () => {
     const base = snapshot("root");
     const revoked = { ...base.teams[0], id: "ops", name: "Operations", inviteRevoked: true };
     const user = await openAdmin("root", session.user, { ...base, teams: [...base.teams, revoked] }, "/admin/teams");
-    const filters = screen.getByRole("button", { name: "筛选" });
+    const filters = await screen.findByRole("button", { name: "筛选" });
     await user.click(filters);
     await user.click(screen.getByRole("combobox", { name: "邀请码状态" }));
     await user.click(screen.getByRole("option", { name: "已撤销" }));

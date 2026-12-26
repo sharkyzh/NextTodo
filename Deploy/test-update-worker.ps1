@@ -43,7 +43,13 @@ function New-Fixture($channel, $version, $commit, $product = "$version+$commit")
     }
 }
 
+$requestGitHub = ${function:Get-GitHubJson}
+function Invoke-WebRequest {
+    if (!$requestError) { throw 'Unexpected network request.' }
+    throw $requestError
+}
 function Get-GitHubJson($path) {
+    if ($requestError) { & $requestGitHub $path; return }
     if ($path -eq 'releases/latest') { $script:checks++; return $stable }
     if ($path -like 'releases?per_page=*') { $script:checks++; return $releases }
     if ($path -like 'git/ref/tags/*') {
@@ -131,8 +137,52 @@ try {
     Assert-True ($state.channel -ceq 'master' -and $checks -eq 0) 'Expected stable, manual by default.'
     Send-Request 'check'
     Assert-True ($state.phase -eq 'noRelease') 'Missing release treated as an update.'
+    $reset = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 120
+    $headers = @{ 'X-RateLimit-Remaining' = '0'; 'X-RateLimit-Limit' = '60'; 'X-RateLimit-Reset' = "$reset" }
+    $requestError = [Exception]::new('Private error text')
+    $requestError | Add-Member NoteProperty Response ([pscustomobject]@{ StatusCode = 403; Headers = $headers })
+    $log = Send-Request 'check' 3>&1 | Out-String
+    $issue = $state.history[0].checkError
+    Assert-True ($state.phase -eq 'checkFailed' -and $issue.code -eq 'rateLimit' -and $issue.limit -eq 60 -and $issue.retryAt -eq $reset) 'GitHub quota not reported.'
+    Assert-True ($log -match 'GET releases/latest HTTP=403' -and $log -match 'remaining=0' -and $log -notmatch 'Private') 'Missing or unsafe diagnostics.'
+    $headers['X-RateLimit-Remaining'] = '42'
+    Send-Request 'check'
+    $issue = $state.history[0].checkError
+    Assert-True ($issue.code -eq 'forbidden' -and !$issue.retryAt) 'Ordinary 403 treated as a rate limit.'
+    $headers['Retry-After'] = '30'
+    Send-Request 'check'
+    $issue = $state.history[0].checkError
+    Assert-True ($issue.code -eq 'throttled' -and [Math]::Abs($issue.retryAt - $state.history[0].at - 30) -le 1) 'Retry-After ignored.'
+    $requestError = [Net.WebException]::new('timeout', [Net.WebExceptionStatus]::Timeout)
+    Send-Request 'check'
+    Assert-True ($state.history[0].checkError.code -eq 'timeout') 'Timeout not reported.'
+    $requestError = [Exception]::new('Private error text')
+    $response = [pscustomobject]@{ StatusCode = 403; Headers = @{ 'X-RateLimit-Reset' = 'bad' } }
+    $response | Add-Member ScriptMethod GetResponseStream {
+        return [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes('{"message":"API rate limit exceeded for 192.0.2.1"}'))
+    }
+    $requestError | Add-Member NoteProperty Response $response
+    $log = Send-Request 'check' 3>&1 | Out-String
+    $issue = $state.history[0].checkError
+    Assert-True ($issue.code -eq 'rateLimit' -and !$issue.retryAt -and !$issue.limit) 'Missing headers should not manufacture a reset or quota.'
+    Assert-True ($log -notmatch '192.0.2.1' -and [IO.File]::ReadAllText($statePath) -notmatch '192.0.2.1') 'Private GitHub response leaked.'
+    $response.StatusCode = 401
+    Send-Request 'check'
+    Assert-True ($state.history[0].checkError.code -eq 'unauthorized') 'Authentication failure not reported.'
+    $response.StatusCode = 503
+    Send-Request 'check'
+    Assert-True ($state.history[0].checkError.code -eq 'unavailable') 'GitHub outage not reported.'
+    $requestError = [Net.WebException]::new('DNS', [Net.WebExceptionStatus]::NameResolutionFailure)
+    Send-Request 'check'
+    Assert-True ($state.history[0].checkError.code -eq 'network') 'Connection failure not reported.'
+    $requestError = $null
+    $stable = New-Fixture 'master' '0.9.1' ('b' * 40)
+    $stable.assets = @()
+    Send-Request 'check'
+    Assert-True ($state.history[0].checkError.code -eq 'asset') 'Missing release assets not reported.'
     $stable = New-Fixture 'master' '1.0.0' ('b' * 40)
     Send-Request 'check'
+    Assert-True ($state.history[-1].checkError.retryAt -eq $reset) 'Check error history lost after retry.'
     Assert-True ($state.phase -eq 'available' -and $state.latestVersion -eq '1.0.0' -and $downloads -eq 0) 'Check must only fetch metadata.'
     Assert-True ($state.release.file -clike '*-windows-x64.zip') 'Expected the Windows package in a multi-platform release.'
     Send-Request 'install' -age 150

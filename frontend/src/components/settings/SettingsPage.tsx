@@ -18,6 +18,8 @@ import {
 } from "@contracts/api";
 import {
   ArrowLeft,
+  ArrowLeftRight,
+  BookOpen,
   KeyRound,
   Bell,
   Building2,
@@ -60,6 +62,7 @@ import { ShortcutsSection } from "./sections/ShortcutsSection";
 import { NotificationTabs } from "./sections/PushNotifications";
 import { TeamsSection } from "./sections/TeamsSection";
 import { McpSection } from "./sections/McpSection";
+import { TaskTransferSection } from "./sections/TaskTransferSection";
 
 export type { SettingsSectionId };
 
@@ -86,6 +89,7 @@ interface SettingsPageProps {
   user?: UserDto;
   workspaces?: WorkspaceSummaryDto[];
   activeWorkspace?: WorkspaceSummaryDto;
+  onTasksImported?: () => void;
   listDensity?: ListDensity;
   defaultView?: DefaultSmartView;
   desktopNotifEnabled?: boolean;
@@ -124,6 +128,7 @@ const NAV_ITEMS: readonly NavItemDef[] = [
   { id: "mcp", icon: KeyRound, group: "account" },
   { id: "shortcuts", icon: Keyboard, group: "workspace" },
   { id: "workspaces", icon: Building2, group: "workspace" },
+  { id: "transfer", icon: ArrowLeftRight, group: "workspace" },
   { id: "about", icon: Info, group: "workspace" },
 ];
 
@@ -147,6 +152,7 @@ export function SettingsPage({
   user,
   workspaces = [],
   activeWorkspace,
+  onTasksImported,
   listDensity,
   defaultView,
   desktopNotifEnabled = false,
@@ -216,13 +222,14 @@ export function SettingsPage({
     ? (defaultView ?? localDefaultView)
     : localDefaultView;
 
-  const visibleNavItems = user
-    ? NAV_ITEMS
-    : NAV_ITEMS.filter((item) => item.id !== "profile" && item.id !== "mcp");
+  const visibleNavItems = NAV_ITEMS.filter(({ id }) => {
+    if (id === "transfer") return !!user && !!activeWorkspace;
+    return !!user || (id !== "profile" && id !== "mcp");
+  });
 
   const resolvedSection: SettingsSectionId = (() => {
     const candidate = activeSection ?? uncontrolledSection;
-    if ((candidate === "profile" || candidate === "mcp") && !user) {
+    if (!visibleNavItems.some(({ id }) => id === candidate)) {
       return "appearance";
     }
     return candidate;
@@ -410,10 +417,19 @@ export function SettingsPage({
 
           {resolvedSection === "mcp" && user && <McpSection key={user.id} workspaces={workspaces} />}
           {resolvedSection === "shortcuts" && <ShortcutsSection />}
+          {resolvedSection === "transfer" && user && activeWorkspace && (
+            <TaskTransferSection key={`${user.id}:${activeWorkspace.id}`}
+              workspace={activeWorkspace} onImported={onTasksImported} />
+          )}
 
           {resolvedSection === "about" && (
             <div className="space-y-5">
-              <h2 className="text-lg font-semibold">{t("settings.nav.about")}</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">{t("settings.nav.about")}</h2>
+                <Button asChild variant="outline" size="md" className="max-lg:h-11 pointer-coarse:h-11">
+                  <a href="/help/" target="_blank" rel="noopener noreferrer"><BookOpen />{t("help.title")}</a>
+                </Button>
+              </div>
               <SettingsCard className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-sm text-text-secondary">{t("admin.version")}</span>
                 <span className="font-medium tabular-nums">v{import.meta.env.VITE_APP_VERSION}</span>

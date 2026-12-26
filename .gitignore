@@ -9,6 +9,8 @@ backend/**/data/
 # Node / Frontend
 frontend/node_modules/
 frontend/dist/
+frontend/dist-docs/
+*.admin-init.txt
 frontend/.vite/
 
 # Publish output

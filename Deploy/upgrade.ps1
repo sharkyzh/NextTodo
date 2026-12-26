@@ -109,6 +109,9 @@ try {
     }
     if ($frontend) {
         Assert-File $source 'frontend/index.html'
+        if (Get-ChildItem -LiteralPath (Join-Path $source 'frontend') -File -Recurse -Force -Filter '*.admin-init.txt') {
+            throw 'Administrator setup files must not be deployed to the web root.'
+        }
         Assert-File $install 'frontend/web.config'
         $html = Get-Content -LiteralPath (Join-Path $source 'frontend/index.html') -Raw
         $assets = [regex]::Matches($html, '(?:src|href)="\/?(assets/[^"]+)"')
@@ -140,9 +143,10 @@ try {
             }
         }
         if ($frontend) {
+            $homePage = Get-Item -LiteralPath (Join-Path $source 'frontend/index.html')
             Get-ChildItem -LiteralPath (Join-Path $source 'frontend') -File -Recurse |
-                Where-Object Name -NotIn 'web.config', 'index.html'
-            Get-Item -LiteralPath (Join-Path $source 'frontend/index.html')
+                Where-Object { $_.Name -ne 'web.config' -and $_.FullName -ne $homePage.FullName }
+            $homePage
         }
     )
     Write-Host "Component: $component. Files: $($files.Count). Service: $status."

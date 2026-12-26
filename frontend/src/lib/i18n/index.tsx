@@ -127,9 +127,9 @@ const FALLBACK_I18N: I18nContextValue = {
   t: (key, params) => translate(DEFAULT_LOCALE, key, params),
 };
 
-export function I18nProvider({ children }: { children: ReactNode }) {
+export function I18nProvider({ children, initialLocale }: { children: ReactNode; initialLocale?: AppLocale }) {
   const [locale, setLocaleState] = useState<AppLocale>(() => {
-    const initial = readStoredLocale();
+    const initial = initialLocale ?? readStoredLocale();
     setRequestLocale(initial);
     return initial;
   });

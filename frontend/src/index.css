@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./styles/liquid-glass.css";
+/* The standalone help build uses a separate Vite root outside src. */
+@source "./";
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant glass (&:where(:root[data-liquid-glass] *));
 

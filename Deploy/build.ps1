@@ -88,10 +88,11 @@ if ($IncludeLinux) {
     $linuxBackend = New-Item -ItemType Directory -Path (Join-Path $linuxRoot 'backend')
     Get-ChildItem -LiteralPath $backend -Force | Where-Object Name -ne 'web.config' |
         Copy-Item -Destination $linuxBackend.FullName -Recurse
-    foreach ($name in 'frontend', 'version.json') {
+    foreach ($name in 'frontend', 'version.json', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md',
+            'THIRD_PARTY_NOTICES.frontend.txt', 'THIRD_PARTY_NOTICES.backend.txt') {
         Copy-Item -LiteralPath (Join-Path $stagingRoot $name) -Destination $linuxRoot -Recurse
     }
-    foreach ($name in 'DEPLOY-LINUX.md', 'nexttodo.service', 'compose.yaml', 'nginx.conf', 'site.inc') {
+    foreach ($name in 'DEPLOY-LINUX.md', 'DEPLOY-LINUX.en.md', 'nexttodo.service', 'compose.yaml', 'nginx.conf', 'site.inc') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot "linux/$name") -Destination $linuxRoot
     }
     Write-Package $linuxRoot 'linux-x64'
@@ -105,7 +106,9 @@ if ($Component -in @('Frontend', 'All')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'templates/frontend.web.config') `
         -Destination (Join-Path $stagingRoot 'frontend/web.config')
 }
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $stagingRoot 'DEPLOY-WINDOWS.md')
+foreach ($name in 'DEPLOY-WINDOWS.md', 'DEPLOY-WINDOWS.en.md') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stagingRoot
+}
 if ($Component -eq 'All') {
     # For manual installation only. Online upgrades never execute scripts from the ZIP.
     $scripts = New-Item -ItemType Directory -Path (Join-Path $stagingRoot 'Deploy')

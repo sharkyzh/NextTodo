@@ -1,6 +1,8 @@
 using System.Data;
+using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using NextTodo.Application.Accounts;
@@ -60,15 +62,16 @@ public static class DatabaseInitializer
 
         try
         {
+            // Reserve the local credential before creating tables so a path/permission failure is retryable.
+            string? initializationHash = null;
+            if (!isInMemory && !string.IsNullOrWhiteSpace(csb.DataSource)
+                && (!File.Exists(csb.DataSource)
+                    || !await db.GetService<IRelationalDatabaseCreator>().HasTablesAsync(cancellationToken)))
+            {
+                initializationHash = AdminInitialization.Issue(csb.DataSource, scope.ServiceProvider);
+            }
             var created = await db.Database.EnsureCreatedAsync(cancellationToken);
             var storageId = await EnsureSchemaUpgradesAsync(db, cancellationToken);
-
-            if (scope.ServiceProvider.GetService<LocalAttachmentFileStore>() is { } attachmentFiles)
-            {
-                var referencedFiles = await db.TaskAttachments.Select(attachment => attachment.StoragePath).ToListAsync(cancellationToken);
-                var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-                attachmentFiles.CleanOrphans(storageId, referencedFiles.ToHashSet(pathComparer), cancellationToken);
-            }
 
             if (!isInMemory && !string.IsNullOrWhiteSpace(csb.DataSource))
             {
@@ -90,13 +93,24 @@ public static class DatabaseInitializer
                     Username = "admin",
                     DisplayName = "admin",
                     AdminRole = "root",
-                    PasswordHash = "AQAAAAIAAYagAAAAEB2tBWlEoxKu3o09apHtSbZw13LoUFyk41/rITS2Cuct3NTM84TdaO6dEhialkxqMg==",
+                    ResetHash = initializationHash,
                     CreatedAt = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime
                 };
+                // Discard the random password. Only the one-time setup code can establish the first password.
+                admin.PasswordHash = scope.ServiceProvider.GetRequiredService<IAccountPasswordHasher>()
+                    .HashPassword(admin, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
                 db.Users.Add(admin);
                 var accounts = scope.ServiceProvider.GetRequiredService<AccountUseCases>();
                 await accounts.ActivateAsync(admin, scope.ServiceProvider.GetRequiredService<SiteDefaults>().Settings, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
+            }
+
+            // A bad attachment path can be fixed on restart, but EnsureCreated will only return true once.
+            if (scope.ServiceProvider.GetService<LocalAttachmentFileStore>() is { } attachmentFiles)
+            {
+                var referencedFiles = await db.TaskAttachments.Select(attachment => attachment.StoragePath).ToListAsync(cancellationToken);
+                var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+                attachmentFiles.CleanOrphans(storageId, referencedFiles.ToHashSet(pathComparer), cancellationToken);
             }
 
             // Maintenance access and administrator protection also check the configured root IDs.

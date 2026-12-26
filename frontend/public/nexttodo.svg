@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>NextTodo</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2=".75" y2="1">
+      <stop stop-color="#7675ff"/>
+      <stop offset=".55" stop-color="#4f46e5"/>
+      <stop offset="1" stop-color="#392fc0"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#tile)"/>
+  <g fill="none" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#fff" d="M14 47V17l22.75 26.25M40 17v11"/>
+    <path stroke="#80ffde" d="M33.5 39.5 40 47l12-17"/>
+  </g>
+</svg>

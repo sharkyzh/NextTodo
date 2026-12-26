@@ -311,10 +311,19 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
         if (input.Email is not { Length: > 0 and <= 254 } || input.Code is not { Length: 32 }
             || input.Password is not { Length: >= 8 and <= 128 }) throw Invalid();
         var email = input.Email.Trim().ToLowerInvariant();
-        var hash = AccountUseCases.HashCodeValue(input.Code.ToUpperInvariant());
+        var code = input.Code.ToUpperInvariant();
+        var hash = AccountUseCases.HashCodeValue(code);
         await using var tx = await unit.BeginWriteAsync(ct);
         var user = await db.Users.SingleOrDefaultAsync(u => u.Email == email, ct);
-        if (user is null || user.Status != "active" || user.ResetHash != hash || user.ResetExpiresAt is null
+        if (user is null || user.Status != "active") throw Invalid();
+        var initializing = user is { Email: "admin", Username: "admin", AdminRole: "root",
+            TokenVersion: 0, LastLoginAt: null, ResetExpiresAt: null }
+            && user.ResetHash == AdminInitialization.HashPrefix + hash;
+        if (initializing)
+        {
+            if (input.Password.Equals(code, StringComparison.OrdinalIgnoreCase)) throw Invalid();
+        }
+        else if (user.ResetHash != hash || user.ResetExpiresAt is null
             || user.ResetExpiresAt <= Now || defaults.Role(user) != "none") throw Invalid();
         user.PasswordHash = hasher.HashPassword(user, input.Password);
         user.ResetHash = null;
@@ -323,6 +332,7 @@ public sealed class AdministrationService(NextTodoDbContext db, IUnitOfWork unit
         Log(user.Id, "user.password", user.Id.ToString(), "");
         await unit.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        if (initializing) AdminInitialization.RemoveIfUnchanged(db.Database.GetDbConnection().DataSource, code);
     }
 
     private static object TeamState(Workspace team) => new

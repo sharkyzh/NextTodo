@@ -310,7 +310,10 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     });
     accountTrigger.focus();
     await user.keyboard("{Enter}");
-    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(3);
+    const help = screen.getByRole("menuitem", { name: "文档中心" });
+    expect(help).toHaveAttribute("href", "/help/");
+    expect(help).toHaveAttribute("target", "_blank");
     expect(screen.getByRole("menuitem", { name: "退出登录" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(accountTrigger).toHaveFocus());
@@ -323,6 +326,9 @@ describe("Linear-Style Settings Center & Full-Stack User Preferences Sync", () =
     // Switch through multiple sections (uses replaceState) then click Back -> returns in one step and restores focus
     await user.click(screen.getByRole("button", { name: "外观与语言" }));
     expect(window.location.hash).toBe("#/settings/appearance");
+    await user.click(screen.getByRole("button", { name: "任务导入导出" }));
+    expect(window.location.hash).toBe("#/settings/transfer");
+    expect(screen.getByRole("link", { name: "格式与示例" })).toHaveAttribute("href", "/help/?page=guide/transfer.md");
     await user.click(screen.getByRole("button", { name: "工作区与团队" }));
     expect(window.location.hash).toBe("#/settings/workspaces");
 

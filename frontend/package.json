@@ -1,10 +1,12 @@
 {
   "name": "nexttodo-frontend",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:docs": "vite build --mode docs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

@@ -1,0 +1,30 @@
+name: 功能建议 / Feature request
+description: 介绍使用场景和希望达成的结果。Describe a workflow and the outcome you need.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **这是公开表单。请用中文或英文填写。** 用虚构示例代替真实团队和任务信息，移除凭据和私密链接。
+        请勿公开安全问题。产品漏洞请优先使用 [GitHub 私密漏洞报告](https://github.com/sharkyzh/NextTodo/security/advisories/new)。若入口未开放或无法访问，请通过已知私密渠道联系维护者。如遇站点安全事件或无法联系维护者，请私下联系部署方。
+
+        **This form is public. Use English or Chinese.** Use fictional teams and tasks. Omit credentials and private links.
+        Keep security issues private. For product vulnerabilities, try [GitHub Private Vulnerability Reporting](https://github.com/sharkyzh/NextTodo/security/advisories/new) first. If the form is unavailable, contact a maintainer through a known private channel. For site incidents or help reaching a maintainer, contact your site operator privately.
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 场景与困难 / Workflow and problem
+      description: 谁想完成什么工作？在哪一步遇到困难？Who needs to do what, and where do they get stuck?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望结果 / Desired outcome
+      description: 请举一个能判断需求是否满足的例子。Give an example that shows how you would know the change works.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现有做法与影响 / Workarounds and impact
+      description: 目前怎样处理？对其他成员、权限或已有数据有何影响？How do you handle this today? Consider effects on teammates, permissions, or existing data.

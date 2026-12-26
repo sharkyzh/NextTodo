@@ -106,6 +106,10 @@ jobs:
           set -euo pipefail
           sha256sum -c ./*.zip.sha256
           unzip -q ./nexttodo-*-linux-x64.zip -d app
+          for file in LICENSE NOTICE THIRD_PARTY_NOTICES.md THIRD_PARTY_NOTICES.frontend.txt THIRD_PARTY_NOTICES.backend.txt; do
+            test -s "app/$file"
+            unzip -p ./nexttodo-*-windows-x64.zip "$file" | cmp - "app/$file"
+          done
           cd app
           export NEXTTODO_ENV_FILE="$RUNNER_TEMP/nexttodo.env"
           export NEXTTODO_DATA_DIR="$RUNNER_TEMP/nexttodo-data"
@@ -123,6 +127,8 @@ jobs:
             --output "$RUNNER_TEMP/health.json" http://127.0.0.1:15181/api/health
           jq -e --arg version "$VERSION" '.status == "ok" and .version == $version' "$RUNNER_TEMP/health.json"
           curl -fsS http://127.0.0.1:15181/admin | cmp - frontend/index.html
+          curl -fsS http://127.0.0.1:15181/help/ | cmp - frontend/help/index.html
+          curl -fsS http://127.0.0.1:15181/licenses/LICENSE.txt | cmp - LICENSE
           test -s "$NEXTTODO_DATA_DIR/nexttodo.db"
 
   publish:

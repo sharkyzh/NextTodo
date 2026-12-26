@@ -1,13 +1,21 @@
 import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { Check, ChevronDown, Download, ExternalLink, GitBranch, RefreshCw, X } from "lucide-react";
+import {
+  ArrowRight, BookOpen, Bug, Check, ChevronDown, Download, ExternalLink, GitBranch,
+  RefreshCw, ShieldCheck, Sparkles, TriangleAlert, WandSparkles, Wrench, X, Zap,
+} from "lucide-react";
 import type { AdminUpdatesStatus, UpdateCommand } from "@contracts/api";
 import { api } from "@/api/endpoints";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { useI18n } from "@/lib/i18n";
+import { translate, useI18n } from "@/lib/i18n";
 import { ConfirmDialog, PaginationBar } from "./AdminControls";
 
 const REPOSITORY_URL = "https://github.com/sharkyzh/NextTodo";
@@ -56,8 +64,162 @@ function linkifyReleaseNotes(notes: string): string {
     .join("");
 }
 
+function ReleaseNotes({ notes }: { notes: string }) {
+  return (
+    <ReactMarkdown
+      components={{
+        a: ({ node: _node, href, children, ...props }) =>
+          href && SAFE_HTTP_URL.test(href) ? (
+            <a {...props} href={href} target="_blank" rel="noopener noreferrer" className="break-all">
+              {children}
+            </a>
+          ) : (
+            <span>{children}</span>
+          ),
+      }}
+    >
+      {linkifyReleaseNotes(notes)}
+    </ReactMarkdown>
+  );
+}
+
+const noteCategories = [
+  ["breaking", TriangleAlert, "text-danger-text"],
+  ["security", ShieldCheck, "text-warning-text"],
+  ["feat", Sparkles, "text-success-text"],
+  ["fix", Bug, "text-info-text"],
+  ["perf", Zap, "text-warning-text"],
+  ["ui", WandSparkles, "text-primary"],
+  ["docs", BookOpen, "text-text-secondary"],
+  ["internal", Wrench, "text-text-secondary"],
+] as const;
+
+function InstallNotes({ notes, beta }: { notes: string; beta: boolean }) {
+  const { t } = useI18n();
+  const markdown = notes.trim().replaceAll("\r\n", "\n");
+  if (!markdown || markdown === translate("zh-CN", "changelog.noChanges")) {
+    return <p className="text-sm text-text-secondary">{t("changelog.noChanges")}</p>;
+  }
+
+  // Only split the heading and bullet format emitted by Deploy/changelog.cjs.
+  const sections = markdown.split(/\n\n(?=## )/).map((block, index) => {
+    const match = /^## ([^\n]+)\n\n(- .+(?:\n- .+)*)$/.exec(block);
+    const category = match && noteCategories.find(([key]) => translate("zh-CN", `changelog.${key}`) === match[1]);
+    if (!match || !category) return null;
+    const [key, Icon, color] = category;
+    const heading = <><Icon aria-hidden size={16} className={color} />{t(`changelog.${key}`)}</>;
+    const body = <div className="prose-nexttodo mt-1"><ReleaseNotes notes={match[2]} /></div>;
+    return key === "internal" && beta ? (
+      <details key={index} className="group">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md text-sm font-medium text-text-secondary focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          {heading}<ChevronDown aria-hidden size={14} className="group-open:rotate-180" />
+        </summary>
+        {body}
+      </details>
+    ) : (
+      <div key={index}>
+        <h4 className="flex items-center gap-2 text-sm font-semibold">{heading}</h4>
+        {body}
+      </div>
+    );
+  });
+  if (sections.includes(null)) return <div className="prose-nexttodo"><ReleaseNotes notes={notes} /></div>;
+  return <div className="space-y-3">{sections}</div>;
+}
+
+function InstallUpdateDialog({
+  currentVersion, latestVersion, beta, notes, disabled, sending, onInstall, triggerLabel,
+}: {
+  currentVersion: string | undefined;
+  latestVersion: string | null;
+  beta: boolean;
+  notes: string;
+  disabled: boolean;
+  sending: boolean;
+  onInstall: () => Promise<void>;
+  triggerLabel: string;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => { if (!sending) setOpen(next); }}>
+      <AlertDialogTrigger asChild>
+        <Button disabled={disabled}><Download />{triggerLabel}</Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent className="flex max-h-[80dvh] max-w-[520px] flex-col overflow-y-auto p-4 sm:p-5 [@media(max-height:480px)]:gap-2 [@media(max-height:480px)]:p-3">
+        <AlertDialogHeader className="shrink-0 gap-3 [@media(max-height:480px)]:flex-row [@media(max-height:480px)]:items-center [@media(max-height:480px)]:justify-between">
+          <div className="flex items-center gap-2">
+            <AlertDialogTitle className="text-lg">{t("admin.update.confirm")}</AlertDialogTitle>
+            <Badge variant="brand" className="text-xs">{t(beta ? "changelog.beta" : "changelog.stable")}</Badge>
+          </div>
+          <div className="flex items-center gap-3 text-sm tabular-nums wrap-anywhere sm:gap-5">
+            <dl className="min-w-0 text-text-secondary">
+              <dt className="text-xs">{t("admin.update.currentVersion")}</dt>
+              <dd className="mt-1 font-medium">{currentVersion ? `v${currentVersion}` : "—"}</dd>
+            </dl>
+            <ArrowRight aria-hidden size={18} className="shrink-0 text-muted-foreground" />
+            <dl className="min-w-0">
+              <dt className="text-xs text-text-secondary">{t("admin.update.targetVersion")}</dt>
+              <dd className="mt-1 font-semibold text-primary">{latestVersion ? `v${latestVersion}` : "—"}</dd>
+            </dl>
+          </div>
+        </AlertDialogHeader>
+        <section className="flex min-h-16 flex-col gap-2 border-t border-border pt-3">
+          <h3 className="text-sm font-semibold [@media(max-height:480px)]:sr-only">{t("admin.update.notes")}</h3>
+          <div role="region" aria-label={t("admin.update.notes")} tabIndex={0}
+            className="overflow-y-auto overscroll-contain rounded-sm pr-2 wrap-anywhere focus-visible:ring-2 focus-visible:ring-ring">
+            <InstallNotes notes={notes} beta={beta} />
+          </div>
+        </section>
+        <AlertDialogDescription className="flex shrink-0 items-start gap-2 rounded-lg bg-warning-soft px-3 py-2.5 text-[13px] text-warning-text">
+          <TriangleAlert aria-hidden size={16} className="mt-0.5 shrink-0" />
+          <span className="whitespace-pre-line text-pretty">{t("admin.update.installWarning")}</span>
+        </AlertDialogDescription>
+        <AlertDialogFooter className="shrink-0 flex-row justify-end">
+          <AlertDialogCancel disabled={sending} className="h-9 max-lg:h-11 pointer-coarse:h-11">
+            {t("common.cancel")}
+          </AlertDialogCancel>
+          <AlertDialogAction disabled={disabled} className="h-9 max-lg:h-11 pointer-coarse:h-11"
+            onClick={async (event) => {
+              event.preventDefault();
+              await onInstall();
+              setOpen(false);
+            }}>
+            {t("admin.update.install")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 type UpdateState = NonNullable<AdminUpdatesStatus["state"]>;
+type CheckError = UpdateState["history"][number]["checkError"];
 type HistoryFilter = "all" | "issues";
+
+function checkFailure(t: ReturnType<typeof useI18n>["t"], error: CheckError) {
+  if (!error || error.code === "unknown") return t("admin.update.checkFailed");
+  if (error.code === "rateLimit" && error.limit) {
+    return t("admin.update.error.quota", { limit: error.limit });
+  }
+  return t(`admin.update.error.${error.code}`);
+}
+
+function useRetryCountdown(retryAt: number | null | undefined) {
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    if (!retryAt) return;
+    let timer: number;
+    function tick() {
+      const seconds = Math.floor(Date.now() / 1000);
+      setNow(seconds);
+      if (retryAt && seconds < retryAt) timer = window.setTimeout(tick, 1000);
+    }
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [retryAt]);
+  return retryAt ? Math.max(0, retryAt - now) : 0;
+}
 
 function CommitLink({
   commit,
@@ -139,7 +301,7 @@ function UpdateHistoryRow({ entry, latest }: { entry: UpdateState["history"][num
         {row}
       </summary>
       <p className={`mt-1 mb-3 rounded-r-md border-l-2 bg-muted/40 px-3 py-2 text-[13px] text-foreground ${entry.result === "notForward" ? "border-warning" : "border-destructive"}`}>
-        {t(`admin.update.${entry.result}`)}
+        {entry.result === "checkFailed" ? checkFailure(t, entry.checkError) : t(`admin.update.${entry.result}`)}
       </p>
     </details>
   );
@@ -269,7 +431,6 @@ export function AdminUpdates() {
   const latest = state?.latest;
   const available = state?.current && state.phase !== "notForward" && state.phase !== "checkFailed" &&
     (latest !== state.current || (state.latestVersion && state.latestVersion !== status?.currentVersion));
-  const installing = confirm?.action === "install";
   const switching = confirm?.action === "channel";
   const target = t(`admin.update.${confirm?.channel ?? channel}`);
   const schedule = t("admin.update.schedule", { channel });
@@ -283,7 +444,14 @@ export function AdminUpdates() {
     || ((watchingInstall || progress) && ["checking", "checkFailed"].includes(phase))
     || ["downloading", "verifying", "deploying", "downloadFailed", "verifyFailed", "deployFailed"].includes(phase);
   const deploymentError = phase === "deployFailed" && progress?.step;
+  const last = state?.history?.[0];
+  const checkError = phase === "checkFailed" && last?.result === "checkFailed" ? last.checkError : null;
+  const limited = checkError?.code === "rateLimit" || checkError?.code === "throttled";
+  const retryAt = limited ? checkError.retryAt : null;
+  const remaining = useRetryCountdown(retryAt);
+  const countdown = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
   const message = disconnected ? t(watchingInstall ? "admin.update.waiting" : "admin.update.reconnecting")
+    : phase === "checkFailed" ? checkFailure(t, checkError)
     : deploymentError ? t(`admin.update.failed.${deploymentError}`)
     : phase === "deploying" && progress?.step ? t(`admin.update.active.${progress.step}`)
     : t(`admin.update.${phase}`, { channel });
@@ -325,7 +493,7 @@ export function AdminUpdates() {
             <span className="flex items-center gap-2 text-sm font-medium">
               <GitBranch size={17} />{t("admin.update.channel")}
             </span>
-            <Select value={channel} disabled={disabled} onValueChange={(value) => {
+            <Select value={channel} disabled={disabled || remaining > 0} onValueChange={(value) => {
               if (value !== channel && (value === "master" || value === "Dev")) {
                 setConfirm({ action: "channel", channel: value });
               }
@@ -337,9 +505,10 @@ export function AdminUpdates() {
               </SelectContent>
             </Select>
           </div>
-          <Button variant="outline" size="sm" disabled={disabled} onClick={() => submit({ action: "check", channel })}>
+          <Button variant="outline" size="sm" disabled={disabled || remaining > 0} onClick={() => submit({ action: "check", channel })}>
             <RefreshCw size={16} className={phase === "checking" ? "motion-safe:animate-spin" : ""} />
             {t("admin.update.check")}
+            {remaining > 0 && <span className="tabular-nums">{countdown}</span>}
           </Button>
         </div>
         <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
@@ -367,11 +536,17 @@ export function AdminUpdates() {
           </div>
         </dl>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-sm">
-          <div role="status" className="min-w-0 flex-1 basis-48 space-y-1">
+          <div role="status" aria-label={t("admin.updates")} className="min-w-0 flex-1 basis-48 space-y-1">
             <p className={`flex items-center gap-2 font-medium ${phase.endsWith("Failed") ? "text-danger-text" : ""}`}>
               <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${statusDotClass}`} />
-              <span>{reloading ? t("admin.update.reloading") : message}</span>
+              <span className="wrap-anywhere">{reloading ? t("admin.update.reloading") : message}</span>
             </p>
+            {!disconnected && limited && (
+              <p className="pl-4 text-text-secondary tabular-nums">
+                {retryAt == null ? t("admin.update.retryLater")
+                  : remaining > 0 ? t("admin.update.retryAt", { time: time(retryAt) }) : t("admin.update.retryReady")}
+              </p>
+            )}
             {phase === "deployFailed" && progress?.accessDenied && (
               <p className="pl-4 text-text-secondary">{t("admin.update.accessDenied")}</p>
             )}
@@ -380,9 +555,17 @@ export function AdminUpdates() {
             )}
           </div>
           {available && latest && release && !(showProgress && running(status)) && progress?.recovery !== "failed" && (
-            <Button disabled={disabled} onClick={() => setConfirm({ action: "install", channel, commit: latest, sha256: release.sha256 })}>
-              <Download />{t(phase.endsWith("Failed") ? "admin.update.retry" : "admin.update.install")}
-            </Button>
+            <InstallUpdateDialog
+              key={`${channel}:${state.latestVersion}:${latest}:${release.sha256}`}
+              triggerLabel={t(phase.endsWith("Failed") ? "admin.update.retry" : "admin.update.install")}
+              currentVersion={status?.currentVersion}
+              latestVersion={state.latestVersion}
+              beta={channel === "Dev"}
+              notes={release.notes}
+              disabled={disabled}
+              sending={sending}
+              onInstall={() => submit({ action: "install", channel, commit: latest, sha256: release.sha256 })}
+            />
           )}
           {phase === "success" && (
             <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
@@ -405,26 +588,7 @@ export function AdminUpdates() {
             </p>
             {release.notes && (
               <div className="prose-nexttodo max-h-56 overflow-y-auto rounded-lg border border-border/60 bg-muted/40 px-3.5 py-2.5 text-sm">
-                <ReactMarkdown
-                  components={{
-                    a: ({ node: _node, href, children, ...props }) =>
-                      href && SAFE_HTTP_URL.test(href) ? (
-                        <a
-                          {...props}
-                          href={href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="break-all"
-                        >
-                          {children}
-                        </a>
-                      ) : (
-                        <span>{children}</span>
-                      ),
-                  }}
-                >
-                  {linkifyReleaseNotes(release.notes)}
-                </ReactMarkdown>
+                <ReleaseNotes notes={release.notes} />
               </div>
             )}
           </section>
@@ -511,23 +675,12 @@ export function AdminUpdates() {
       <ConfirmDialog
         open={!!confirm}
         onOpenChange={(open) => { if (!open) setConfirm(null); }}
-        title={switching ? t("admin.update.switchTitle", { channel: target })
-          : installing ? t("admin.update.confirm", {
-            channel: target,
-            commit: state?.latestVersion && latest === confirm.commit
-              ? `v${state.latestVersion}` : confirm.commit.slice(0, 10),
-          })
-          : t("admin.update.autoConfirm")}
+        title={switching ? t("admin.update.switchTitle", { channel: target }) : t("admin.update.autoConfirm")}
         description={t(switching ? "admin.update.switchDetail" : "admin.update.warning")}
         detail={switching ? (confirm.channel === "Dev" || state?.automatic) && (
           <div className="space-y-2">
             {confirm.channel === "Dev" && <p>{t("admin.update.betaWarning")}</p>}
             {state?.automatic && <p>{t("admin.update.switchAuto", { channel: target })}</p>}
-          </div>
-        ) : installing ? (
-          <div className="space-y-1 break-all">
-            <code>{confirm.commit}</code>
-            <p><code>SHA256 · {confirm.sha256}</code></p>
           </div>
         ) : schedule}
         busy={sending}

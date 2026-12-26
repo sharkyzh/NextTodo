@@ -5927,6 +5927,12 @@ export function WorkspaceShell({
         {settingsPageOpen && !teamSection && (
           <SettingsPage
             activeSection={settingsSection}
+            onTasksImported={() => {
+              if (!isMountedRef.current) return;
+              bumpDashboardRefresh();
+              void refreshTasks({ silent: true });
+              void refreshCountsAndProjects();
+            }}
             onSelectSection={(section) => selectSettingsHash(getSettingsHash(section))}
             focusHeadingSeq={settingsFocusSeq}
             restoreFocusOnUnmount={false}

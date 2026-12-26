@@ -392,6 +392,12 @@ export interface AdminUpdatesStatus {
       commit: string | null;
       version: string | null;
       result: UpdateResult;
+      checkError?: {
+        code: "rateLimit" | "throttled" | "forbidden" | "unauthorized" | "timeout" | "network"
+          | "unavailable" | "asset" | "metadata" | "unknown";
+        limit: number | null;
+        retryAt: number | null;
+      } | null;
       automatic: boolean;
       channel: UpdateChannel | null;
     }[];

@@ -317,6 +317,113 @@ describe("AuthView", () => {
     expect(reset).not.toHaveBeenCalled();
   });
 
+  it("sets the built-in admin password with the setup code and returns to a clean sign-in form", async () => {
+    const user = userEvent.setup();
+    const reset = vi.spyOn(api.auth, "reset").mockResolvedValue(undefined);
+    const onAuthenticated = vi.fn();
+    vi.mocked(api.auth.config).mockResolvedValue({ registrationMode: "disabled" });
+    render(
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={onAuthenticated} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+    const openSetup = async () => {
+      await user.click(screen.getByRole("button", { name: "重置密码" }));
+      await user.click(screen.getByRole("button", { name: "首次设置管理员密码" }));
+    };
+    await user.type(screen.getByLabelText("邮箱或用户名"), "other@example.test");
+    await openSetup();
+    const setupCode = screen.getByLabelText("管理员初始化码");
+    expect(setupCode).toHaveFocus();
+    expect(setupCode).toHaveAttribute("type", "password");
+    expect(screen.queryByLabelText("邮箱")).not.toBeInTheDocument();
+    const code = "ab12".repeat(8);
+    const password = "fixture-" + "only";
+    await user.paste(" " + code + " ");
+    await user.tab();
+    expect(screen.getByLabelText("新密码")).toHaveFocus();
+    await user.keyboard(password + "{Enter}");
+    expect(reset).toHaveBeenCalledWith({ email: "admin", code, password });
+    expect(onAuthenticated).not.toHaveBeenCalled();
+    expect(await screen.findByRole("status")).toHaveTextContent("管理员密码已设置");
+    expect(screen.getByLabelText("邮箱或用户名")).toHaveValue("admin");
+    expect(screen.getByLabelText("密码")).toHaveValue("");
+    await openSetup();
+    expect(screen.getByLabelText("管理员初始化码")).toHaveValue("");
+    expect(screen.getByLabelText("新密码")).toHaveValue("");
+  });
+
+  it("validates setup credentials, displays server errors and keeps email reset separate", async () => {
+    const user = userEvent.setup();
+    const reset = vi.spyOn(api.auth, "reset").mockRejectedValueOnce(new Error("Code already used"))
+      .mockResolvedValue(undefined);
+    render(
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={vi.fn()} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "重置密码" }));
+    await user.type(screen.getByLabelText("重置码"), "123456");
+    await user.type(screen.getByLabelText("新密码"), "test-only");
+    await user.click(screen.getByRole("button", { name: "首次设置管理员密码" }));
+    const code = screen.getByLabelText("管理员初始化码");
+    const password = screen.getByLabelText("新密码");
+    const submit = screen.getByRole("button", { name: "首次设置管理员密码" });
+    expect(code).toHaveValue("");
+    expect(password).toHaveValue("");
+    expect(submit).toBeDisabled();
+    await user.type(code, "z".repeat(32));
+    await user.click(submit);
+    expect(screen.getByRole("alert")).toHaveTextContent("32 位十六进制");
+    await user.clear(code);
+    await user.paste("a".repeat(32));
+    for (const invalid of ["short", "A".repeat(32), "x".repeat(129)]) {
+      await user.clear(password);
+      await user.paste(invalid);
+      await user.click(submit);
+      expect(screen.getByRole("alert")).toHaveTextContent("8 至 128");
+    }
+    expect(reset).not.toHaveBeenCalled();
+    await user.clear(password);
+    await user.paste("test-only");
+    await user.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Code already used");
+    await user.click(screen.getByRole("button", { name: "返回登录" }));
+    await user.click(screen.getByRole("button", { name: "重置密码" }));
+    expect(screen.getByLabelText("重置码")).toHaveValue("");
+    expect(screen.getByLabelText("新密码")).toHaveValue("");
+    await user.type(screen.getByLabelText("邮箱"), "other@example.test");
+    await user.type(screen.getByLabelText("重置码"), "123456");
+    await user.type(screen.getByLabelText("新密码"), "test-only");
+    await user.click(screen.getByRole("button", { name: "重置密码" }));
+    expect(reset).toHaveBeenLastCalledWith({ email: "other@example.test", code: "123456", password: "test-only" });
+    expect(await screen.findByRole("status")).toHaveTextContent("密码已重置");
+  });
+
+  it("offers localized help in a separate tab before sign-in", async () => {
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <ThemeProvider>
+          <AuthView onAuthenticated={vi.fn()} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+    const help = screen.getByRole("link", { name: "文档中心" });
+    expect(help).toHaveAttribute("href", "/help/");
+    expect(help).toHaveAttribute("target", "_blank");
+    expect(help).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    await user.click(screen.getByRole("button", { name: "切换语言为 English" }));
+    expect(screen.getByRole("link", { name: "Help center" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+    await user.click(screen.getByRole("button", { name: "Set up the admin password" }));
+    expect(screen.getByLabelText("Admin setup code")).toHaveFocus();
+  });
+
   it("requires a team invite code and sends it only when registering by invitation", async () => {
     vi.mocked(api.auth.config).mockResolvedValue({ registrationMode: "invite_only" });
     const register = vi.spyOn(api.auth, "register").mockResolvedValue(MOCK_AUTH_RESPONSE);

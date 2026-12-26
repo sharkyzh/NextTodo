@@ -1,0 +1,79 @@
+.help-center input[type="search"]::-webkit-search-cancel-button {
+  display: none;
+}
+
+@media (width < 40rem) {
+  .help-center header h1 {
+    font-size: 1rem;
+    line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.help-center a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.prose-nexttodo.help-article {
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+
+.help-article section {
+  scroll-margin-top: 1.5rem;
+  outline: none;
+}
+
+.help-article section + section {
+  margin-top: 1.75rem;
+}
+
+.help-article section h2 {
+  margin-bottom: .7em;
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.help-article section h3 {
+  font-size: 1rem;
+}
+
+.help-article li {
+  margin-block: .5em;
+}
+
+.help-article :is(th, td) {
+  padding: .75rem .9rem;
+  vertical-align: top;
+  line-height: 1.7;
+}
+
+.help-article th {
+  min-width: 6.5rem;
+  font-weight: 600;
+}
+
+.help-article th:first-child {
+  width: 25%;
+}
+
+.help-article td:first-child code {
+  white-space: nowrap;
+}
+
+.help-article section blockquote {
+  border-left: 3px solid var(--brand);
+  border-radius: 0 .5rem .5rem 0;
+  padding: .4rem 1rem;
+  margin-block: 1rem;
+  color: var(--foreground);
+  background: var(--brand-soft);
+}
+
+.help-article img {
+  max-height: 70dvh;
+  width: auto;
+  margin-inline: auto;
+}

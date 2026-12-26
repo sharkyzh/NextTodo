@@ -1,8 +1,10 @@
-# 使用 MCP 管理任务
+# 用 AI 助手管理任务（MCP）
 
-[返回使用指南](../../README.md#功能) · [任务与排期](tasks.md) · [团队协作](workspaces.md) · [部署与升级](../../README.md#部署)
+[文档中心](../README.md) · [任务与排期](tasks.md) · [团队协作](workspaces.md) · [部署与升级](../../README.md#部署)
 
-**第一次连接**，从「设置 → MCP 访问令牌」复制服务地址，在 AI 客户端中添加 Streamable HTTP 连接。建议先用 OAuth 授予只读权限，核对工作区后再按需开放写入。NextTodo 已内置 MCP 服务，无需另启服务或配置模型密钥。
+想让 AI 助手列出今天到期的待办？可以通过 MCP 将客户端连接到一个工作区。请先确认团队允许[将任务内容提供给外部服务](../data-and-privacy.md#数据会发往哪里)。
+
+**第一次连接**，从「设置 → MCP 访问令牌」复制服务地址，在 AI 客户端中添加 Streamable HTTP 连接。站点已启用 OAuth 时，建议先用浏览器授权，只允许读取。连接成功后试试[整理自己的未完成任务](practices.md#让-ai-助手整理待办)。NextTodo 已内置 MCP 服务，无需另启服务或配置模型密钥。
 
 [Codex](#codex) · [Claude Code](#claude-code) · [Cursor](#cursor) · [验证连接](#验证连接) · [撤销授权](#撤销授权) · [启用 OAuth](#启用-oauth) · [连接排查](#连接排查)
 
@@ -177,7 +179,7 @@ Mcp__PublicOrigin=https://todo.example.com
 
 填写前端的公开 HTTPS 来源，保留非默认端口，省略路径和末尾斜杠。客户端使用的服务地址则要包含 `/api/mcp`。生产环境未配置此项时，OAuth 默认关闭，PAT 仍可使用。本地开发默认通过前端开发服务器访问 `http://localhost:15173/api/mcp`。
 
-升级前请[备份数据库、附件和 Data Protection 密钥环](../../README.md#版本升级)。按 [Windows](../../Deploy/README.md#mcp-接入检查) 或 [Linux](../../Deploy/linux/DEPLOY-LINUX.md#mcp-接入检查) 指南更新反向代理，再通过公开域名检查以下地址。
+升级前请[备份数据库、附件和 Data Protection 密钥环](../operations.md#准备可恢复的备份)。按 [Windows](../../Deploy/DEPLOY-WINDOWS.md#mcp-接入检查) 或 [Linux](../../Deploy/linux/DEPLOY-LINUX.md#mcp-接入检查) 指南更新反向代理，再通过公开域名检查以下地址。
 
 | 访问路径 | 预期结果 |
 | --- | --- |

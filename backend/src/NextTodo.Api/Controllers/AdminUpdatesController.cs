@@ -16,7 +16,15 @@ namespace NextTodo.Api.Controllers;
 public sealed class AdminUpdatesController(AdministrationService administration, IConfiguration configuration,
     TimeProvider clock) : ControllerBase
 {
-    public sealed record Entry(long At, string? Commit, string Result, bool Automatic, string? Channel, string? Version);
+    public sealed record CheckError(string Code, int? Limit, long? RetryAt)
+    {
+        public string Code { get; init; } = Code is "rateLimit" or "throttled" or "forbidden" or "unauthorized"
+            or "timeout" or "network" or "unavailable" or "asset" or "metadata" ? Code : "unknown";
+        public int? Limit { get; init; } = Code == "rateLimit" && Limit > 0 ? Limit : null;
+        public long? RetryAt { get; init; } = Code is "rateLimit" or "throttled" && RetryAt is > 0 and <= 9999999999 ? RetryAt : null;
+    }
+    public sealed record Entry(long At, string? Commit, string Result, bool Automatic, string? Channel, string? Version,
+        CheckError? CheckError = null);
     public sealed record ReleaseInfo(long PublishedAt, long Size, string Sha256, string Notes);
     public sealed record UpdateProgress(long DownloadedBytes, string? Step, string? Recovery, bool AccessDenied);
     public sealed record UpdateState(string Phase, string? Current, string? Latest, long? CheckedAt,
@@ -86,6 +94,9 @@ public sealed class AdminUpdatesController(AdministrationService administration,
         if (state == null || state.Phase is "checking" or "downloading" or "verifying" or "deploying") return Conflict();
         if (state.Source != "github" || state.Channel is not ("master" or "Dev")) return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (command.Action != "channel" && command.Channel != state.Channel) return Conflict();
+        if (command.Action is "check" or "channel" && state is
+            { Phase: "checkFailed", History: [{ Result: "checkFailed", CheckError.RetryAt: long retryAt }, ..] }
+            && retryAt > clock.GetUtcNow().ToUnixTimeSeconds()) return Conflict();
         if (command.Action == "install" && (state.Latest != command.Commit || state.Release?.Sha256 != command.Sha256 ||
             state.Current == null || state.Phase is "notForward" or "checkFailed" ||
             (state.Current == command.Commit && (state.LatestVersion == null || state.LatestVersion == AppVersion.Current))))

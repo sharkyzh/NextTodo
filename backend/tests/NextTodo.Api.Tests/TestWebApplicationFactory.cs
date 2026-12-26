@@ -111,7 +111,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
     private void CleanupDbFiles()
     {
         SqliteConnection.ClearAllPools();
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        foreach (var suffix in new[] { "", "-wal", "-shm", ".admin-init.txt" })
         {
             var path = _dbPath + suffix;
             if (File.Exists(path))

@@ -3,6 +3,7 @@ import { USERNAME_PATTERN, type AuthConfigResponse, type AuthResponse, type Invi
 import {
   AlertCircle,
   Check,
+  ExternalLink,
   Eye,
   EyeOff,
   Languages,
@@ -98,7 +99,7 @@ export function AuthView({
   const { locale, toggleLocale, t } = useI18n();
   const { theme, cycleTheme, palette, setPalette } = useTheme();
   const invitedRegistration = invitation?.canRegister === true;
-  const [mode, setMode] = useState<"login" | "register" | "reset">(invitedRegistration ? "register" : "login");
+  const [mode, setMode] = useState<"login" | "register" | "reset" | "adminSetup">(invitedRegistration ? "register" : "login");
   const [config, setConfig] = useState<AuthConfigResponse>({ registrationMode: "disabled" });
   const [reason, setReason] = useState("");
   const [code, setCode] = useState("");
@@ -134,7 +135,9 @@ export function AuthView({
   }, [invitedRegistration]);
 
   const registering = mode === "register";
-  const resetting = mode === "reset";
+  const settingAdmin = mode === "adminSetup";
+  const resetting = mode === "reset" || settingAdmin;
+  const resetLabel = t(settingAdmin ? "auth.adminSetup" : "auth.reset");
   const inviteOnly = config.registrationMode === "invite_only";
   const canRegister = !config.maintenance && (config.registrationMode === "open" || inviteOnly)
     && (invitation?.canRegister ?? true);
@@ -157,7 +160,7 @@ export function AuthView({
     setErrorState(null);
     setNotice(null);
 
-    const identifier = email.trim();
+    const identifier = settingAdmin ? "admin" : email.trim();
     const trimmedUsername = username.trim();
     if (mode === "login" && !identifier) {
       setErrorState({ kind: "key", key: "auth.errorLoginId" });
@@ -167,8 +170,17 @@ export function AuthView({
       setErrorState({ kind: "key", key: "auth.errorUsername" });
       return;
     }
-    if (mode !== "login" && !identifier.includes("@")) {
+    if ((registering || mode === "reset") && !identifier.includes("@")) {
       setErrorState({ kind: "key", key: "auth.errorInvalidEmail" });
+      return;
+    }
+    if (settingAdmin && !/^[a-f0-9]{32}$/i.test(code.trim())) {
+      setErrorState({ kind: "key", key: "auth.invalidAdminCode" });
+      return;
+    }
+    if (settingAdmin && (password.length < 8 || password.length > 128 ||
+      password.toUpperCase() === code.trim().toUpperCase())) {
+      setErrorState({ kind: "key", key: "auth.invalidAdminPassword" });
       return;
     }
     if (password.length < 8) {
@@ -193,8 +205,10 @@ export function AuthView({
     try {
       if (resetting) {
         await api.auth.reset({ email: identifier, code: code.trim(), password });
+        if (!isMountedRef.current) return;
         changeMode("login");
-        setNotice("auth.resetDone");
+        if (settingAdmin) setEmail(identifier);
+        setNotice(settingAdmin ? "auth.adminSetupDone" : "auth.resetDone");
         return;
       }
       await beforeAuthenticate?.();
@@ -253,11 +267,11 @@ export function AuthView({
     setNotice(null);
     setReason("");
     setCode("");
-    if (resetting || next === "reset") setPassword("");
+    if (resetting || next === "reset" || next === "adminSetup") setPassword("");
     setInviteCode("");
     setShowPassword(false);
     setErrorState(null);
-    if (registering) emailInput.current?.focus();
+    if (registering || next === "reset" || (resetting && next === "login")) emailInput.current?.focus();
   };
 
   return (
@@ -390,10 +404,10 @@ export function AuthView({
               id="auth-title"
               className="text-2xl font-semibold tracking-tight lg:text-[28px] lg:leading-9"
             >
-              {resetting ? t("auth.reset") : registering ? t("auth.createAccount") : t("auth.welcome")}
+              {resetting ? resetLabel : registering ? t("auth.createAccount") : t("auth.welcome")}
             </h1>
-            <p className="mt-1.5 text-sm text-muted-foreground">
-              {resetting ? t("auth.resetHelp") : registering && reviewRequired ? t("auth.review") : invitation
+            <p id="auth-help" className="mt-1.5 text-sm wrap-anywhere text-muted-foreground">
+              {settingAdmin ? t("auth.adminSetupHelp") : resetting ? t("auth.resetHelp") : registering && reviewRequired ? t("auth.review") : invitation
                 ? t(!invitation.canRegister ? "invite.loginOnly" : registering ? "invite.registerHint" : "invite.loginHint")
                 : registering
                 ? t(inviteOnly ? "auth.inviteDescription" : "auth.registerDescription")
@@ -472,26 +486,47 @@ export function AuthView({
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="auth-email">{t(mode === "login" ? "auth.loginId" : "auth.email")}</Label>
-              <Input
-                ref={emailInput}
-                id="auth-email"
-                type={mode === "login" ? "text" : "email"}
-                autoComplete={mode === "login" ? "username" : "email"}
-                autoCapitalize="none"
-                spellCheck={false}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={t(mode === "login" ? "auth.loginIdPlaceholder" : "auth.emailPlaceholder")}
-              />
-            </div>
+            {settingAdmin ? (
+              <div className="space-y-1.5">
+                <input type="hidden" autoComplete="username" value="admin" />
+                <Label htmlFor="auth-admin-code">{t("auth.adminCode")}</Label>
+                <Input
+                  id="auth-admin-code"
+                  type="password"
+                  autoComplete="one-time-code"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  aria-describedby="auth-help"
+                  autoFocus
+                  disabled={submitting}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                />
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="auth-email">{t(mode === "login" ? "auth.loginId" : "auth.email")}</Label>
+                <Input
+                  ref={emailInput}
+                  id="auth-email"
+                  autoFocus={notice === "auth.adminSetupDone"}
+                  type={mode === "login" ? "text" : "email"}
+                  autoComplete={mode === "login" ? "username" : "email"}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={t(mode === "login" ? "auth.loginIdPlaceholder" : "auth.emailPlaceholder")}
+                />
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="auth-password">{t(resetting ? "auth.newPassword" : "auth.password")}</Label>
               <div className="relative">
                 <Input
                   id="auth-password"
+                  disabled={settingAdmin && submitting}
                   type={showPassword ? "text" : "password"}
                   autoComplete={registering || resetting ? "new-password" : "current-password"}
                   autoCapitalize="none"
@@ -548,7 +583,7 @@ export function AuthView({
                 <Input id="auth-reason" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
               </div>
             )}
-            {resetting && (
+            {mode === "reset" && (
               <div className="space-y-1.5">
                 <Label htmlFor="auth-code">{t("auth.resetCode")}</Label>
                 <Input id="auth-code" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
@@ -561,7 +596,7 @@ export function AuthView({
               className="mt-1.5 h-auto min-h-12 w-full px-2 text-sm font-semibold whitespace-normal sm:text-[15px]"
             >
               {submitting && <Loader2 className="size-4 animate-spin" />}
-              {resetting ? t("auth.reset") : registering && reviewRequired ? t("auth.apply") : registering
+              {resetting ? resetLabel : registering && reviewRequired ? t("auth.apply") : registering
                 ? t(inviteOnly || invitation ? "auth.submitInvite" : "auth.submitRegister")
                 : t("auth.signIn")}
             </Button>
@@ -582,12 +617,25 @@ export function AuthView({
             </div>
           )}
 
-          {!registering && (
-            <Button variant="link" disabled={submitting} className="mx-auto mt-2 flex text-xs"
-              onClick={() => changeMode(resetting ? "login" : "reset")}>
-              {t(resetting ? "auth.backToLogin" : "auth.reset")}
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-x-2">
+            {mode === "reset" && (
+              <Button variant="link" disabled={submitting} onClick={() => changeMode("adminSetup")}
+                className="h-auto max-w-full px-2 whitespace-normal max-lg:min-h-11 pointer-coarse:min-h-11">
+                {t("auth.adminSetup")}
+              </Button>
+            )}
+            {!registering && (
+              <Button variant="link" disabled={submitting} className="px-2 max-lg:min-h-11 pointer-coarse:min-h-11"
+                onClick={() => changeMode(resetting ? "login" : "reset")}>
+                {t(resetting ? "auth.backToLogin" : "auth.reset")}
+              </Button>
+            )}
+            <Button asChild variant="link" className="px-2 max-lg:min-h-11 pointer-coarse:min-h-11">
+              <a href="/help/" target="_blank" rel="noopener noreferrer">
+                {t("help.title")} <ExternalLink className="size-3.5" aria-hidden="true" />
+              </a>
             </Button>
-          )}
+          </div>
           {/* T1: Subtle local demo quick-fill shortcuts (dev builds only) */}
           {import.meta.env.DEV && demoAccounts.length > 0 && (
             <div className="mt-5 border-t border-border pt-4">

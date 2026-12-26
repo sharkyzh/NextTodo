@@ -57,7 +57,7 @@ function Save-State($phase) {
     }
 }
 
-function Complete-Update($result, $automatic) {
+function Complete-Update($result, $automatic, $checkError = $null) {
     $entry = [ordered]@{
         at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
         commit = $state.latest
@@ -66,6 +66,7 @@ function Complete-Update($result, $automatic) {
         result = $result
         automatic = $automatic
     }
+    if ($checkError) { $entry.checkError = $checkError }
     $state.history = @(@($entry) + $state.history | Select-Object -First 20)
     Save-State $result
 }
@@ -74,15 +75,66 @@ $repository = 'sharkyzh/NextTodo'
 $releaseRoot = "https://github.com/$repository/releases/download"
 $activePhases = 'checking', 'downloading', 'verifying', 'deploying'
 
+function Stop-UpdateCheck($code, $diagnostic, $limit = $null, $retryAt = $null) {
+    $exception = [InvalidOperationException]::new("GitHub check failed ($code): $diagnostic")
+    $exception.Data['checkError'] = @{ code = $code; limit = $limit; retryAt = $retryAt }
+    throw $exception
+}
+
+function Stop-GitHubRequest($path, $failure) {
+    $response = $failure.Exception.Response
+    $status = [int]$response.StatusCode
+    $headers = $response.Headers
+    $code = 'unknown'
+    $limit = $remaining = $reset = $retryAfter = $retryAt = $null
+    if ($headers) {
+        if ($headers['X-RateLimit-Limit'] -match '^[1-9]\d{0,8}$') { $limit = [int]$headers['X-RateLimit-Limit'] }
+        if ($headers['X-RateLimit-Remaining'] -match '^\d{1,9}$') { $remaining = [int]$headers['X-RateLimit-Remaining'] }
+        if ($headers['X-RateLimit-Reset'] -match '^\d{1,10}$') { $reset = [long]$headers['X-RateLimit-Reset'] }
+        if ($headers['Retry-After'] -match '^\d{1,5}$') { $retryAfter = [int]$headers['Retry-After'] }
+    }
+    if ($status -in 403, 429) {
+        # Use the body only for classification. It may contain the caller's IP.
+        $detail = $failure.ErrorDetails.Message
+        if (!$detail) {
+            try {
+                $reader = [IO.StreamReader]::new($response.GetResponseStream())
+                try { $detail = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            } catch { $detail = '' }
+        }
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        if ($remaining -eq 0 -or $detail -match 'API rate limit exceeded') {
+            $code = 'rateLimit'
+            if ($reset -gt $now -and $reset -le ($now + 86400)) { $retryAt = $reset }
+        } elseif ($status -eq 429 -or $retryAfter -or $detail -match 'secondary rate limit|abuse detection') {
+            $code = 'throttled'
+        } else {
+            $code = 'forbidden'
+        }
+        if ($retryAfter -and $retryAfter -le 86400) { $retryAt = $now + $retryAfter }
+    } elseif ($status -eq 401) { $code = 'unauthorized' }
+    elseif ($status -eq 408 -or $failure.Exception.Status -eq 'Timeout') { $code = 'timeout' }
+    elseif ($status -ge 500) { $code = 'unavailable' }
+    elseif (!$response -and $failure.Exception -is [Net.WebException]) { $code = 'network' }
+
+    $diagnostic = "GET $path HTTP=$status transport=$($failure.Exception.Status) limit=$limit remaining=$remaining reset=$reset retryAfter=$retryAfter"
+    if ($code -ne 'rateLimit') { $limit = $null }
+    Stop-UpdateCheck $code $diagnostic $limit $retryAt
+}
+
 function Get-GitHubJson($path) {
     $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'NextTodo-Updater' }
     try {
         $response = Invoke-WebRequest -UseBasicParsing -Headers $headers -TimeoutSec 30 -MaximumRedirection 0 -Uri "https://api.github.com/repos/$repository/$path"
     } catch {
         if ($path -eq 'releases/latest' -and $_.Exception.Response.StatusCode -eq 404) { return $null }
-        throw
+        Stop-GitHubRequest $path $_
     }
-    $result = [Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json
+    try {
+        $result = [Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json
+    } catch {
+        Stop-UpdateCheck 'metadata' "GET $path returned invalid JSON."
+    }
     return $result
 }
 
@@ -112,7 +164,7 @@ function Get-ChannelRelease($channel) {
 function Get-ReleaseAsset($release, $pattern) {
     $assets = @($release.assets | Where-Object { $_.name -cmatch $pattern -and $_.state -eq 'uploaded' })
     if ($assets.Count -ne 1 -or $assets[0].size -le 0 -or $assets[0].digest -cnotmatch '^sha256:[0-9a-f]{64}$') {
-        throw "Missing or ambiguous release asset or digest on $($release.tag_name)."
+        Stop-UpdateCheck 'asset' "Missing or ambiguous release asset or digest on $($release.tag_name) ($pattern)."
     }
     return $assets[0]
 }
@@ -124,7 +176,7 @@ function Get-Candidate {
     $zip = Get-ReleaseAsset $release ("^nexttodo-" + [regex]::Escape($tag) + '-\d{8}-\d{6}-\d{3}-windows-x64\.zip$')
     $metadata = Get-ReleaseAsset $release '^manifest\.json$'
     $ref = Get-GitHubJson "git/ref/tags/$tag"
-    if ($ref.object.type -ne 'commit' -or $ref.object.sha -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid release tag.' }
+    if ($ref.object.type -ne 'commit' -or $ref.object.sha -cnotmatch '^[0-9a-f]{40}$') { Stop-UpdateCheck 'metadata' "Invalid release tag $tag." }
     $notes = [string]$release.body
     return [pscustomobject]@{
         version = $tag.Substring(1); commit = $ref.object.sha
@@ -280,8 +332,13 @@ function Invoke-Update($action, $commit, $automatic, $sha256) {
         }
         Complete-Update 'success' $automatic
     } catch {
-        Write-Warning $_.Exception.Message
-        Complete-Update $failure $automatic
+        $checkError = $_.Exception.Data['checkError']
+        if ($failure -eq 'checkFailed' -and !$checkError) {
+            Write-Warning "Update check failed at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.GetType().Name)"
+        } else {
+            Write-Warning $_.Exception.Message
+        }
+        Complete-Update $failure $automatic $checkError
     } finally {
         if ($work -and $work -ceq $workPath -and [IO.Directory]::Exists($work)) {
             Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue

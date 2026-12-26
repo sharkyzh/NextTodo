@@ -25,8 +25,8 @@ if ($CheckOnly) {
         if (Test-Path -LiteralPath "$root\update-worker.ps1") {
             Write-Warning "Existing worker files found in $root. Check the task and files before reinstalling."
         } else {
-            Write-Host 'First setup: prepare the account, updater\inbox and permissions per Deploy\README.md.'
-            Write-Host 'From the repository root in Windows PowerShell, choose one after setup:'
+            Write-Host 'First setup: prepare the account, updater\inbox and permissions per DEPLOY-WINDOWS.md (ZIP root) or Deploy\DEPLOY-WINDOWS.md (repository).'
+            Write-Host 'From the extracted full ZIP or repository root in Windows PowerShell, choose one after setup.'
             Write-Host '  .\Deploy\install-update-worker.ps1 -CurrentUser  # At logon, no password'
             Write-Host '  .\Deploy\install-update-worker.ps1 -Credential (Get-Credential)  # Elevated, dedicated account at startup'
         }
@@ -65,7 +65,7 @@ if ($task) {
     throw 'Task already registered. Do not overwrite an existing worker.'
 }
 if (!(Test-Path -LiteralPath "$root\inbox" -PathType Container)) {
-    throw 'Prepare updater and inbox permissions first. See Deploy/README.md.'
+    throw 'Prepare updater and inbox permissions first. See DEPLOY-WINDOWS.md (ZIP root) or Deploy\DEPLOY-WINDOWS.md (repository).'
 }
 foreach ($name in 'update-worker.ps1', 'upgrade.ps1') {
     if (Test-Path -LiteralPath "$root\$name") { throw "Already exists: $root\$name" }

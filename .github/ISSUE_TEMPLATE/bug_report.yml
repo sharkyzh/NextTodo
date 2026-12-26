@@ -1,0 +1,40 @@
+name: 缺陷反馈 / Bug report
+description: 报告可复现的非安全问题或文档错误。Report a bug or documentation error without security implications.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **这是公开表单。请用中文或英文填写。** 请勿公开越权、凭据泄露等安全问题。
+        产品漏洞请优先使用 [GitHub 私密漏洞报告](https://github.com/sharkyzh/NextTodo/security/advisories/new)。若入口未开放或无法访问，请通过已知私密渠道联系维护者。如遇站点安全事件或无法联系维护者，请私下联系部署方。
+        请用演示数据，遮盖个人资料、站点地址和任务内容。请勿上传配置、数据库、原始日志、邀请码、Cookie 或令牌。
+
+        **This form is public. Use English or Chinese.** Keep security issues such as unauthorized access or leaked credentials private.
+        For product vulnerabilities, try [GitHub Private Vulnerability Reporting](https://github.com/sharkyzh/NextTodo/security/advisories/new) first. If the form is unavailable, contact a maintainer through a known private channel. For site incidents or help reaching a maintainer, contact your site operator privately.
+        Use demo data. Redact personal details, site addresses, and task content. Omit configuration files, databases, raw logs, invite codes, cookies, and tokens.
+  - type: textarea
+    id: environment
+    attributes:
+      label: 版本与环境 / Version and environment
+      description: |
+        在「设置 → 关于 NextTodo」查看版本。附上相关的部署方式、浏览器、设备和时区。文档问题可填页面和章节。
+        Include the version from Settings → About NextTodo, deployment method, browser, device, and time zone as relevant. For docs, give the page and section.
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 从哪一页开始，依次做了什么？如有必要，请说明工作区角色。Give the starting page, actions in order, and workspace role if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果 / Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果 / Actual behavior
+      description: 可补充出现频率、脱敏后的错误提示或截图。Include frequency, a redacted error message, or a sanitized screenshot if useful.
+    validations:
+      required: true

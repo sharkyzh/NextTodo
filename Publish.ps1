@@ -52,7 +52,8 @@ try {
     if ($buildFrontend) {
         Write-Host 'Building frontend...'
         & $pnpm --dir $frontendDirectory run build --outDir $frontendOutput --no-emptyOutDir
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $frontendOutput 'index.html') -PathType Leaf)) {
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $frontendOutput 'index.html') -PathType Leaf) -or
+            -not (Test-Path -LiteralPath (Join-Path $frontendOutput 'help/index.html') -PathType Leaf)) {
             throw "Frontend build failed (exit code $LASTEXITCODE)."
         }
     }
@@ -72,6 +73,12 @@ try {
         }
     }
 
+    foreach ($name in 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.frontend.txt', 'THIRD_PARTY_NOTICES.backend.txt') {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $StagingDirectory
+    }
+    if (Get-ChildItem -LiteralPath $StagingDirectory -File -Recurse -Force -Filter '*.admin-init.txt') {
+        throw 'Administrator setup files must not be included in a release.'
+    }
     @{ version = $version } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $StagingDirectory 'version.json') -Encoding ASCII
     if ($publishRelease) {
         Rename-Item -LiteralPath $StagingDirectory -NewName $releaseName

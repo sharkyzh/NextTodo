@@ -33,6 +33,7 @@ import {
   Inbox,
   Kanban,
   Layers,
+  BookOpen,
   LogOut,
   Monitor,
   Moon,
@@ -1174,6 +1175,11 @@ export function Sidebar({
                   </a>
                 </DropdownMenuItem>
               )}
+              <DropdownMenuItem asChild>
+                <a href="/help/" target="_blank" rel="noopener noreferrer">
+                  <BookOpen className="size-3.5" />{t("help.title")}
+                </a>
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onSelect={onLogout}>
                 <LogOut className="h-3.5 w-3.5" />

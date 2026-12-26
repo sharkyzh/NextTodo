@@ -1,6 +1,10 @@
-# NextTodo 打包与 Windows 部署
+# NextTodo 构建与发布维护
 
-Linux x64 的 systemd + Nginx 和 Docker Compose 部署步骤见 Linux 包根目录的 `DEPLOY-LINUX.md`，仓库内位于 `Deploy/linux/DEPLOY-LINUX.md`。下文的计划任务、网页在线升级和 IIS 配置仅适用于 Windows。
+[English](README.en.md)
+
+**只想安装或升级？** 请使用 [Windows 安装手册](DEPLOY-WINDOWS.md) 或 [Linux 安装手册](linux/DEPLOY-LINUX.md)。两个平台的完整 ZIP 均在根目录提供对应手册。升级已有站点前先看[版本选择和恢复演练](../docs/operations.md)。
+
+本文供从源码打包、管理发布通道或维护 Windows 更新程序的人员使用。开发环境和测试命令见[开发指南](../docs/development.md)。
 
 ## 软件版本
 
@@ -32,6 +36,17 @@ Changelog:
 ```
 
 运行 `node --test Deploy/changelog.test.cjs` 可在临时 Git 仓库中验证更新日志、钩子、发布推送和标签校验。
+
+### 正式版发布说明
+
+保留自动生成的分类日志。整理正式版时，在发布说明开头优先说明用户需要做什么，链接到**该版本**的使用和部署指南。跨版本升级要核对中间版本的要求。
+
+| 部分 | 发布前核对 |
+| --- | --- |
+| 主要变化 | 选取影响最大的功能，说明谁可以使用、如何打开及是否默认开启 |
+| 升级前必读 | 写明验证过的升级起点、停服要求、数据与配置兼容性，以及 Windows 更新程序或反向代理是否需单独更新 |
+| 已知限制与回退 | 列出受影响的平台、可行处理方法、所需的恢复点及数据损失范围 |
+| 下载与验收 | 核对两个平台的完整 ZIP、校验文件、包内手册、健康检查和版本号 |
 
 ## GitHub Actions 自动发布
 
@@ -81,8 +96,10 @@ Gitea 全量推送镜像会删除仅存在于 GitHub 的标签。新流程由 Gi
 
 默认在 `Deploy/dist/` 生成 `nexttodo-v<软件版本>-<时间戳>-windows-x64.zip`。解压后，`version.json` 记录本次构建的完整软件版本，`manifest.env` 中的 `VERSION` 是软件版本，`BUILD_ID` 是构建时间戳。脚本只生成文件，不启动服务。
 
+每个 ZIP 根目录都包含 [LICENSE](../LICENSE)、[NOTICE](../NOTICE)、[第三方声明索引](../THIRD_PARTY_NOTICES.md)及前后端两份许可文本。单独分发前端或独立文档站时，保留静态文件中的 `licenses/` 目录。更新依赖或引入第三方素材后，请在打包前[核对声明](../THIRD_PARTY_NOTICES.md#更新依赖时)。
+
 - `-IncludeLinux` 仅适用于 `-Component All`，共用一次前后端构建，额外生成同版本、同时间戳的 `*-linux-x64.zip`。Linux 包包含 systemd、Nginx 和 Compose 配置，省略 IIS 配置和 Windows 升级脚本。GitHub 发布时由 `package-release.ps1` 另行生成校验文件和清单。
-- `-Component` 默认为 `All`。单组件包仅含所选组件及其配套文件、清单和本文档。
+- `-Component` 默认为 `All`。单组件包仅含所选组件及其配套文件、清单和 Windows 手册，不能单独用来首次安装。
 - `-Configuration` 控制后端发布配置，默认为 `Release`，可选 `Debug`。前端始终执行 Vite 生产构建。
 - 仅在依赖已安装且锁文件未变化时使用 `-SkipInstall`，仅在 .NET 依赖已还原时使用 `-SkipRestore`。
 - `-OutputDirectory` 的相对路径以调用目录为准。`-KeepStaging` 保留本次的 `staging-<时间戳>/` 目录。失败时中间文件会保留，便于排查。
@@ -140,41 +157,17 @@ Gitea 全量推送镜像会删除仅存在于 GitHub 的标签。新流程由 Gi
 - `-CheckOnly` 检查任务状态、`state.json` 中的通道和 `worker.lock` 的独占锁。若任务正在运行且检查正常，页面仍提示未连接，请核对 API 的 `Updates:Directory`（默认是后端目录同级的 `updater`）和 API 服务账号对上述文件的读取权限。检查命令使用运行命令的账号，无法验证 API 账号的权限。
 
 - 更新通道默认为正式版 `master`，可由 Root 切换为 Beta 版 `Dev`。切换会保存选择并重新检查所选分支，不会立即安装。已开启的每日自动更新会跟随新通道。若从旧版仅支持 Dev 的更新程序迁移，请先停止任务，替换安装目录中的更新脚本并重启任务。首次读取无通道信息的旧状态时会清空旧候选版本，默认选中正式版并关闭自动更新，请核对后再开启。
-- 「检查更新」读取公开 GitHub Releases 元数据、标签和提交关系。正式版查询 Latest，Beta 仅选择非草稿的 Beta 预发布。手动安装要确认通道、提交和 ZIP 的 SHA256。若安装包变化，请重新确认。若版本更旧或发布提交不包含已安装的提交，会跳过升级。GitHub 匿名 API 有访问频率限制，遇到限流请稍后重试。
+- 「检查更新」读取公开 GitHub Releases 元数据、标签和提交关系。正式版查询 Latest，Beta 仅选择非草稿的 Beta 预发布。手动安装要确认通道、提交和 ZIP 的 SHA256。若安装包变化，请重新确认。若版本更旧或发布提交不包含已安装的提交，会跳过升级。
+- GitHub 匿名 API 额度由同一出口 IP 共享。遇到限流且 GitHub 提供了有效的重试时间时，页面按浏览器本地时间显示预计恢复时间，在倒计时结束前暂停手动检查和切换通道。倒计时结束后可手动重试。若提示访问被拒绝，请核对更新账号的代理和访问权限。
+- 新版 `update-worker.ps1` 会将检查失败原因写入对应的历史记录，`worker.log` 记录请求路径、HTTP 状态及可用的限流数据。已有安装需按上面的迁移步骤更新脚本并重启计划任务。旧记录仍显示通用提示。
 - 默认关闭自动更新。Root 确认开启后，更新程序在服务器本地时间每天 03:00 这一分钟检查一次。错过该分钟不补跑，更新程序离线时可在恢复后手动检查。关闭自动更新不影响手动操作。请为升级安排暂停写入的维护窗口，升级期间避免同时运行 `Upgrade.cmd`。服务重启时页面会重试，成功后重新加载页面以使用最新前端。
 - 独立进程每 3 秒检查本地请求，超过 120 秒的请求会过期。只有检查或升级时才访问 GitHub。安装前核对 GitHub 提供的清单和 ZIP 摘要、包大小、通道、组件、版本、提交号及 DLL 产品版本。下载或校验失败不会停服。SHA256 验证完整性，发布权限仍需妥善保护。
 - 通过校验后只调用已安装的 `upgrade.ps1`，不会执行 ZIP 中的脚本。更新程序自身不随网站升级，请按上述迁移步骤手动维护。网页显示最近 20 条升级或失败记录，详细输出见 `updater\worker.log`。部署失败或中断后先核实服务、数据和回滚状态。若要停用整个功能，禁用并停止计划任务即可。
 - 要启用详细进度，更新网站后还需按上述迁移步骤同时替换 `update-worker.ps1` 和 `upgrade.ps1`。旧版 GitHub 更新程序仍显示检查、下载、校验和部署四个阶段。新版的百分比仅表示 ZIP 已下载的字节占比。服务停止期间页面会保留最后收到的进度并自动重连，可能跳过备份、安装等中间步骤。看到本次升级成功后页面会自动刷新。
 - 在仓库执行 `.\Deploy\test-update-worker.ps1` 可离线验证调度、下载字节统计、版本确认和失败处理。该测试模拟远程访问和部署，只在临时目录读写状态。
 
-## 部署后端
+## 安装包交付检查
 
-1. 在安装了 ASP.NET Core 11 运行时的 Windows x64 主机上解压。首次部署将包根目录的 `appsettings.Production.json.example` 复制为 `backend/appsettings.Production.json`，修改前端 HTTPS 来源、SQLite 和附件路径。为后端进程授予持久化目录读写权限。
-2. 在服务环境中设置 `ASPNETCORE_ENVIRONMENT=Production` 和 `Jwt__SigningKey`。签名密钥应为独立生成的随机值，至少 32 个 UTF-8 字节。不要把密钥写入发布包。
-3. 进入 `backend/`，执行 `dotnet NextTodo.Api.dll --urls http://127.0.0.1:15180`。如将后端单独托管在 IIS，安装 .NET 11 Hosting Bundle 并将后端站点绑定至相同地址。
-
-升级前停止旧进程，同时备份数据库（含 WAL）和整个附件目录（含 `.nexttodo-store`）。沿用服务器上的生产配置和密钥。新版本首次启动可能升级数据库，回退时应配套恢复同一时点的备份。
-
-## 部署前端
-
-将 IIS HTTPS 站点根目录指向 `frontend/`，安装 URL Rewrite 2.0 和 Application Request Routing，启用 ARR 代理。包内 `web.config` 将 `/api` 及 OAuth 发现请求转发至 `http://127.0.0.1:15180`，其他非文件、非目录的路径回退到 `index.html`。若后端地址不同，请同步修改转发地址。代理请求体上限至少设为 11,000,000 字节，以支持附件上传。
-
-## MCP 接入检查
-
-MCP 与现有后端共用端口。包内 `frontend/web.config` 的 `NextTodo API` 规则已覆盖 `/api/mcp`。从旧版在线升级时会保留原有 `web.config`，请核对实际生效的规则。
-
-**可选的 OAuth 浏览器授权**　为后端服务配置 `Mcp__PublicOrigin=https://todo.example.com` 并重启。使用前端的实际 HTTPS 来源，含非默认端口，不加路径和末尾斜杠。保留 Data Protection 密钥环，丢失密钥后客户端需要重新注册和授权。未配置公开来源时仍可使用个人访问令牌。
-
-升级时将新版模板的 `NextTodo API` 匹配规则和 `Prevent framing MCP consent` 出站规则合并到现有配置，保留自定义转发目标和访问控制。通过公开域名逐项检查。
-
-- `/.well-known/oauth-protected-resource/api/mcp` 和 `/.well-known/oauth-protected-resource` 应返回 JSON，`resource` 为完整的 HTTPS 服务地址，以 `/api/mcp` 结尾。
-- `/.well-known/oauth-authorization-server` 应返回 JSON，`issuer` 与公开来源一致。`/api/mcp-oauth/` 下的接口走原 API 代理。保留后端的 401 响应及 `WWW-Authenticate` 头，避免 IIS 自定义错误页替换响应。
-- `/mcp/authorize` 应返回前端页面。已有内容安全策略时，在该页面的策略中加入 `frame-ancestors 'none'`。用支持动态注册和 PKCE S256 的 MCP 客户端添加服务地址并发起登录，选择只读权限，验证后在「设置 → MCP 访问令牌」撤销该授权。
-
-**个人访问令牌与代理检查**
-
-1. 确认 IIS 将 `https://todo.example.com/api/mcp` 的请求按原路径转发给后端。换成实际域名，确保 API 规则先于网页回退规则执行。若客户端收到 HTML，检查是否回退到了 `index.html` 或被重定向到了登录页。
-2. 检查 ARR 和上游网关是否保留 `Authorization`、`Accept`、`Content-Type` 和客户端传入的 `Origin`。允许流式响应，避免缓存或长时间缓冲该路径的响应。不要记录认证头或将令牌放入 URL。
-3. 在「设置 → MCP 访问令牌」创建短期只读令牌。用支持 Streamable HTTP 的客户端连接设置页显示的地址，使用 Bearer 认证调用 `nexttodo_list_workspaces`。应只返回授权的工作区。测试结束后撤销测试令牌，再次调用应返回 HTTP 401。
-
-若首次调用就返回 401，检查令牌是否有效及代理是否丢弃了认证头。若返回 403，检查维护状态和请求来源。客户端发送 `Origin` 时，该来源必须在后端 `Cors:AllowedOrigins` 中，仅添加可信来源。
+- 对照 [Windows 首次安装](DEPLOY-WINDOWS.md#首次安装)及 [Linux 首次安装](linux/DEPLOY-LINUX.md#首次安装)，确保完整 ZIP 的根目录能直接找到对应手册和平台文件。手册中的命令应能在解压后执行，无需源码。
+- Windows 首装示例将数据库和附件放在 `C:\tools\NextTodo\data`。示例只用于新站点。升级时保留已有路径，安装目录之外的数据、配置和密钥必须单独备份。
+- 使用隔离环境验证 [Windows 登录与验收](DEPLOY-WINDOWS.md#首次登录与验收)和 [Linux 登录与验收](linux/DEPLOY-LINUX.md#首次登录与验收)。启用 OAuth 时分别核对 [IIS](DEPLOY-WINDOWS.md#mcp-接入检查) 与 [Nginx](linux/DEPLOY-LINUX.md#mcp-接入检查) 规则。

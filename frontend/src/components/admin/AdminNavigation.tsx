@@ -8,6 +8,7 @@ import {
   Download,
   History,
   LayoutDashboard,
+  BookOpen,
   LogOut,
   Monitor,
   Moon,
@@ -563,6 +564,11 @@ export function AdminNavigation({
                 }}>
                   <ArrowLeft className="size-3.5" />
                   {t("admin.back")}
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <a href="/help/?page=guide/administration.md" target="_blank" rel="noopener noreferrer">
+                    <BookOpen className="size-3.5" />{t("help.title")}
+                  </a>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={() => {
