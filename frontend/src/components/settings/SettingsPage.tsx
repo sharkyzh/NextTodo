@@ -18,6 +18,7 @@ import {
 } from "@contracts/api";
 import {
   ArrowLeft,
+  KeyRound,
   Bell,
   Building2,
   Info,
@@ -58,6 +59,7 @@ import {
 import { ShortcutsSection } from "./sections/ShortcutsSection";
 import { NotificationTabs } from "./sections/PushNotifications";
 import { TeamsSection } from "./sections/TeamsSection";
+import { McpSection } from "./sections/McpSection";
 
 export type { SettingsSectionId };
 
@@ -119,6 +121,7 @@ const NAV_ITEMS: readonly NavItemDef[] = [
   { id: "appearance", icon: Palette, group: "account" },
   { id: "preferences", icon: SlidersHorizontal, group: "account" },
   { id: "notifications", icon: Bell, group: "account" },
+  { id: "mcp", icon: KeyRound, group: "account" },
   { id: "shortcuts", icon: Keyboard, group: "workspace" },
   { id: "workspaces", icon: Building2, group: "workspace" },
   { id: "about", icon: Info, group: "workspace" },
@@ -215,11 +218,11 @@ export function SettingsPage({
 
   const visibleNavItems = user
     ? NAV_ITEMS
-    : NAV_ITEMS.filter((item) => item.id !== "profile");
+    : NAV_ITEMS.filter((item) => item.id !== "profile" && item.id !== "mcp");
 
   const resolvedSection: SettingsSectionId = (() => {
     const candidate = activeSection ?? uncontrolledSection;
-    if (candidate === "profile" && !user) {
+    if ((candidate === "profile" || candidate === "mcp") && !user) {
       return "appearance";
     }
     return candidate;
@@ -405,6 +408,7 @@ export function SettingsPage({
             </NotificationTabs>
           )}
 
+          {resolvedSection === "mcp" && user && <McpSection key={user.id} workspaces={workspaces} />}
           {resolvedSection === "shortcuts" && <ShortcutsSection />}
 
           {resolvedSection === "about" && (

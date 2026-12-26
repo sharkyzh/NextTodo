@@ -5,6 +5,10 @@ import type {
   UpdateCommand,
   AuthResponse,
   ChangePasswordRequest,
+  CreateMcpTokenRequest,
+  McpOAuthDecision,
+  McpOAuthPreview,
+  McpTokenDto,
   CreateProjectRequest,
   CreateSubtaskRequest,
   CreateTagRequest,
@@ -19,6 +23,8 @@ import type {
   ProjectDto,
   PushChannelDto,
   PushLogDto,
+  PushLogPage,
+  PushLogQuery,
   PushScope,
   SavePushChannel,
   RegenerateInviteCodeResponse,
@@ -58,6 +64,18 @@ function taskAttachmentsPath(workspaceId: string, taskId: string) {
 }
 
 export const api = {
+  mcpOAuth: {
+    preview: (request: string, signal: AbortSignal) =>
+      apiRequest<McpOAuthPreview>("/mcp-oauth/preview", { method: "POST", body: { request }, signal }),
+    decide: (body: McpOAuthDecision, signal: AbortSignal) =>
+      apiRequest<{ redirectUri: string }>("/mcp-oauth/decision", { method: "POST", body, signal }),
+  },
+  mcpTokens: {
+    list: (signal?: AbortSignal) => apiRequest<McpTokenDto[]>("/mcp-tokens", { signal }),
+    create: (body: CreateMcpTokenRequest) =>
+      apiRequest<{ token: McpTokenDto; secret: string }>("/mcp-tokens", { method: "POST", body }),
+    revoke: (id: string) => apiRequest<void>(`/mcp-tokens/${id}`, { method: "DELETE" }),
+  },
   admin: {
     pushApps: (signal: AbortSignal) => apiRequest<PushAppInfo[]>("/admin/push-apps", { signal }),
     testPushApp: (body: PushAppInfo) => apiRequest<void>("/admin/push-apps/test", { method: "POST", body }),
@@ -400,7 +418,8 @@ export const api = {
       save: (body: SavePushChannel) => apiRequest<PushChannelDto>(base, { method: "PUT", body }),
       remove: (id: string) => apiRequest<void>(`${base}/${id}`, { method: "DELETE" }),
       test: (id: string) => apiRequest<PushLogDto>(`${base}/${id}/test`, { method: "POST" }),
-      history: () => apiRequest<PushLogDto[]>(`${base}/history`),
+      history: (body: PushLogQuery, signal: AbortSignal) =>
+        apiRequest<PushLogPage>(`${base}/history/search`, { method: "POST", body, signal }),
     };
   },
 

@@ -17,7 +17,8 @@ public sealed class TasksAndViewsTests
     public async Task Search_FiltersBeforeLoadingTasksAndLimitsOrderedMatches_SummaryUsesOneTaskQuery()
     {
         var counter = new TaskQueryCounter();
-        await using var factory = new TestWebApplicationFactory();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
         await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.ConfigureDbContext<NextTodoDbContext>(options => options.AddInterceptors(counter))));
         var client = new TestApiClient(host.CreateClient());
@@ -31,6 +32,7 @@ public sealed class TasksAndViewsTests
             await client.PostJsonAsync(path, new { title }));
         await CreateAsync("Unrelated");
         var first = await CreateAsync("发布文档");
+        clock.Advance(TimeSpan.FromMinutes(1));
         var second = await CreateAsync("Release");
         (await client.PostJsonAsync($"{path}/{second.Id}/subtasks", new { title = "发布 CAFÉ" })).EnsureSuccessStatusCode();
 
@@ -44,8 +46,8 @@ public sealed class TasksAndViewsTests
         }
 
         await AssertMatchesAsync("不存在", "");
-        await AssertMatchesAsync("发布", "", first.Id, second.Id);
-        await AssertMatchesAsync("发布", "&limit=1", first.Id);
+        await AssertMatchesAsync("发布", "", second.Id, first.Id);
+        await AssertMatchesAsync("发布", "&limit=1", second.Id);
         await AssertMatchesAsync("发布 café", "", second.Id);
         await AssertMatchesAsync("RELEASE", "&limit=100", second.Id);
         foreach (var invalid in new[] { 0, 101 })
@@ -455,6 +457,7 @@ public sealed class TasksAndViewsTests
         }));
 
         // Task C: Due at 15:45Z (Today in both UTC+8 and UTC+0)
+        fakeClock.Advance(TimeSpan.FromSeconds(1));
         var due1545 = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostJsonAsync($"/api/workspaces/{ws.Id}/tasks", new
         {
             title = "Due before UTC+8 midnight",
@@ -497,7 +500,7 @@ public sealed class TasksAndViewsTests
         // UTC+8 (+480): Today has overdue + 15:45Z; Upcoming has 16:15Z
         var todayUtc8 = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
             await admin.GetAsync($"/api/workspaces/{ws.Id}/tasks?view=today&tzOffsetMinutes=480"));
-        Assert.Equal([overdueTask.Id, due1545.Id], todayUtc8.Items.Select(t => t.Id).ToArray());
+        Assert.Equal([due1545.Id, overdueTask.Id], todayUtc8.Items.Select(t => t.Id).ToArray());
 
         var upcomingUtc8 = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
             await admin.GetAsync($"/api/workspaces/{ws.Id}/tasks?view=upcoming&tzOffsetMinutes=480"));
@@ -570,7 +573,7 @@ public sealed class TasksAndViewsTests
     }
 
     [Fact]
-    public async Task TaskListOrdering_GroupsOpenTasksByStatusThenPosition_AndOrdersUpcomingByDueAtThenStatusThenPosition()
+    public async Task TaskListOrdering_ShowsNewestTodosFirstWithinStatus_AndKeepsUpcomingByDueDate()
     {
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero));
         await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
@@ -586,13 +589,13 @@ public sealed class TasksAndViewsTests
         var dueTomorrow = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
         var dueNextWeek = new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero);
 
-        // Create tasks with overlapping dense positions across todo (0, 1), in_progress (0, 1), and done (0)
         var todo0 = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostJsonAsync($"/api/workspaces/{ws.Id}/tasks", new
         {
             title = "Todo 0",
             status = "todo",
             dueAt = dueToday
         }));
+        clock.Advance(TimeSpan.FromMinutes(1));
         var todo1 = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostJsonAsync($"/api/workspaces/{ws.Id}/tasks", new
         {
             title = "Todo 1",
@@ -618,13 +621,13 @@ public sealed class TasksAndViewsTests
             dueAt = dueToday
         }));
 
-        // All / Inbox / Today views must group in_progress (pos 0, 1) before todo (pos 0, 1) — never interleaved!
+        // Keep in-progress tasks in position order ahead of the newest-first todo group.
         foreach (var query in new[] { "view=all", "view=inbox", "view=today&tzOffsetMinutes=0" })
         {
             var listed = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
                 await admin.GetAsync($"/api/workspaces/{ws.Id}/tasks?{query}"));
             Assert.Equal(
-                [ip0.Id, ip1.Id, todo0.Id, todo1.Id],
+                [ip0.Id, ip1.Id, todo1.Id, todo0.Id],
                 listed.Items.Select(t => t.Id).ToArray());
         }
 
@@ -632,7 +635,7 @@ public sealed class TasksAndViewsTests
         var allWithDone = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
             await admin.GetAsync($"/api/workspaces/{ws.Id}/tasks?view=all&includeCompleted=true"));
         Assert.Equal(
-            [ip0.Id, ip1.Id, todo0.Id, todo1.Id, done0.Id],
+            [ip0.Id, ip1.Id, todo1.Id, todo0.Id, done0.Id],
             allWithDone.Items.Select(t => t.Id).ToArray());
 
         // Upcoming view: DueAt ASC first, then status group (in_progress -> todo -> done), then Position ASC
@@ -657,6 +660,7 @@ public sealed class TasksAndViewsTests
             status = "in_progress",
             dueAt = dueTomorrow
         }));
+        clock.Advance(TimeSpan.FromMinutes(1));
         var upcomingEarlierTodo1 = await TestApiClient.ReadJsonAsync<TaskDto>(await admin.PostJsonAsync($"/api/workspaces/{ws.Id}/tasks", new
         {
             title = "Upcoming Earlier Todo 1",
@@ -671,11 +675,11 @@ public sealed class TasksAndViewsTests
             [upcomingEarlierIp.Id, upcomingEarlierTodo0.Id, upcomingEarlierTodo1.Id, upcomingLaterIp.Id],
             upcoming.Items.Select(t => t.Id).ToArray());
 
-        // Project view (no view parameter) orders by status group then Position
+        // The project list uses the default order even for tasks with the same due date.
         var byProject = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
             await admin.GetAsync($"/api/workspaces/{ws.Id}/tasks?projectId={project.Id}"));
         Assert.Equal(
-            [upcomingLaterIp.Id, upcomingEarlierIp.Id, upcomingEarlierTodo0.Id, upcomingEarlierTodo1.Id],
+            [upcomingLaterIp.Id, upcomingEarlierIp.Id, upcomingEarlierTodo1.Id, upcomingEarlierTodo0.Id],
             byProject.Items.Select(t => t.Id).ToArray());
     }
 }

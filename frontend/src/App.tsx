@@ -57,6 +57,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { AuthView } from "@/components/auth/AuthView";
+import { McpAuthorization } from "@/components/auth/McpAuthorization";
 import { useInviteLink } from "@/components/auth/useInviteLink";
 import { WorkspaceShell } from "@/components/workspace/WorkspaceShell";
 import { SiteContext, SiteNotice, TeamUsage, type SiteAccess } from "@/components/admin/SiteAccess";
@@ -1406,13 +1407,18 @@ function AppContent() {
     }
   }, [isInAdminRoute, user, refreshMeSilently]);
 
+  const authorizing = locationState.pathname === "/mcp/authorize";
   const invite = useInviteLink(
-    locationState.hash, navigatePath, bootstrapping ? undefined : user?.id ?? null,
+    authorizing ? "" : locationState.hash, navigatePath, bootstrapping ? undefined : user?.id ?? null,
     handleSelectWorkspace, handleWorkspaceCreatedOrJoined,
   );
 
   if (bootstrapping || invite.loading) {
     return <AppLoadingScreen />;
+  }
+
+  if (authorizing && window.self !== window.top) {
+    return <p role="alert" className="p-4 text-danger-text">{t("mcp.oauth.invalid")}</p>;
   }
 
   if (invite.error || (user && invite.invitation)) {
@@ -1450,8 +1456,15 @@ function AppContent() {
         invitation={invite.invitation}
         onAuthenticated={applyAuth}
         beforeAuthenticate={waitForPendingAccountCookieWrites}
-        sessionNotice={sessionExpired ? t("app.sessionExpired") : null}
+        sessionNotice={sessionExpired ? t("app.sessionExpired") : authorizing ? t("mcp.oauth.login") : null}
       />
+    );
+  }
+
+  if (authorizing) {
+    return (
+      <McpAuthorization key={`${user.id}:${locationState.hash}`} hash={locationState.hash}
+        user={user} workspaces={workspaces} onExit={() => navigatePath("/", true)} />
     );
   }
 

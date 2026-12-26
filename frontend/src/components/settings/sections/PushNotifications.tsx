@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AtSign, Bell, Check, ChevronDown, Eye, EyeOff, History, Info, Layers, MessageSquare, Pencil, Plus, Search, Send, Trash2, User } from "lucide-react";
+import { AtSign, Bell, Check, ChevronDown, Eye, EyeOff, History, Info, Layers, MessageSquare, Pencil, Plus, Search, Send, Trash2, User, Webhook } from "lucide-react";
 import type {
-  ProjectDto, PushChannelDto, PushEvent, PushLogDto, PushMode,
-  PushPlatform, PushScope, SavePushChannel, WorkspaceSummaryDto,
+  ProjectDto, PushChannelDto, PushEvent, PushMode,
+  PushChannelPlatform, PushPlatform, PushScope, SavePushChannel, WorkspaceSummaryDto,
 } from "@contracts/api";
 import { api } from "@/api/endpoints";
 import { useSlidingTabs } from "@/lib/useSlidingTabs";
@@ -18,6 +18,7 @@ import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { SettingsCard } from "../SettingsCard";
 import { PushBindingFields } from "./PushBindingFields";
+import { PushHistory } from "./PushHistory";
 
 const platforms: PushPlatform[] = ["telegram", "feishu", "wecom", "dingtalk"];
 const modes: PushMode[] = ["private", "brief", "detail"];
@@ -30,7 +31,8 @@ const marks = {
   dingtalk: <><rect x="1" y="1" width="38" height="38" rx="10" fill="#168aff"/><path fill="#fff" d="m7 7 24 5q3 1 1 4L23 28h4l-11 9 3-10h-4q-2 0-4-5l9 .3-8-2q-3-1-4-6l14 3-11-5Q8 11 7 7"/></>,
 };
 
-function PlatformIcon({ platform, small }: { platform: PushPlatform; small?: boolean }) {
+function PlatformIcon({ platform, small }: { platform: PushChannelPlatform; small?: boolean }) {
+  if (platform === "webhook") return <Webhook aria-hidden className={small ? "size-4 shrink-0 text-primary" : "size-9 shrink-0 rounded-lg bg-brand-soft p-1.5 text-primary"} />;
   return <svg aria-hidden="true" viewBox="0 0 40 40" className={small ? "size-5 shrink-0" : "size-8 shrink-0 sm:size-9"}>{marks[platform]}</svg>;
 }
 
@@ -68,18 +70,19 @@ export function NotificationTabs({ workspace, children }: { workspace?: Workspac
 }
 
 type Panel =
-  | { kind: "add"; platform: PushPlatform }
+  | { kind: "add"; platform: PushChannelPlatform }
   | { kind: "edit"; channel: PushChannelDto }
-  | { kind: "remove" | "test"; channel: PushChannelDto }
-  | { kind: "history"; logs: PushLogDto[] };
+  | { kind: "remove" | "test"; channel: PushChannelDto };
 
 export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSummaryDto; scope: PushScope }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { pushToast } = useToast();
   const [channels, setChannels] = useState<PushChannelDto[]>();
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [apps, setApps] = useState<PushPlatform[]>([]);
   const [panel, setPanel] = useState<Panel>();
+  const [showHistory, setShowHistory] = useState(false);
+  const historyButton = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -139,7 +142,8 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
     void run(async () => {
       const updated = await client.save(body);
       if (!mounted.current) return;
-      setChannels(list => [...(list ?? []).filter(item => item.platform !== updated.platform), updated]);
+      setChannels(list => list?.some(item => item.id === updated.id)
+        ? list.map(item => item.id === updated.id ? updated : item) : [...(list ?? []), updated]);
       if (panel) pushToast({ title: t("push.saved"), tone: "success" });
       setPanel(undefined);
     });
@@ -169,29 +173,46 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
     <div className="space-y-3">{failure}<Button variant="outline" onClick={() => setReload(reload + 1)}>{t("common.retry")}</Button></div>
   ) : <p role="status">{t("push.loading")}</p>;
 
-  const find = (p: PushPlatform) => channels.find(c => c.platform === p);
-  const canAdd = (p: PushPlatform) => !find(p) && (team || apps.includes(p));
-  const configured = platforms.flatMap(p => channels.filter(c => c.platform === p));
-  const name = (platform: PushPlatform) => t(`push.${platform}`);
+  const choices: PushChannelPlatform[] = team ? [...platforms, "webhook"] : platforms;
+  const find = (p: PushChannelPlatform) => channels.find(c => c.platform === p);
+  const canAdd = (p: PushChannelPlatform) => p === "webhook" ? team : !find(p) && (team || apps.includes(p));
+  const configured = choices.flatMap(p => channels.filter(c => c.platform === p));
+  const rows = choices.flatMap(platform => {
+    const matches = channels.filter(c => c.platform === platform).map(channel => ({ platform, channel }));
+    return matches.length && platform !== "webhook" ? matches : [...matches, { platform, channel: undefined }];
+  });
+  const name = (platform: PushChannelPlatform) => t(platform === "webhook" ? "push.webhookPlatform" : `push.${platform}`);
+  const channelLabel = (c: PushChannelDto) => c.platform === "webhook" ? `${name(c.platform)} · ${c.name}` : name(c.platform);
   function eventName(kind: PushEvent | "test") {
     if (!team && kind === "assignment") return t("push.myAssignment");
     if (!team && kind === "mention") return t("push.myMention");
     return t(`push.${kind}`);
   }
 
+  if (showHistory) {
+    return (
+      <PushHistory
+        workspaceId={workspace.id}
+        scope={scope}
+        channels={configured.map(c => ({
+          value: c.id, label: channelLabel(c), icon: <PlatformIcon platform={c.platform} small />,
+        }))}
+        events={[...events.map(kind => ({ value: kind, label: eventName(kind) })), { value: "test", label: t("push.test") }]}
+        onBack={() => {
+          setShowHistory(false);
+          requestAnimationFrame(() => historyButton.current?.focus());
+        }}
+      />
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">{t(team ? "push.team" : "settings.nav.notifications")}</h2>
-        <Button variant="outline" className="max-sm:h-11" disabled={busy} onClick={() => {
-          const button = document.activeElement;
-          void run(async () => {
-            const logs = await client.history();
-            if (!mounted.current) return;
-            open({ kind: "history", logs });
-            if (button instanceof HTMLElement) focusTarget.current = button;
-          });
-        }}><History className="size-4" />{t("push.history")}</Button>
+        <Button ref={historyButton} variant="outline" className="max-lg:h-11" disabled={busy} onClick={() => setShowHistory(true)}>
+          <History className="size-4" />{t("push.history")}
+        </Button>
       </div>
       {!panel && failure}
       <SettingsCard className="gap-0 px-3 py-0 sm:px-6 sm:py-0">
@@ -201,25 +222,24 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
             <p className="mt-1 text-xs text-danger-text">{t("push.dmHint")}</p>}
           <p className="mt-1 text-xs break-words text-muted-foreground">{t(team ? "push.teamHint" : "push.personalHint", { workspace: workspace.name })}</p>
         </div>
-        {platforms.map(platform => {
-          const channel = find(platform);
+        {rows.map(({ platform, channel }) => {
           const ids = selectedProjects(channel);
           const project = ids === null ? t("push.all") : ids.length === 1
             ? projects.find(item => item.id === ids[0])?.name : t("push.selectedProjects", { count: ids.length });
-          const label = name(platform);
+          const label = channel ? channelLabel(channel) : name(platform);
           return (
-            <div key={platform} className="flex min-h-[72px] items-center gap-2 border-t py-3 sm:gap-4">
+            <div key={channel?.id ?? platform} className="flex min-h-[72px] items-center gap-2 border-t py-3 sm:gap-4">
               <PlatformIcon platform={platform} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2">
-                  <h4 className="text-sm font-semibold">{label}</h4>
+                  <h4 className="wrap-anywhere text-sm font-semibold">{label}</h4>
                   {channel && <span className={cn("flex items-center gap-1 text-[11px]", channel.enabled ? "text-success-text" : "text-muted-foreground")}>
                     <span className="size-1.5 rounded-full bg-current" />{t(channel.enabled ? "push.enabled" : "push.paused")}
                   </span>}
                 </div>
                 <p className="mt-1 text-xs break-words text-muted-foreground">
-                  {channel ? [channel.name, team && project, t(`push.${channel.mode}`)].filter(Boolean).join(" · ")
-                    : t(team ? "push.bot" : canAdd(platform) ? "push.bindHelp" : "push.notEnabled")}
+                  {channel ? [platform !== "webhook" && channel.name, team && project, t(`push.${channel.mode}`)].filter(Boolean).join(" · ")
+                    : t(platform === "webhook" ? "push.webhookHint" : team ? "push.bot" : canAdd(platform) ? "push.bindHelp" : "push.notEnabled")}
                   {channel && !team && <span className={cn("mt-1 block", (channel.destination === "group" || channel.destination === "rebind") && "font-semibold text-danger-text")}>
                     {t(channel.destination === "group" ? "push.legacy" : channel.destination === "rebind" ? "push.needsBinding" :
                       channel.destination === "direct" ? "push.verified" : "push.dm")}
@@ -254,11 +274,13 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
             <table className="w-full text-left text-sm" aria-label={t("push.subscriptions")}>
               <thead className="bg-muted/60 text-xs text-muted-foreground">
                 <tr>
-                  <th scope="col" className="rounded-l-lg px-2 py-3 font-medium">{t("push.event")}</th>
+                  <th scope="col" className="min-w-24 rounded-l-lg px-2 py-3 font-medium">{t("push.event")}</th>
                   {configured.map(c => (
-                    <th scope="col" key={c.id} className="w-[17%] min-w-8 font-medium last:rounded-r-lg" title={name(c.platform)}>
-                      <div className={cn("flex items-center justify-center gap-1", !c.enabled && "opacity-60")}>
-                        <PlatformIcon platform={c.platform} small /><span className={team ? "sr-only" : "max-md:sr-only"}>{name(c.platform)}</span>
+                    <th scope="col" key={c.id} className="min-w-11 px-1 py-2 font-medium last:rounded-r-lg" title={channelLabel(c)}>
+                      <div className={cn("flex items-center justify-center gap-1", c.platform === "webhook" && "flex-col", !c.enabled && "opacity-60")}>
+                        <PlatformIcon platform={c.platform} small />
+                        {c.platform === "webhook" ? <span className="max-w-24 truncate">{c.name}</span>
+                          : <span className={team ? "sr-only" : "max-md:sr-only"}>{name(c.platform)}</span>}
                       </div>
                     </th>
                   ))}
@@ -275,7 +297,7 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
                       <td key={c.id} className={cn(!c.enabled && "opacity-60")}>
                         <label className="grid min-h-11 cursor-pointer place-items-center">
                           <input className="size-4 cursor-pointer accent-primary" type="checkbox" disabled={busy}
-                            aria-label={name(c.platform) + " · " + eventName(kind)} checked={c[kind]}
+                            aria-label={channelLabel(c) + " · " + eventName(kind)} checked={c[kind]}
                             onChange={e => save({ ...c, [kind]: e.target.checked })} />
                         </label>
                       </td>
@@ -312,28 +334,13 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
             <DialogDescription className={configuring ? "mt-1 flex items-center gap-1.5 px-4 pb-3 text-[13px] sm:px-6" : "break-words"}>
               {panel.kind === "test" ? t("push.testHint", { name: panel.channel.name }) :
                 panel.kind === "remove" ? t("push.removeHint", { name: panel.channel.name }) :
-                panel.kind === "history" ? t("push.historyHint") : <>
+                <>
                   <Layers aria-hidden className="size-4 shrink-0" />
                   <span className="truncate" title={workspace.name}>{workspace.name}</span>
                   <span className="shrink-0">· {t(`push.${scope}`)}</span>
                 </>}
             </DialogDescription>
-            {panel.kind === "history" ? (
-              <div className="divide-y">
-                {!panel.logs.length && <p>{t("push.empty")}</p>}
-                {panel.logs.map((log, index) => (
-                  <div key={index} className="flex items-center gap-3 py-3">
-                    <PlatformIcon platform={log.platform} />
-                    <div className="min-w-0 flex-1 text-sm">
-                      <p>{name(log.platform)} · {eventName(log.kind)}</p>
-                      <p className="text-xs text-muted-foreground">{new Date(log.createdAt).toLocaleString(locale)} · {t("push.attempts", { count: log.attempts })}</p>
-                      {log.failure && <p className="text-xs text-danger-text">{t(`push.${log.failure}`)}</p>}
-                    </div>
-                    <span className={cn("text-xs", log.state === "sent" && "text-success-text")}>{t(`push.${log.state}`)}</span>
-                  </div>
-                ))}
-              </div>
-            ) : configuring ? (
+            {configuring ? (
               <ChannelForm
                 key={panel.kind === "edit" ? panel.channel.id : "add"}
                 platform={panel.kind === "add" ? panel.platform : panel.channel.platform}
@@ -342,17 +349,17 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
                 workspaceId={workspace.id} apps={apps} setError={setError}
                 close={close} remove={channel => { setError(""); setPanel({ kind: "remove", channel }); }}
               >
-                {panel.kind === "add" && <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
-                  {platforms.map(platform => (
+                {panel.kind === "add" && <div className={cn("grid gap-1.5 sm:gap-2.5", team ? "grid-cols-3 min-[480px]:grid-cols-5" : "grid-cols-4")}>
+                  {choices.map(platform => (
                     <Button variant="outline" className={cn(
-                      "relative h-[70px] flex-col gap-1 rounded-xl px-0 text-xs text-text-secondary shadow-none sm:h-20 sm:text-sm",
+                      "relative h-[70px] min-w-0 flex-col gap-1 rounded-xl px-0 text-xs text-text-secondary shadow-none sm:h-20 sm:text-sm",
                       "hover:border-primary hover:bg-primary/5 aria-pressed:border-primary aria-pressed:bg-primary/5 aria-pressed:font-semibold aria-pressed:text-primary",
                       "[&_svg:first-child]:size-6 sm:[&_svg:first-child]:size-8",
                     )}
                       key={platform} disabled={busy || !canAdd(platform)} aria-pressed={panel.platform === platform}
                       title={!team && !find(platform) && !canAdd(platform) ? t("push.notEnabled") : undefined}
                       onClick={() => { setError(""); setPanel({ kind: "add", platform }); }}>
-                      <PlatformIcon platform={platform} />{name(platform)}
+                      <PlatformIcon platform={platform} /><span className="max-w-full truncate">{name(platform)}</span>
                       {panel.platform === platform && <Check aria-hidden strokeWidth={3}
                         className="absolute top-1 right-1 size-3.5 rounded-full bg-primary p-0.5 text-primary-foreground sm:top-2 sm:right-2 sm:size-4" />}
                     </Button>
@@ -377,20 +384,32 @@ export function PushNotifications({ workspace, scope }: { workspace: WorkspaceSu
 const fieldStyle = "grid min-w-0 gap-1.5 text-sm font-semibold";
 const inputStyle = "h-11 bg-card font-normal shadow-none placeholder:text-muted-foreground/80 focus-visible:ring-ring/15 sm:h-10";
 
-function CredentialField({ name, label, placeholder }: {
+function CredentialField({ name, label, placeholder, webhook = false }: {
   name: "address" | "secret";
   label: string;
   placeholder: string;
+  webhook?: boolean;
 }) {
   const { t } = useI18n();
   const [visible, setVisible] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const signing = webhook && name === "secret";
   const Icon = visible ? EyeOff : Eye;
   return (
     <div className="relative">
       <label className={fieldStyle}>{label}
-        <Input className={cn(inputStyle, "pr-11")} name={name} type={visible ? "text" : "password"}
-          autoComplete="new-password" maxLength={256} required={name === "address"} placeholder={placeholder} />
+        <Input ref={input} className={cn(inputStyle, "pr-11", signing && "pr-32")} name={name} type={visible ? "text" : "password"}
+          autoComplete="new-password" autoCapitalize="none" spellCheck={false} minLength={signing ? 16 : undefined}
+          maxLength={webhook && name === "address" ? 2048 : 256} required={webhook || name === "address"} placeholder={placeholder} />
       </label>
+      {signing && <Button variant="ghost" className="absolute right-11 bottom-0 h-11 px-2 text-xs text-primary sm:right-10 sm:h-10"
+        onClick={() => {
+          if (!input.current) return;
+          const bytes = crypto.getRandomValues(new Uint8Array(32));
+          input.current.value = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+          setVisible(true);
+          input.current.select();
+        }}>{t("push.generate")}</Button>}
       <Button variant="ghost" size="icon" className="absolute right-0 bottom-0 size-11 text-muted-foreground sm:size-10"
         aria-label={t(visible ? "push.hideCredential" : "push.showCredential", { field: label })}
         onClick={() => setVisible(!visible)}>
@@ -400,16 +419,42 @@ function CredentialField({ name, label, placeholder }: {
   );
 }
 
-function MessagePreview({ platform, initialMode }: { platform: PushPlatform; initialMode: PushMode }) {
+function WebhookPreview({ mode }: { mode: PushMode }) {
+  const { t } = useI18n();
+  const example = {
+    version: "1.0", eventId: "65e1164a-eba1-4acb-9142-b75d976c66b0", event: "task.status_changed",
+    occurredAt: "2026-01-15T08:00:00Z", workspaceId: "d938700a-79b6-49b7-84e4-e737421a2932",
+    data: mode === "private" ? {} : {
+      taskId: "7960c7f5-2711-42ae-b5fc-fcdda2335b9c", title: t("push.sampleBrief"),
+      dueAt: "2026-01-15T09:30:00Z", previousStatus: "inProgress", newStatus: "done",
+      ...(mode === "detail" && {
+        priority: "high", projectId: "19da5e65-d467-430f-870a-dfca46904ca4", projectName: t("push.sampleProject"),
+        assigneeId: "ea7bb492-9228-4442-b686-3c8d2d02c9a4", assignee: t("push.sampleAssignee"),
+      }),
+    },
+  };
+  return (
+    <div className="min-w-0 rounded-xl bg-muted px-3 py-3">
+      <div className="mb-2 flex items-center gap-2 text-xs font-medium text-text-secondary">
+        <PlatformIcon small platform="webhook" />{t("push.jsonPreview")}
+        <span className="ml-auto text-muted-foreground">POST · UTC</span>
+      </div>
+      <pre aria-live="polite" className="max-h-56 overflow-y-auto overscroll-contain text-xs leading-5 whitespace-pre-wrap wrap-anywhere tabular-nums"
+        tabIndex={0}>{JSON.stringify(example, null, 2)}</pre>
+    </div>
+  );
+}
+
+function MessagePreview({ platform, initialMode }: { platform: PushChannelPlatform; initialMode: PushMode }) {
   const { t } = useI18n();
   const telegram = platform === "telegram";
   const [mode, setMode] = useState(initialMode);
   const preview = useRef<HTMLDivElement>(null);
   return (
-    <div ref={preview} className="grid scroll-mb-3 gap-3">
+    <div ref={preview} className="grid min-w-0 scroll-mb-3 gap-3">
       <fieldset className="min-w-0">
         <legend className="mb-1.5 text-sm font-semibold">{t("push.content")}</legend>
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100/80 p-1 dark:bg-muted">
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
           {modes.map(value => (
             <label key={value} className={cn(
               "relative grid min-h-10 cursor-pointer place-items-center rounded-md text-[13px] text-text-secondary hover:text-primary has-focus-visible:ring-2 has-focus-visible:ring-ring sm:min-h-8",
@@ -425,7 +470,7 @@ function MessagePreview({ platform, initialMode }: { platform: PushPlatform; ini
           ))}
         </div>
       </fieldset>
-      <div aria-live="polite" aria-atomic="true" className="rounded-xl bg-slate-100/80 px-4 py-3 text-[13px] leading-5 text-text-secondary dark:bg-muted">
+      {platform === "webhook" ? <WebhookPreview mode={mode} /> : <div aria-live="polite" aria-atomic="true" className="rounded-xl bg-muted px-4 py-3 text-[13px] leading-5 text-text-secondary">
         <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
           <PlatformIcon small platform={platform} />
           {t(`push.${platform}`)} {t("push.preview")}
@@ -439,8 +484,8 @@ function MessagePreview({ platform, initialMode }: { platform: PushPlatform; ini
           <p>{telegram && "📅 "}{t("push.sampleDue")} 17:30</p>
           {mode === "detail" && <p className="whitespace-pre-line">{t(telegram ? "push.sampleTelegramDetail" : "push.sampleDetail")}</p>}
         </>}
-      </div>
-      {mode !== "private" && <p className="text-xs text-muted-foreground">{t("push.timezone")}</p>}
+      </div>}
+      {platform !== "webhook" && mode !== "private" && <p className="text-xs text-muted-foreground">{t("push.timezone")}</p>}
     </div>
   );
 }
@@ -529,7 +574,7 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
   children: ReactNode;
   failure: ReactNode;
   channel?: PushChannelDto;
-  platform: PushPlatform;
+  platform: PushChannelPlatform;
   team: boolean;
   projects: ProjectDto[];
   busy: boolean;
@@ -539,11 +584,12 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
 }) {
   const { t } = useI18n();
   const [replace, setReplace] = useState(!channel);
-  const [ranges, setRanges] = useState<Partial<Record<PushPlatform, string[] | null>>>({});
+  const [ranges, setRanges] = useState<Partial<Record<PushChannelPlatform, string[] | null>>>({});
   const projectIds = ranges[platform] === undefined ? selectedProjects(channel) : ranges[platform];
   const emptyScope = team && projectIds?.length === 0;
   const telegram = platform === "telegram";
-  const direct = !team && apps.includes(platform);
+  const webhook = platform === "webhook";
+  const direct = !team && !webhook && apps.includes(platform);
   const group = team || (channel?.destination === "group" && !replace);
   const canReplace = team || direct;
   const migrating = !team && channel?.destination === "group";
@@ -573,9 +619,9 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
             {t(replace ? "push.migrationHint" : "push.legacy")}
           </p>}
           {channel?.destination === "rebind" && <p className="text-sm text-danger-text">{t(direct ? "push.needsBinding" : "push.notEnabled")}</p>}
-          <label className={fieldStyle}>{t(group ? "push.group" : direct ? "push.alias" : "push.name")}
+          <label className={fieldStyle}>{t(webhook ? "push.webhookName" : group ? "push.group" : direct ? "push.alias" : "push.name")}
             <Input className={inputStyle} name="name" required maxLength={60} defaultValue={channel?.name}
-              placeholder={direct && !group ? t("push.dmPlaceholder", { platform: t(`push.${platform}`) })
+              placeholder={webhook ? t("push.webhookNamePlaceholder") : direct && !group ? t("push.dmPlaceholder", { platform: t(`push.${platform}`) })
                 : t(group ? "push.groupPlaceholder" : "push.namePlaceholder")} />
           </label>
           {team && <ProjectScope projects={projects} value={projectIds} onChange={ids => setRanges({ ...ranges, [platform]: ids })} />}
@@ -588,9 +634,13 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
           {replace && direct && <PushBindingFields workspaceId={workspaceId} platform={platform} setError={setError} />}
           {replace && team && (
             <>
-              {channel && <p className="text-xs text-muted-foreground">{t("push.replaceHint")}</p>}
-              <CredentialField name="address" label={t(telegram ? "push.botToken" : "push.webhook")}
-                placeholder={t(telegram ? "push.botTokenPlaceholder" : "push.webhookPlaceholder")} />
+              {channel && !webhook && <p className="text-xs text-muted-foreground">{t("push.replaceHint")}</p>}
+              <CredentialField name="address" webhook={webhook} label={t(telegram ? "push.botToken" : "push.webhook")}
+                placeholder={t(webhook ? "push.targetPlaceholder" : telegram ? "push.botTokenPlaceholder" : "push.webhookPlaceholder")} />
+              {webhook && <>
+                <CredentialField name="secret" webhook label={t("push.webhookSecret")} placeholder={t("push.webhookSecretPlaceholder")} />
+                <p className="text-xs leading-5 text-muted-foreground">{t("push.webhookSecretHint")}</p>
+              </>}
               {telegram && <label className={fieldStyle}>{t("push.chatId")}
                 <Input className={inputStyle} name="chatId" required pattern="-[1-9][0-9]{0,18}"
                   placeholder={t("push.groupChatPlaceholder")} />
@@ -603,7 +653,7 @@ function ChannelForm({ channel, platform, team, projects, busy, save, close, rem
             </>
           )}
           <MessagePreview platform={platform} initialMode={channel?.mode ?? (direct ? "brief" : "private")} />
-          {group && <p className="text-xs leading-5 text-muted-foreground">{t("push.warning")}</p>}
+          {group && <p className="text-xs leading-5 text-muted-foreground">{t(webhook ? "push.webhookWarning" : "push.warning")}</p>}
         </fieldset>
       </div>
       <div className="shrink-0 space-y-2 border-t px-4 py-3 sm:px-6 sm:py-4">

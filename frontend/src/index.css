@@ -613,18 +613,17 @@ input[type="checkbox"]:focus-visible {
 }
 
 .task-inspector-body [data-glass-surface="inspector-well"] :is([data-slot="select-trigger"], [aria-haspopup="dialog"], input:not([type="checkbox"])) {
-  min-height: 2.25rem;
+  min-height: 2.5rem;
 }
 
-@media (max-width: 47.999rem), (pointer: coarse) {
+@media (max-width: 63.999rem), (pointer: coarse) {
   .task-inspector-body [data-glass-surface="inspector-well"] :is([data-slot="select-trigger"], [aria-haspopup="dialog"], input:not([type="checkbox"])),
-  .task-inspector-body form :is(input:where(:not([type="checkbox"])), button) {
+  .task-inspector-body :is([data-slot="button"], [data-slot="tabs-trigger"], .native-select, form input:not([type="checkbox"])) {
     min-height: 2.75rem;
   }
 
   .task-inspector-body [data-glass-surface="inspector-well"] [data-slot="button"],
   .task-inspector-body [data-slot="tabs-trigger"] {
-    min-height: 2.25rem;
     font-size: 0.8125rem;
   }
 

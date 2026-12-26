@@ -157,4 +157,24 @@ Gitea 全量推送镜像会删除仅存在于 GitHub 的标签。新流程由 Gi
 
 ## 部署前端
 
-将 IIS HTTPS 站点根目录指向 `frontend/`，安装 URL Rewrite 和 Application Request Routing，启用 ARR 代理。包内 `web.config` 将 `/api` 请求转发至 `http://127.0.0.1:15180`，其他非文件、非目录的路径回退到 `index.html`。若后端地址不同，请同步修改转发地址。代理请求体上限至少设为 11,000,000 字节，以支持附件上传。
+将 IIS HTTPS 站点根目录指向 `frontend/`，安装 URL Rewrite 2.0 和 Application Request Routing，启用 ARR 代理。包内 `web.config` 将 `/api` 及 OAuth 发现请求转发至 `http://127.0.0.1:15180`，其他非文件、非目录的路径回退到 `index.html`。若后端地址不同，请同步修改转发地址。代理请求体上限至少设为 11,000,000 字节，以支持附件上传。
+
+## MCP 接入检查
+
+MCP 与现有后端共用端口。包内 `frontend/web.config` 的 `NextTodo API` 规则已覆盖 `/api/mcp`。从旧版在线升级时会保留原有 `web.config`，请核对实际生效的规则。
+
+**可选的 OAuth 浏览器授权**　为后端服务配置 `Mcp__PublicOrigin=https://todo.example.com` 并重启。使用前端的实际 HTTPS 来源，含非默认端口，不加路径和末尾斜杠。保留 Data Protection 密钥环，丢失密钥后客户端需要重新注册和授权。未配置公开来源时仍可使用个人访问令牌。
+
+升级时将新版模板的 `NextTodo API` 匹配规则和 `Prevent framing MCP consent` 出站规则合并到现有配置，保留自定义转发目标和访问控制。通过公开域名逐项检查。
+
+- `/.well-known/oauth-protected-resource/api/mcp` 和 `/.well-known/oauth-protected-resource` 应返回 JSON，`resource` 为完整的 HTTPS 服务地址，以 `/api/mcp` 结尾。
+- `/.well-known/oauth-authorization-server` 应返回 JSON，`issuer` 与公开来源一致。`/api/mcp-oauth/` 下的接口走原 API 代理。保留后端的 401 响应及 `WWW-Authenticate` 头，避免 IIS 自定义错误页替换响应。
+- `/mcp/authorize` 应返回前端页面。已有内容安全策略时，在该页面的策略中加入 `frame-ancestors 'none'`。用支持动态注册和 PKCE S256 的 MCP 客户端添加服务地址并发起登录，选择只读权限，验证后在「设置 → MCP 访问令牌」撤销该授权。
+
+**个人访问令牌与代理检查**
+
+1. 确认 IIS 将 `https://todo.example.com/api/mcp` 的请求按原路径转发给后端。换成实际域名，确保 API 规则先于网页回退规则执行。若客户端收到 HTML，检查是否回退到了 `index.html` 或被重定向到了登录页。
+2. 检查 ARR 和上游网关是否保留 `Authorization`、`Accept`、`Content-Type` 和客户端传入的 `Origin`。允许流式响应，避免缓存或长时间缓冲该路径的响应。不要记录认证头或将令牌放入 URL。
+3. 在「设置 → MCP 访问令牌」创建短期只读令牌。用支持 Streamable HTTP 的客户端连接设置页显示的地址，使用 Bearer 认证调用 `nexttodo_list_workspaces`。应只返回授权的工作区。测试结束后撤销测试令牌，再次调用应返回 HTTP 401。
+
+若首次调用就返回 401，检查令牌是否有效及代理是否丢弃了认证头。若返回 403，检查维护状态和请求来源。客户端发送 `Origin` 时，该来源必须在后端 `Cors:AllowedOrigins` 中，仅添加可信来源。

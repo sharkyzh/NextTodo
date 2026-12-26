@@ -414,7 +414,7 @@ export function WorkspaceHeader({
         <>
           {!isDashboard && (
           <div className="flex flex-wrap items-center gap-2 max-md:col-span-2 max-md:row-start-2">
-            {personalView && (
+            {personalView && !isBoard && (
               <div role="group" aria-label={t("header.viewModeAria")} data-glass-surface="segmented" className="inline-grid grid-cols-2">
                 <Button type="button" size="sm" variant="ghost" aria-label={t("header.list")} aria-pressed={!isCalendar} onClick={() => personalView.onChangePresentation("list")} className="rounded-md max-md:size-11 max-md:p-0">
                   <List className="size-3.5" aria-hidden="true" />

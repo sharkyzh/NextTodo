@@ -61,4 +61,8 @@ public sealed class PushController(PushSettings settings, PushBindings bindings)
     [HttpGet("history")]
     public Task<List<PushLogDto>> History(Guid wid, string scope, CancellationToken ct)
         => settings.HistoryAsync(wid, CurrentUser.RequireId(User), scope, ct);
+
+    [HttpPost("history/search")]
+    public Task<PushLogPage> SearchHistory(Guid wid, string scope, PushLogQuery request, CancellationToken ct)
+        => settings.SearchHistoryAsync(wid, CurrentUser.RequireId(User), scope, request, ct);
 }

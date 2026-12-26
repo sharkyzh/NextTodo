@@ -28,7 +28,7 @@ export default defineConfig({
       allow: [".."],
     },
     proxy: {
-      "/api": {
+      "^/(?:api(?:/|\\?|$)|\\.well-known/oauth-(?:authorization-server|protected-resource(?:/api/mcp)?)(?:\\?|$))": {
         target: "http://localhost:15190",
         changeOrigin: true,
       },

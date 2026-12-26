@@ -457,13 +457,16 @@ describe("Stage 4 frontend fixes", () => {
     );
   });
 
-  function renderInspector(task: TaskDto) {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => okJson({ items: [] }));
+  function renderInspector(task: TaskDto, width: "wide" | "standard" = "wide") {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async input => okJson(
+      String(input).endsWith("/discussion") ? { entries: [], notification: "auto" } : { items: [] },
+    ));
     const onPatchTask = vi.fn().mockResolvedValue(undefined);
     const onSnoozeTask = vi.fn().mockResolvedValue(undefined);
     const inspector = (current: TaskDto) => (
       <TaskInspector
         key={current.id}
+        width={width}
         task={current}
         user={ADMIN_USER}
         workspaceRole="admin"
@@ -484,6 +487,38 @@ describe("Stage 4 frontend fixes", () => {
     return { onPatchTask, onSnoozeTask, switchTask: (next: TaskDto) => rerender(inspector(next)) };
   }
 
+  it("keeps the draft when navigating compact properties and closes only the active layer", async () => {
+    const user = userEvent.setup();
+    const { onPatchTask } = renderInspector(makeTask({
+      id: "compact", tags: [], dueAt: "2026-12-25T07:00:00Z", remindAt: null, reminderOffsets: [],
+    }), "standard");
+    await screen.findByText("暂无附件");
+    const draft = screen.getByRole("textbox", { name: "填写评论" });
+    await user.type(draft, "保留草稿");
+    const properties = screen.getByRole("button", { name: "任务属性" });
+    await user.click(properties);
+    expect(screen.getByRole("button", { name: "返回任务" })).toHaveFocus();
+    const reminder = screen.getByRole("button", { name: "提醒" });
+    expect(reminder).toHaveAccessibleDescription("未设置提醒");
+    await user.click(reminder);
+    expect(screen.queryByRole("button", { name: "+1 小时" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "提前 15 分钟" }));
+    expect(onPatchTask).toHaveBeenCalledWith("compact", { reminderOffsets: [15] });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(reminder).toHaveFocus());
+    const tags = screen.getByRole("button", { name: "标签" });
+    expect(tags).not.toHaveTextContent("release");
+    await user.click(tags);
+    await user.click(screen.getByRole("button", { name: "release" }));
+    expect(onPatchTask).toHaveBeenLastCalledWith("compact", { tagIds: [TAGS[0].id] });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(tags).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(properties).toHaveFocus();
+    expect(draft).toBeVisible();
+    expect(draft).toHaveValue("保留草稿");
+  });
+
   it("buffers TaskInspector interval and date edits and saves the local recurrence end date", async () => {
     const user = userEvent.setup();
     const { onPatchTask } = renderInspector(makeTask({
@@ -496,6 +531,9 @@ describe("Stage 4 frontend fixes", () => {
     await screen.findByText("暂无附件");
 
     // Buffered recurrence interval: allows empty while typing, commits clamped 1..3650 on blur
+    const recurrence = screen.getByRole("button", { name: "重复" });
+    expect(screen.queryByLabelText("重复间隔")).not.toBeInTheDocument();
+    await user.click(recurrence);
     const intervalInput = screen.getByLabelText("重复间隔");
     await user.clear(intervalInput);
     expect(intervalInput).toHaveValue(null);
@@ -510,6 +548,8 @@ describe("Stage 4 frontend fixes", () => {
 
     // Buffered dueAt via localized DateTimePicker: selecting day & editing time does not patch until Apply
     onPatchTask.mockClear();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(recurrence).toHaveFocus());
     const dueTrigger = screen.getByLabelText("截止时间");
     expect(dueTrigger).toHaveTextContent("2026年6月10日 09:00");
     await user.click(dueTrigger);
@@ -530,6 +570,7 @@ describe("Stage 4 frontend fixes", () => {
 
     // Recurrence end DatePicker displays local June 25 (even in negative UTC offsets) and commits exact end-of-day ISO
     onPatchTask.mockClear();
+    await user.click(recurrence);
     const endsOnTrigger = screen.getByLabelText("结束日期");
     expect(endsOnTrigger).toHaveTextContent("2026年6月25日");
     await user.click(endsOnTrigger);
@@ -552,9 +593,12 @@ describe("Stage 4 frontend fixes", () => {
     }));
     await screen.findByText("暂无附件");
 
-    const remindTrigger = screen.getByLabelText("提醒");
+    const summary = screen.getByRole("button", { name: "提醒" });
+    expect(summary).toHaveTextContent("11:41");
+    await user.click(summary);
+    const reminderActions = within(screen.getByRole("dialog", { name: "提醒设置" }));
+    const remindTrigger = reminderActions.getByRole("button", { name: "提醒设置" });
     expect(remindTrigger).toHaveTextContent("2026年12月9日 11:41");
-    const reminderActions = within(screen.getByRole("region", { name: "计划" }));
     await user.click(reminderActions.getByRole("button", { name: "+1 小时" }));
     expect(onSnoozeTask).toHaveBeenLastCalledWith("t-a", 60);
     await user.click(reminderActions.getByRole("button", { name: "明天" }));
@@ -637,8 +681,11 @@ describe("Stage 4 frontend fixes", () => {
       expect(screen.getByPlaceholderText("添加子任务...")).toHaveValue("");
       expect(screen.queryByLabelText("任务备注")).not.toBeInTheDocument();
       const addNotes = screen.getByRole("button", { name: "添加备注" });
-      expect(screen.getByPlaceholderText("添加子任务...")).toAppearBefore(addNotes);
-      expect(addNotes).toAppearBefore(screen.getByText("附件"));
+      const attachments = screen.getByRole("heading", { name: "附件" });
+      expect(screen.getByPlaceholderText("添加子任务...")).toAppearBefore(attachments);
+      expect(attachments).toAppearBefore(addNotes);
+      expect(addNotes).toAppearBefore(screen.getByRole("tab", { name: "讨论" }));
+      expect(screen.queryByRole("heading", { name: "备注" })).not.toBeInTheDocument();
       await user.click(addNotes);
       const notes = screen.getByLabelText("任务备注");
       expect(notes).toHaveFocus();
@@ -663,7 +710,11 @@ describe("Stage 4 frontend fixes", () => {
     const { save, close } = renderTaskNotes("**已有备注**");
     await screen.findByText("暂无附件");
     const subtask = screen.getByPlaceholderText("添加子任务...");
-    await user.click(subtask);
+    const heading = screen.getByRole("heading", { name: "备注" });
+    expect(screen.getByRole("heading", { name: "附件" })).toAppearBefore(heading);
+    expect(heading).toAppearBefore(screen.getByText("已有备注"));
+    expect(screen.getByText("已有备注")).toAppearBefore(screen.getByRole("tab", { name: "讨论" }));
+    screen.getByRole("button", { name: "上传附件" }).focus();
     await user.tab();
     const notes = screen.getByLabelText("任务备注");
     expect(notes).toHaveFocus();

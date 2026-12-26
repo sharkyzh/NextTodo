@@ -16,7 +16,11 @@ public sealed record SavePushChannel(Guid? Id, string Platform, string Name, str
     PushCredentials? Credentials, PushProof? Binding = null, bool? Creation = null, bool? StatusChange = null,
     Guid[]? ProjectIds = null, bool? Deletion = null);
 
-public sealed record PushLogDto(string Platform, string Kind, DateTime CreatedAt, string State, int Attempts, string? Failure);
+public sealed record PushLogDto(string Platform, string Kind, DateTime CreatedAt, string State, int Attempts, string? Failure,
+    Guid ChannelId, string ChannelName);
+
+public sealed record PushLogQuery(int Page, int PageSize, Guid? ChannelId = null, string? State = null, string? Kind = null);
+public sealed record PushLogPage(IReadOnlyList<PushLogDto> Items, int Total);
 
 public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService access, IUnitOfWork unit,
     PushSender sender, TimeProvider clock, PushBindings bindings)
@@ -42,7 +46,7 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
 
     private PushChannelDto ToDto(PushChannel c, List<PushAppInfo> apps)
     {
-        var destination = c.UserId != null && c.Platform == "telegram" ? "manual" : "group";
+        var destination = c.Platform == "webhook" ? "webhook" : c.UserId != null && c.Platform == "telegram" ? "manual" : "group";
         if (PushBindings.IsDirect(c))
             destination = apps.Any(a => a.Platform == c.Platform && PushBindings.Matches(c, a.Revision)) ? "direct" : "rebind";
         return new(c.Id, c.Platform, c.Name, c.Mode, clock.LocalTimeZone.Id, c.ProjectId,
@@ -66,6 +70,8 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
 
     public async Task<PushChannelDto> SaveAsync(Guid wid, Guid user, string scope, SavePushChannel input, CancellationToken ct)
     {
+        var webhook = input.Platform == "webhook";
+        if (webhook && scope != "team") throw Invalid();
         if (input.Binding != null)
         {
             if (scope != "personal" || input.Credentials != null) throw Invalid();
@@ -75,7 +81,7 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
         var channels = await ChannelsAsync(wid, user, scope, ct);
         // Existing personal destinations may be retained, but changes require verified binding.
         if (scope == "personal" && input.Credentials != null) throw Invalid();
-        if (input.Platform is not ("telegram" or "feishu" or "wecom" or "dingtalk")
+        if (!webhook && input.Platform is not ("telegram" or "feishu" or "wecom" or "dingtalk")
             || input.Mode is not ("private" or "brief" or "detail")
             || string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 60 || input.Name.Any(char.IsControl)
             || scope != "team" && (input.ProjectId != null || input.ProjectIds != null))
@@ -87,8 +93,10 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
                 throw Invalid();
         }
         else await access.ValidateProjectInWorkspaceAsync(wid, input.ProjectId, ct);
-        var channel = await channels.SingleOrDefaultAsync(c => c.Platform == input.Platform, ct);
+        var channel = await channels.SingleOrDefaultAsync(c => c.Platform == input.Platform && (!webhook || c.Id == input.Id), ct);
         if (input.Id != null && channel?.Id != input.Id) throw Missing();
+        if (webhook && await channels.AnyAsync(c => c.Platform == "webhook" && c.Id != input.Id && c.Name == input.Name.Trim(), ct))
+            throw UseCaseException.Conflict("WEBHOOK_NAME", new("请为每个 Webhook 使用不同的名称。", "Choose a distinct name for each webhook."));
         if (channel == null)
         {
             if (input.Credentials == null && input.Binding == null) throw Invalid();
@@ -103,7 +111,7 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
             channel.Credentials = await bindings.ConsumeAsync(channel, input.Binding, ct);
         else if (input.Credentials != null)
         {
-            input.Credentials.ValidateGroup(channel.Platform);
+            sender.ValidateTeam(channel, input.Credentials);
             channel.Credentials = sender.Protect(channel.Id, input.Credentials);
         }
         // Legacy clients echo only the first project when toggling subscriptions.
@@ -123,7 +131,7 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
                  d.Kind == "statusChange" && input.StatusChange == false ||
                  d.Kind == "deletion" && input.Deletion == false ||
                  d.Kind == "mention" && !input.Mention || d.Kind == "comment" && !input.Comment))
-                .ExecuteUpdateAsync(s => s.SetProperty(d => d.State, "skipped"), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.State, "skipped").SetProperty(d => d.WebhookPayload, (string?)null), ct);
         }
         channel.Name = input.Name.Trim();
         if (scopeChanged)
@@ -169,14 +177,37 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
             await bindings.NotifyTelegramUnlinkedAsync(telegram, ct);
     }
 
+    private static IQueryable<PushLogDto> HistoryQuery(IQueryable<PushChannel> channels, IQueryable<PushDelivery> deliveries)
+        => from d in deliveries
+           join c in channels on d.ChannelId equals c.Id
+           orderby d.CreatedAt descending, d.Id descending
+           select new PushLogDto(c.Platform, d.Kind, d.CreatedAt, d.State, d.Attempts, d.Failure, c.Id, c.Name);
+
     public async Task<List<PushLogDto>> HistoryAsync(Guid wid, Guid user, string scope, CancellationToken ct)
     {
         var channels = await ChannelsAsync(wid, user, scope, ct);
-        return await (from d in db.Set<PushDelivery>()
-                      join c in channels on d.ChannelId equals c.Id
-                      orderby d.CreatedAt descending, d.Id descending
-                      select new PushLogDto(c.Platform, d.Kind, d.CreatedAt, d.State, d.Attempts, d.Failure))
-            .Take(50).ToListAsync(ct);
+        return await HistoryQuery(channels, db.Set<PushDelivery>()).Take(50).ToListAsync(ct);
+    }
+
+    public async Task<PushLogPage> SearchHistoryAsync(Guid wid, Guid user, string scope, PushLogQuery request, CancellationToken ct)
+    {
+        var channels = await ChannelsAsync(wid, user, scope, ct);
+        if (request.Page < 1 || request.PageSize is < 1 or > 500 ||
+            (long)(request.Page - 1) * request.PageSize > int.MaxValue || request.ChannelId == Guid.Empty ||
+            request.State is not (null or "pending" or "sent" or "failed" or "skipped") ||
+            request.Kind is not (null or "reminder" or "creation" or "statusChange" or "deletion" or "assignment" or "mention" or "comment" or "test"))
+            throw UseCaseException.InvalidInput("INVALID_REQUEST", BackendMessages.InvalidValue);
+
+        var cutoff = clock.GetUtcNow().UtcDateTime.AddDays(-30);
+        var deliveries = db.Set<PushDelivery>().Where(d => d.CreatedAt >= cutoff);
+        if (request.ChannelId is { } channelId) deliveries = deliveries.Where(d => d.ChannelId == channelId);
+        if (request.State is { } state) deliveries = deliveries.Where(d => d.State == state);
+        if (request.Kind is { } kind) deliveries = deliveries.Where(d => d.Kind == kind);
+
+        var logs = HistoryQuery(channels, deliveries);
+        var total = await logs.CountAsync(ct);
+        var items = await logs.Skip((request.Page - 1) * request.PageSize).Take(request.PageSize).ToListAsync(ct);
+        return new PushLogPage(items, total);
     }
 
     public async Task<PushLogDto> TestAsync(Guid wid, Guid user, string scope, Guid id, CancellationToken ct)
@@ -192,15 +223,28 @@ public sealed class PushSettings(NextTodoDbContext db, WorkspaceAccessService ac
         var now = clock.GetUtcNow().UtcDateTime;
         if (await db.Set<PushDelivery>().AnyAsync(d => d.ChannelId == id && d.Kind == "test" && d.CreatedAt > now.AddSeconds(-10), ct))
             throw UseCaseException.Conflict("PUSH_TEST_LIMIT", new("请在 10 秒后再测试。", "Wait 10 seconds before testing again."));
-        var locale = await db.Users.Where(u => u.Id == user).Select(u => u.Locale).SingleAsync(ct);
-        var result = await sender.SendAsync(channel, locale == "en" ? "NextTodo · Test message" : "NextTodo · 推送测试", ct);
+        var delivery = new PushDelivery { ChannelId = id, EventId = Guid.NewGuid(), Kind = "test",
+            Attempts = 1, CreatedAt = now, NextAttemptAt = now };
+        PushResult result;
+        if (channel.Platform == "webhook")
+        {
+            delivery.WebhookPayload = WebhookPayload.Test(channel.WorkspaceId, delivery.EventId, now);
+            result = await sender.SendWebhookAsync(channel, delivery, ct);
+            delivery.WebhookPayload = null;
+        }
+        else
+        {
+            var locale = await db.Users.Where(u => u.Id == user).Select(u => u.Locale).SingleAsync(ct);
+            result = await sender.SendAsync(channel, locale == "en" ? "NextTodo · Test message" : "NextTodo · 推送测试", ct);
+        }
         var state = result.Failure == null ? "sent" : "failed";
         await using var tx = await unit.BeginWriteAsync(ct);
         if (!await db.Set<PushChannel>().AnyAsync(c => c.Id == id && c.Credentials == channel.Credentials, ct)) throw Missing();
-        db.Add(new PushDelivery { ChannelId = id, EventId = Guid.NewGuid(), Kind = "test", State = state,
-            Attempts = 1, CreatedAt = now, NextAttemptAt = now, Failure = result.Failure });
+        delivery.State = state;
+        delivery.Failure = result.Failure;
+        db.Add(delivery);
         await unit.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new PushLogDto(channel.Platform, "test", now, state, 1, result.Failure);
+        return new PushLogDto(channel.Platform, "test", now, state, 1, result.Failure, id, channel.Name);
     }
 }

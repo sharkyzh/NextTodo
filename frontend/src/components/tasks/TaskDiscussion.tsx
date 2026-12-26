@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, MessageSquare, RefreshCw, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUp, RefreshCw, X } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { TaskDto, WorkspaceMemberDto } from "@contracts/api";
 import { apiRequest, getErrorMessage } from "@/api/client";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
 
@@ -44,23 +47,6 @@ const values: Record<string, [string, string]> = {
 };
 
 export function TaskDiscussion({ task, members }: DiscussionProps) {
-  const { locale } = useI18n();
-  const [expanded, setExpanded] = useState<boolean | undefined>();
-  const zh = locale === "zh-CN";
-  return (
-    <section className="min-w-0 space-y-2 border-t border-border pt-4">
-      <button type="button" aria-expanded={!!expanded} onClick={() => setExpanded(!expanded)}
-        className="flex w-full cursor-pointer items-center gap-2 text-sm font-medium">
-        <MessageSquare className="size-4 text-muted-foreground" />
-        {zh ? "讨论与动态" : "Discussion and activity"}
-        <ChevronDown className={`ml-auto size-4 transition-transform ${expanded ? "rotate-180" : ""}`} />
-      </button>
-      {expanded !== undefined && <div hidden={!expanded}><Discussion key={task.id} task={task} members={members} /></div>}
-    </section>
-  );
-}
-
-function Discussion({ task, members }: DiscussionProps) {
   const { locale, t } = useI18n();
   const zh = locale === "zh-CN";
   const lang = zh ? 0 : 1;
@@ -69,6 +55,8 @@ function Discussion({ task, members }: DiscussionProps) {
   const [mode, setMode] = useState<NotificationMode | null>(null);
   const [activity, setActivity] = useState(false);
   const [text, setText] = useState("");
+  const commentRef = useRef<HTMLTextAreaElement>(null);
+  const focusAfterMention = useRef(false);
   const [mentions, setMentions] = useState<string[]>([]);
   const [reply, setReply] = useState<Entry | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -82,7 +70,7 @@ function Discussion({ task, members }: DiscussionProps) {
     setError("");
     apiRequest<{ entries: Entry[]; notification: NotificationMode }>(path, { signal: controller.signal }).then((data) => {
       if (!controller.signal.aborted) {
-        setEntries(data.entries);
+        setEntries(data.entries ?? []);
         setMode(data.notification);
       }
     }).catch((err) => {
@@ -140,30 +128,44 @@ function Discussion({ task, members }: DiscussionProps) {
   };
 
   return (
-    <div className="space-y-2 text-sm">
+    <Tabs value={activity ? "activity" : "discussion"} onValueChange={value => setActivity(value === "activity")}
+      className="min-w-0 gap-2 border-t border-border pt-3 text-sm">
       <div className="flex flex-wrap items-center gap-1">
-        <div data-glass-surface="segmented" className="inline-grid grid-cols-2">
-          {[zh ? "评论" : "Comments", zh ? "动态" : "Activity"].map((label, index) => (
-            <Button type="button" key={label} size="sm" variant="ghost" className="rounded-md max-md:h-11"
-              aria-pressed={activity === !!index} onClick={() => setActivity(!!index)}>{label}</Button>
+        <TabsList className="mr-auto gap-4 bg-transparent p-0">
+          {(["discussion", "activity"] as const).map(key => (
+            <TabsTrigger key={key} value={key}
+              className="rounded-none border-b-2 border-transparent px-0 text-sm data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
+              {t(`inspector.${key}`)}
+            </TabsTrigger>
           ))}
-        </div>
-        {mode && <select aria-label={zh ? "评论通知" : "Comment notifications"}
-          className="native-select ml-auto max-w-full"
-          value={mode} disabled={sending || loading} onChange={event => changeMode(event.target.value as NotificationMode)}>
-          <option value="auto">{zh ? "默认通知" : "Default"}</option>
-          <option value="watch">{zh ? "关注全部评论" : "Watch comments"}</option>
-          <option value="mute">{zh ? "静音（含提及）" : "Mute mentions too"}</option>
-        </select>}
-        <Button type="button" size="icon-sm" variant="ghost" disabled={loading || sending}
+        </TabsList>
+        {mode && (
+          <Select value={mode} disabled={sending || loading} onValueChange={next => {
+            if (next === "auto" || next === "watch" || next === "mute") void changeMode(next);
+          }}>
+            <SelectTrigger aria-label={t("inspector.commentNotifications")}
+              className="h-9 max-lg:h-11 pointer-coarse:h-11 focus-visible:border-border focus-visible:ring-0 focus-visible:shadow-[inset_0_-2px_0_var(--ring)]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              {(["auto", "watch", "mute"] as const).map(value => (
+                <SelectItem key={value} value={value} className="max-lg:min-h-11 pointer-coarse:min-h-11">
+                  {t(`inspector.notification.${value}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        <Button type="button" size="icon-sm" className="max-lg:size-11 pointer-coarse:size-11" variant="ghost" disabled={loading || sending}
           aria-label={zh ? "刷新讨论" : "Refresh discussion"} onClick={() => setRefresh(n => n + 1)}>
           <RefreshCw className="size-3.5" />
         </Button>
       </div>
       {error && <p role="alert" className="text-danger-text">{error}</p>}
+      <TabsContent value={activity ? "activity" : "discussion"} className="space-y-2">
       {!activity && (
         <fieldset disabled={sending} className="min-w-0 space-y-2">
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-1 empty:hidden">
             {reply && <Button type="button" size="sm" variant="secondary" onClick={() => setReply(null)}>
               {zh ? "回复" : "Reply to"} {reply.author || t("common.deletedUser")} <X className="size-3" />
             </Button>}
@@ -172,30 +174,55 @@ function Discussion({ task, members }: DiscussionProps) {
               @{display("AssigneeId", id)} <X className="size-3" />
             </Button>)}
           </div>
-          <Textarea maxLength={2000} className="min-h-16" aria-label={zh ? "填写评论" : "Write a comment"}
-            placeholder={zh ? "写下评论，输入 @ 选择成员" : "Write a comment, type @ to mention a member"}
-            value={text} onChange={event => setText(event.target.value)} />
+          <div className="flex items-end gap-1 rounded-xl border border-input px-1.5 py-1 transition-colors has-[textarea:focus]:border-ring">
+            <Textarea ref={commentRef} maxLength={2000} rows={2} className="field-sizing-content max-h-40 min-w-0 flex-1 resize-none border-0 bg-transparent px-1.5 shadow-none focus-visible:ring-0"
+              aria-label={t("inspector.writeComment")}
+              placeholder={t("inspector.commentPlaceholder")}
+              value={text} onChange={event => setText(event.target.value)} />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label={t("inspector.mentionMember")} disabled={!candidates.length}
+                  className="size-9 text-sm max-lg:size-11 pointer-coarse:size-11 aria-expanded:bg-accent focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:shadow-[inset_0_-2px_0_var(--ring)]">
+                  @
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-1rem)]"
+                onCloseAutoFocus={event => {
+                  if (focusAfterMention.current) {
+                    focusAfterMention.current = false;
+                    event.preventDefault();
+                    commentRef.current?.focus();
+                  }
+                }}>
+                {candidates.map(m => (
+                  <DropdownMenuItem key={m.userId} textValue={m.displayName}
+                    className="flex-col items-start gap-0.5 max-lg:min-h-11 pointer-coarse:min-h-11"
+                    onSelect={() => {
+                      focusAfterMention.current = true;
+                      mention(m.userId);
+                    }}>
+                    <span className="w-full truncate font-medium">{m.displayName}</span>
+                    <span className="w-full truncate text-muted-foreground">{m.email}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button type="button" size="icon-sm" className="mb-0.5 shrink-0 max-lg:size-11 pointer-coarse:size-11" aria-label={zh ? "发送评论" : "Send comment"}
+              onClick={send} disabled={!text.trim() || sending || loading}>
+              <ArrowUp />
+            </Button>
+          </div>
           {suggestions !== undefined && <div className="flex flex-wrap gap-1">
             {candidates.filter(m => m.displayName.toLowerCase().includes(suggestions.toLowerCase())).slice(0, 8).map(m =>
               <Button key={m.userId} type="button" size="sm" variant="outline" title={m.email} onClick={() => mention(m.userId)}>
                 @{m.displayName}
               </Button>)}
           </div>}
-          <div className="flex items-center justify-between gap-2">
-            <select className="native-select max-w-48" value=""
-              aria-label={zh ? "提及成员" : "Mention member"} onChange={event => mention(event.target.value)}>
-              <option value="">{zh ? "@ 提及成员" : "@ Mention"}</option>
-              {candidates.map(m => <option key={m.userId} value={m.userId}>{m.displayName} ({m.email})</option>)}
-            </select>
-            <Button type="button" size="sm" onClick={send} disabled={!text.trim() || sending || loading}>
-              {zh ? "发送评论" : "Send comment"}
-            </Button>
-          </div>
         </fieldset>
       )}
       {loading ? <p role="status">{zh ? "正在加载…" : "Loading…"}</p> :
-        !error && !visible.length && <p className="py-2 text-xs text-muted-foreground">
-          {activity ? (zh ? "暂无动态" : "No activity yet") : (zh ? "暂无评论" : "No comments yet")}
+        !error && activity && !visible.length && <p className="py-2 text-xs text-muted-foreground">
+          {zh ? "暂无动态" : "No activity yet"}
         </p>}
       <ol className="max-h-72 divide-y overflow-y-auto">
         {visible.map(e => {
@@ -218,6 +245,7 @@ function Discussion({ task, members }: DiscussionProps) {
           );
         })}
       </ol>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }

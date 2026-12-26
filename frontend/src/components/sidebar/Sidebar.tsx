@@ -31,6 +31,7 @@ import {
   Folder,
   Hash,
   Inbox,
+  Kanban,
   Layers,
   LogOut,
   Monitor,
@@ -88,7 +89,8 @@ interface SidebarProps {
   projects: ProjectDto[];
   tags: TagDto[];
   navigation: NavigationSelection;
-  savedViews?: Pick<SavedTaskView, "id" | "name" | "shared">[];
+  savedViews?: Pick<SavedTaskView, "id" | "name" | "shared" | "presentation">[];
+  onCreateBoard?: () => void;
   activePersonalViewId?: string | null;
   onSelectPersonalView?: (id: string) => void;
   selectedTagFilterId: string | null;
@@ -174,6 +176,7 @@ export function Sidebar({
   tags,
   navigation,
   savedViews = [],
+  onCreateBoard,
   activePersonalViewId,
   onSelectPersonalView,
   selectedTagFilterId,
@@ -339,9 +342,10 @@ export function Sidebar({
               <UserRoundCheck />{t("savedViews.mine")}
               {activePersonalViewId === MY_TASKS_VIEW_ID && <Check className="ml-auto" />}
             </DropdownMenuItem>
+            {onCreateBoard && <DropdownMenuItem onSelect={onCreateBoard}><Plus />{t("boards.create")}</DropdownMenuItem>}
             {savedViews.map(view => (
               <DropdownMenuItem key={view.id} onSelect={() => onSelectPersonalView(view.id)}>
-                {view.shared ? <Users aria-label={t("sidebar.sharedViewAria")} /> : <Bookmark />}
+                {view.shared ? <Users aria-label={t("sidebar.sharedViewAria")} /> : view.presentation === "board" ? <Kanban /> : <Bookmark />}
                 <span className="truncate">{view.name}</span>
                 {activePersonalViewId === view.id && <Check className="ml-auto" />}
               </DropdownMenuItem>
@@ -736,12 +740,26 @@ export function Sidebar({
           </div>
         </nav>
 
-        {onSelectPersonalView && savedViews.length > 0 && (
-          <nav aria-label={t("savedViews.section")} className="mt-5 space-y-0.5">
-            <div className="mb-1 px-2 text-xs font-semibold tracking-wide text-muted-foreground">
-              {t("savedViews.section")}
+        {onSelectPersonalView && (["boards", "views"] as const).map(section => {
+          const boards = section === "boards";
+          const items = savedViews.filter(view => (view.presentation === "board") === boards);
+          if (!items.length && !(boards && onCreateBoard)) return null;
+          const label = t(boards ? "boards.section" : "savedViews.section");
+          return (
+          <nav key={section} aria-label={label} className="mt-5 space-y-0.5">
+            <div className="mb-1 flex items-center justify-between px-2 text-xs font-semibold tracking-wide text-muted-foreground">
+              {label}
+              {boards && onCreateBoard && <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon-xs" aria-label={t("boards.create")} className="max-lg:size-11 pointer-coarse:size-11"
+                    onClick={() => { onCloseMobile(); onCreateBoard(); }}>
+                    <Plus className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("boards.create")}</TooltipContent>
+              </Tooltip>}
             </div>
-            {savedViews.map(({ id, name, shared }) => (
+            {items.map(({ id, name, shared }) => (
               <button
                 key={id}
                 type="button"
@@ -753,12 +771,14 @@ export function Sidebar({
                 className={PINNED_VIEW_CLASS}
               >
                 {shared ? <Users className="size-4 shrink-0 text-muted-foreground group-aria-[current=page]:text-primary" aria-label={t("sidebar.sharedViewAria")} />
+                  : boards ? <Kanban className="size-4 shrink-0 text-muted-foreground group-aria-[current=page]:text-primary" aria-hidden="true" />
                   : <Bookmark className="size-4 shrink-0 text-muted-foreground group-aria-[current=page]:text-primary" aria-hidden="true" />}
                 <span className="min-w-0 truncate" title={name}>{name}</span>
               </button>
             ))}
           </nav>
-        )}
+          );
+        })}
 
         {/* Projects */}
         <div className="mt-5">

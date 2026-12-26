@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Copy, Link2, BookMarked, Plus, Trash2 } from "lucide-react";
 import type { CreateTaskRequest, ProjectDto, TagDto, TaskDto } from "@contracts/api";
 import { apiRequest, getErrorMessage } from "@/api/client";
@@ -26,8 +28,14 @@ export function copyRequest(task: TaskDto): CreateTaskRequest {
   };
 }
 
-export function TemplateActions({ task, onCreated }: { task: TaskDto; onCreated: (task: TaskDto) => void }) {
-  const zh = useI18n().locale === "zh-CN";
+export function TemplateActions({ task, onCreated, moreButtonRef, children }: {
+  task: TaskDto;
+  onCreated: (task: TaskDto) => void;
+  moreButtonRef: RefObject<HTMLButtonElement | null>;
+  children: ReactNode;
+}) {
+  const { t, locale } = useI18n();
+  const zh = locale === "zh-CN";
   const { pushToast } = useToast();
   const [name, setName] = useState(task.title.slice(0, 60));
   const [days, setDays] = useState("");
@@ -56,33 +64,47 @@ export function TemplateActions({ task, onCreated }: { task: TaskDto; onCreated:
         pushToast({ title: zh ? "模板已保存" : "Template saved", tone: "success" });
         setOpen(false);
       }
-    } catch (err) { setError(getErrorMessage(err)); }
-    finally { setBusy(false); }
+    } catch (err) {
+      if (kind === "save") setError(getErrorMessage(err));
+      else pushToast({ title: getErrorMessage(err), tone: "error" });
+    } finally { setBusy(false); }
   }
 
-  return <div className="space-y-2">
-    <div className="flex flex-wrap gap-1">
-      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run("link")}>
-        <Link2 />{zh ? "复制链接" : "Copy link"}
-      </Button>
-      <Button type="button" size="sm" variant="ghost" disabled={busy} title={zh ? "复制标题、备注、项目、标签、优先级和未勾选的子任务" : "Copy title, notes, project, tags, priority and unchecked steps"} onClick={() => void run("copy")}>
-        <Copy />{zh ? "复制任务" : "Duplicate"}
-      </Button>
-      <Button type="button" size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <BookMarked />{zh ? "存为模板" : "Save as template"}
-      </Button>
-    </div>
-    {open && <div className="grid gap-3 rounded-xl border p-3 text-sm">
-      <label>{zh ? "模板名称" : "Template name"}<Input maxLength={60} value={name} onChange={e => setName(e.target.value)} /></label>
-      <label>{zh ? "创建几天后截止（0 为当天，可留空）" : "Days until due (0 for today, optional)"}
-        <Input type="number" min={0} max={3650} value={days} onChange={e => setDays(e.target.value)} />
-      </label>
-      <label className="flex items-center gap-2"><input type="checkbox" checked={shared} onChange={e => setShared(e.target.checked)} />
-        {zh ? "与团队共享模板，包含任务备注和子任务" : "Share with the team, including notes and steps"}</label>
-      <Button type="button" disabled={busy || !name.trim() || !Number.isInteger(+days) || +days < 0 || +days > 3650} onClick={() => void run("save")}>{zh ? "保存模板" : "Save template"}</Button>
-    </div>}
-    {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
-  </div>;
+  return <>
+    <Button type="button" size="icon-sm" variant="ghost" disabled={busy}
+      className="hidden sm:inline-flex" aria-label={t("inspector.copyLink")}
+      title={t("inspector.copyLink")} onClick={() => void run("link")}>
+      <Link2 className="size-4" />
+    </Button>
+    <DropdownMenuContent align="end" onCloseAutoFocus={event => { if (open) event.preventDefault(); }}>
+      <DropdownMenuItem className="sm:hidden" disabled={busy} onSelect={() => void run("link")}>
+        <Link2 />{t("inspector.copyLink")}
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={busy} onSelect={() => void run("copy")}>
+        <Copy />{t("inspector.duplicate")}
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={busy} onSelect={() => { setError(""); setOpen(true); }}>
+        <BookMarked />{t("inspector.saveTemplate")}
+      </DropdownMenuItem>
+      {children && <DropdownMenuSeparator />}
+      {children}
+    </DropdownMenuContent>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent aria-describedby={undefined} showCloseButton closeLabel={t("common.cancel")}
+        className="max-h-[90dvh] max-w-sm gap-3 overflow-y-auto text-sm"
+        onCloseAutoFocus={event => { event.preventDefault(); moreButtonRef.current?.focus(); }}>
+        <DialogTitle>{t("inspector.saveTemplate")}</DialogTitle>
+        <label>{zh ? "模板名称" : "Template name"}<Input maxLength={60} value={name} onChange={e => setName(e.target.value)} /></label>
+        <label>{zh ? "创建几天后截止（0 为当天，可留空）" : "Days until due (0 for today, optional)"}
+          <Input type="number" min={0} max={3650} value={days} onChange={e => setDays(e.target.value)} />
+        </label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={shared} onChange={e => setShared(e.target.checked)} />
+          {zh ? "与团队共享模板，包含任务备注和子任务" : "Share with the team, including notes and steps"}</label>
+        <Button type="button" disabled={busy || !name.trim() || !Number.isInteger(+days) || +days < 0 || +days > 3650} onClick={() => void run("save")}>{zh ? "保存模板" : "Save template"}</Button>
+        {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
+      </DialogContent>
+    </Dialog>
+  </>;
 }
 
 export function TemplatesPanel({ workspaceId, userId, tags, projects, onCreated }: {

@@ -108,10 +108,7 @@ internal sealed partial class EfNextTodoStore
                 .ThenBy(t => t.Status == TodoTaskStatus.InProgress ? 0 : t.Status == TodoTaskStatus.Todo ? 1 : 2)
                 .ThenBy(t => t.Position)
                 .ThenBy(t => t.CreatedAt),
-            _ => query
-                .OrderBy(t => t.Status == TodoTaskStatus.InProgress ? 0 : t.Status == TodoTaskStatus.Todo ? 1 : 2)
-                .ThenBy(t => t.Position)
-                .ThenBy(t => t.CreatedAt)
+            _ => OrderTaskList(query)
         };
 
         query = ordered.ThenBy(t => t.Id);
@@ -122,6 +119,12 @@ internal sealed partial class EfNextTodoStore
 
         return await query.ToListAsync(cancellationToken);
     }
+
+    private static IOrderedQueryable<TodoTask> OrderTaskList(IQueryable<TodoTask> query)
+        => query.OrderBy(t => t.Status == TodoTaskStatus.InProgress ? 0 : t.Status == TodoTaskStatus.Todo ? 1 : 2)
+            .ThenBy(t => t.Position)
+            .ThenByDescending(t => t.Status == TodoTaskStatus.Todo ? t.CreatedAt : (DateTime?)null)
+            .ThenBy(t => t.CreatedAt);
 
     private static IQueryable<TodoTask> FilterByArchiveStatus(IQueryable<TodoTask> query, DateTime utcNow, bool archived)
     {
@@ -148,10 +151,16 @@ internal sealed partial class EfNextTodoStore
         => WithTaskGraph(_db.Tasks)
             .FirstOrDefaultAsync(task => task.WorkspaceId == workspaceId && task.Id == taskId, cancellationToken);
 
-    public Task<int?> GetMaxTaskPositionAsync(
+    public async Task<int> GetInitialTaskPositionAsync(
         Guid workspaceId, TodoTaskStatus status, Guid? excludedTaskId, CancellationToken cancellationToken)
-        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.Status == status && task.Id != excludedTaskId)
+    {
+        // New todos share the first position until a drag assigns explicit positions.
+        if (status == TodoTaskStatus.Todo) return 0;
+
+        var max = await _db.Tasks.Where(task => task.WorkspaceId == workspaceId && task.Status == status && task.Id != excludedTaskId)
             .Select(task => (int?)task.Position).MaxAsync(cancellationToken);
+        return (max ?? -1) + 1;
+    }
 
     public Task<List<TodoTask>> ListTasksByIdAsync(
         Guid workspaceId, IReadOnlyCollection<Guid> taskIds, CancellationToken cancellationToken)
@@ -165,9 +174,9 @@ internal sealed partial class EfNextTodoStore
 
     public Task<List<TodoTask>> ListRemainingTasksForUpdateAsync(
         Guid workspaceId, TodoTaskStatus status, IReadOnlyCollection<Guid> excludedTaskIds, CancellationToken cancellationToken)
-        => _db.Tasks.Where(task => task.WorkspaceId == workspaceId
-                && task.Status == status && !excludedTaskIds.Contains(task.Id))
-            .OrderBy(task => task.Position).ThenBy(task => task.CreatedAt).ToListAsync(cancellationToken);
+        => OrderTaskList(_db.Tasks.Where(task => task.WorkspaceId == workspaceId
+                && task.Status == status && !excludedTaskIds.Contains(task.Id)))
+            .ThenBy(task => task.Id).ToListAsync(cancellationToken);
 
     public Task UnassignMemberTasksAsync(Guid workspaceId, Guid userId, DateTime now, CancellationToken cancellationToken)
         => _db.Tasks.IgnoreQueryFilters().Where(task => task.WorkspaceId == workspaceId && task.AssigneeId == userId)

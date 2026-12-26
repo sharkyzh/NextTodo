@@ -522,7 +522,7 @@ public sealed class PushTests
         Assert.True(await db.Users.AnyAsync(u => u.Id == auth.User.Id));
         Assert.Empty(await TestApiClient.ReadJsonAsync<PushChannelDto[]>(
             await client.GetAsync($"/api/workspaces/{auth.Workspaces[0].Id}/push/personal")));
-        Assert.Equal(12L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
+        Assert.Equal(15L, await db.Database.SqlQueryRaw<long>("PRAGMA user_version").AsAsyncEnumerable().SingleAsync());
     }
 
     [Fact]
@@ -608,6 +608,56 @@ public sealed class PushTests
     }
 
     [Fact]
+    public async Task HistorySearch_PagesBeyondFiftyAndFiltersBeforeCounting()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
+        var client = factory.CreateApiClient();
+        var ws = (await client.RegisterAsync("logs@push.test", Guid.NewGuid().ToString("N"), "Owner")).Workspaces[0];
+        var team = $"/api/workspaces/{ws.Id}/push/team";
+        var channel = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(team, Setup()));
+        var other = await TestApiClient.ReadJsonAsync<PushChannelDto>(await client.PutJsonAsync(team, Setup("telegram") with
+        {
+            Credentials = new PushCredentials("123456:" + Guid.NewGuid().ToString("N"), "-10000")
+        }));
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NextTodoDbContext>();
+        var now = clock.GetUtcNow().UtcDateTime;
+        Task Add(Guid channelId, DateTime at, string kind, string state) =>
+            db.Database.ExecuteSqlAsync($"""
+                INSERT INTO PushDeliveries (Id, ChannelId, EventId, Kind, State, Attempts, CreatedAt, NextAttemptAt)
+                VALUES ({Guid.NewGuid()}, {channelId}, {Guid.NewGuid()}, {kind}, {state}, 1, {at}, {at});
+                """);
+        for (var i = 0; i < 49; i++)
+            await Add(channel.Id, now.AddMinutes(-i), "test", "sent");
+        await Add(channel.Id, now.AddHours(-1), "reminder", "failed");
+        await Add(other.Id, now.AddHours(-2), "test", "failed");
+        await Add(channel.Id, now.AddDays(-30), "test", "failed");
+        await Add(channel.Id, now.AddDays(-30).AddSeconds(-1), "test", "failed");
+
+        async Task<PushLogPage> Search(PushLogQuery query) =>
+            await TestApiClient.ReadJsonAsync<PushLogPage>(await client.PostJsonAsync(team + "/history/search", query));
+        var query = new PushLogQuery(1, 25);
+        var first = await Search(query);
+        Assert.Equal(52, first.Total);
+        Assert.Equal(Enumerable.Range(0, 25).Select(i => now.AddMinutes(-i)), first.Items.Select(i => i.CreatedAt));
+        var last = await Search(query with { Page = 3 });
+        Assert.Equal([other.Id, channel.Id], last.Items.Select(i => i.ChannelId));
+        var pastEnd = await Search(query with { Page = 4 });
+        Assert.Empty(pastEnd.Items);
+        Assert.Equal(52, pastEnd.Total);
+        var filtered = await Search(new PushLogQuery(1, 1, channel.Id, "failed", "test"));
+        Assert.Equal(1, filtered.Total);
+        Assert.Equal(now.AddDays(-30), Assert.Single(filtered.Items).CreatedAt);
+        Assert.Equal(50, (await TestApiClient.ReadJsonAsync<PushLogDto[]>(await client.GetAsync(team + "/history"))).Length);
+
+        foreach (var invalid in new[] { query with { Page = 0 }, query with { Page = int.MaxValue },
+            query with { PageSize = 0 }, query with { PageSize = 501 }, query with { ChannelId = Guid.Empty },
+            query with { State = "unknown" }, query with { Kind = "unknown" } })
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostJsonAsync(team + "/history/search", invalid)).StatusCode);
+    }
+
+    [Fact]
     public async Task AdminOnlyTeamScope_PersonalIsolationAndCredentialProtection()
     {
         await using var factory = new TestWebApplicationFactory();
@@ -618,10 +668,13 @@ public sealed class PushTests
         var other = account.Workspaces[0];
         var path = $"/api/workspaces/{ws.Id}/push/";
         var request = Setup();
+        var history = new PushLogQuery(1, 25);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(path + "personal")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PostJsonAsync(path + "personal/history/search", history)).StatusCode);
         (await member.PostJsonAsync("/api/workspaces/join", new { inviteCode = ws.InviteCode })).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Forbidden, (await member.PutJsonAsync(path + "team", request)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(path + "team/history")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.PostJsonAsync(path + "team/history/search", history)).StatusCode);
         var project = await TestApiClient.ReadJsonAsync<ProjectDto>(await member.PostJsonAsync(
             $"/api/workspaces/{other.Id}/projects", new { name = "Other", color = "#4F46E5" }));
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutJsonAsync(path + "team", request with { ProjectId = project.Id })).StatusCode);
@@ -908,6 +961,12 @@ public sealed class PushTests
         var logs = await TestApiClient.ReadJsonAsync<PushLogDto[]>(await owner.GetAsync(personal + "/history"));
         Assert.Single(logs, d => d.Kind == "creation" && d.State == "sent");
         Assert.Single(logs, d => d.Kind == "creation" && d.State == "skipped");
+        var query = new PushLogQuery(1, 25, request.Id, "skipped", "creation");
+        var page = await TestApiClient.ReadJsonAsync<PushLogPage>(await owner.PostJsonAsync(personal + "/history/search", query));
+        Assert.Equal(request.Id, Assert.Single(page.Items).ChannelId);
+        var hidden = await TestApiClient.ReadJsonAsync<PushLogPage>(await member.PostJsonAsync(personal + "/history/search", query));
+        Assert.Equal(0, hidden.Total);
+        Assert.Empty(hidden.Items);
     }
 
     [Fact]

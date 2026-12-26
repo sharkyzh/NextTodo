@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Configuration;
 using NextTodo.Application.Common;
 
 namespace NextTodo.Infrastructure.Persistence;
@@ -37,11 +38,53 @@ public sealed record PushCredentials(string Address, string? ChatId = null, stri
 
 internal sealed record PushResult(string? Failure = null, TimeSpan? RetryAfter = null);
 
-public sealed class PushSender(IHttpClientFactory clients, IDataProtectionProvider protection, TimeProvider clock, PushBindings bindings)
+public sealed class PushSender(IHttpClientFactory clients, IDataProtectionProvider protection, TimeProvider clock,
+    PushBindings bindings, IConfiguration configuration)
 {
     private IDataProtector Protector(Guid id) => protection.CreateProtector("NextTodo.Push." + id);
     internal string Protect(Guid id, PushCredentials credentials)
         => Protector(id).Protect(JsonSerializer.Serialize(credentials));
+
+    internal void ValidateTeam(PushChannel channel, PushCredentials credentials)
+    {
+        if (channel.Platform == "webhook") WebhookTarget.Validate(configuration, channel.WorkspaceId, credentials);
+        else credentials.ValidateGroup(channel.Platform);
+    }
+
+    internal async Task<PushResult> SendWebhookAsync(PushChannel channel, PushDelivery delivery, CancellationToken ct)
+    {
+        if (channel.UserId != null || delivery.WebhookPayload is not string payload) return new("credentials");
+        try
+        {
+            var credentials = JsonSerializer.Deserialize<PushCredentials>(Protector(channel.Id).Unprotect(channel.Credentials));
+            if (credentials?.Secret is not string secret) return new("credentials");
+            using var request = WebhookTarget.CreateRequest(configuration, channel.WorkspaceId, credentials.Address);
+            if (request == null) return new("blocked");
+            var now = clock.GetUtcNow();
+            var timestamp = now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var signature = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(timestamp + "." + payload));
+            request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+            request.Headers.Add("X-NextTodo-Event", WebhookPayload.EventName(delivery.Kind));
+            request.Headers.Add("X-NextTodo-Event-Id", delivery.EventId.ToString("D"));
+            request.Headers.Add("X-NextTodo-Timestamp", timestamp);
+            request.Headers.Add("X-NextTodo-Signature", "sha256=" + Convert.ToHexStringLower(signature));
+
+            using var client = clients.CreateClient("webhook");
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            var status = (int)response.StatusCode;
+            if (status == 429)
+            {
+                var retry = response.Headers.RetryAfter;
+                return new("limited", retry?.Delta ?? (retry?.Date - now));
+            }
+            if (status >= 500 || status == 408) return new("network");
+            return response.IsSuccessStatusCode ? new() : new("rejected");
+        }
+        catch (Exception ex) when (ex is CryptographicException or JsonException) { return new("credentials"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new("network"); }
+        catch (HttpRequestException ex) when (ex.GetBaseException() is WebhookTarget.BlockedAddressException) { return new("blocked"); }
+        catch (HttpRequestException) { return new("network"); }
+    }
 
     private static string Sign(string key, string content) =>
         Convert.ToBase64String(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(content)));

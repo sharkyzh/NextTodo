@@ -9,7 +9,8 @@ public sealed class ReorderAndRecurrenceTests
     [Fact]
     public async Task Reorder_RejectsStaleStatusAndMultipleTransitionsWithoutPartialWrites()
     {
-        await using var factory = new TestWebApplicationFactory();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var factory = new TestWebApplicationFactory(customTimeProvider: clock);
         var client = factory.CreateApiClient();
         var other = factory.CreateApiClient();
         var password = Guid.NewGuid().ToString("N");
@@ -19,8 +20,9 @@ public sealed class ReorderAndRecurrenceTests
         async Task<TaskDto> CreateAsync(string title) => await TestApiClient.ReadJsonAsync<TaskDto>(
             await client.PostJsonAsync(path, new { title, recurrenceRule = "daily" }));
         var first = await CreateAsync("A");
+        clock.Advance(TimeSpan.FromMinutes(1));
         var second = await CreateAsync("B");
-        var order = new[] { second.Id, first.Id };
+        var order = new[] { first.Id, second.Id };
 
         async Task AssertConflictAsync(string status, Guid? movedTaskId)
         {
@@ -31,8 +33,9 @@ public sealed class ReorderAndRecurrenceTests
 
         await AssertConflictAsync("done", second.Id);
         var original = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(await client.GetAsync(path));
-        Assert.Equal([first.Id, second.Id], original.Items.Select(task => task.Id).ToArray());
+        Assert.Equal([second.Id, first.Id], original.Items.Select(task => task.Id).ToArray());
 
+        clock.Advance(TimeSpan.FromMinutes(1));
         var completed = await TestApiClient.ReadJsonAsync<TaskMutationResponse>(
             await other.PatchJsonAsync($"{path}/{first.Id}", new { status = "done" }));
         await AssertConflictAsync("todo", second.Id);
@@ -41,7 +44,7 @@ public sealed class ReorderAndRecurrenceTests
         Assert.Equal(TodoTaskStatus.Done, saved.Status);
         Assert.Equal(completed.SpawnedRecurringTask!.Id, saved.RecurrenceSpawnedTaskId);
         var open = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(await client.GetAsync(path));
-        Assert.Equal([second.Id, completed.SpawnedRecurringTask.Id], open.Items.Select(task => task.Id).ToArray());
+        Assert.Equal([completed.SpawnedRecurringTask.Id, second.Id], open.Items.Select(task => task.Id).ToArray());
     }
 
     [Theory]
@@ -107,6 +110,12 @@ public sealed class ReorderAndRecurrenceTests
         var listed = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
             await admin.GetAsync($"/api/workspaces/{ws.Id}/tasks?view=all"));
         Assert.Equal([t3.Id, t1.Id, t2.Id], listed.Items.Select(t => t.Id).ToArray());
+
+        var newest = await TestApiClient.ReadJsonAsync<TaskDto>(
+            await admin.PostJsonAsync($"/api/workspaces/{ws.Id}/tasks", new { title = "Newest" }));
+        var afterCreate = await TestApiClient.ReadJsonAsync<ListResponse<TaskDto>>(
+            await admin.GetAsync($"/api/workspaces/{ws.Id}/tasks?view=all"));
+        Assert.Equal([newest.Id, t3.Id, t1.Id, t2.Id], afterCreate.Items.Select(t => t.Id).ToArray());
 
         // Move t2 to in_progress AND move to projectB
         var moveKanban = await admin.PostJsonAsync($"/api/workspaces/{ws.Id}/tasks/reorder", new

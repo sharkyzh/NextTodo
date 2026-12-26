@@ -70,6 +70,25 @@ export const AVATAR_COLORS: readonly string[] = [
 
 export type WorkspaceRole = "admin" | "member";
 export type TaskStatus = "todo" | "in_progress" | "done";
+
+export type BoardGrouping = "status" | "priority" | "assignee" | "custom";
+export const BOARD_COLORS = ["primary", "success", "warning", "destructive", "muted"] as const;
+export type BoardColor = typeof BOARD_COLORS[number];
+export interface BoardColumnDto {
+  id: string;
+  name: string;
+  color: BoardColor;
+}
+export interface BoardLayout {
+  columns: BoardColumnDto[];
+  cards: { taskId: string; columnId: string | null }[];
+}
+export type BoardColumnRequest =
+  | { id?: string; name: string; color: BoardColor; index: number }
+  | { id: string; remove: true };
+export type BoardMoveRequest =
+  | { taskId: string; columnId: string | null; orderedTaskIds: string[] }
+  | { taskId: string; remove: true };
 export type TaskPriority = "none" | "low" | "medium" | "high" | "urgent";
 export type RecurrenceRule = "none" | "daily" | "weekly" | "monthly" | "yearly"
   | "weekdays" | "weekly_days" | "month_end" | "last_weekday" | "first_monday";
@@ -115,6 +134,44 @@ export interface UserDto {
   listDensity: ListDensity;
   defaultView: DefaultSmartView;
   createdAt: string;
+}
+
+export type McpScope = "tasks:read" | "tasks:create" | "tasks:update" | "tasks:complete";
+
+export interface McpGrant {
+  workspaceId: string;
+  scopes: McpScope[];
+  consent: boolean;
+}
+
+export interface CreateMcpTokenRequest extends McpGrant {
+  name: string;
+  days: number;
+}
+
+export interface McpOAuthPreview {
+  userId: string;
+  ticket: string;
+  clientName: string;
+  redirectUri: string;
+  refreshEnabled: boolean;
+  scopes: McpScope[];
+}
+
+export type McpOAuthDecision =
+  | { ticket: string; approve: false }
+  | ({ ticket: string; approve: true } & McpGrant);
+
+export interface McpTokenDto {
+  id: string;
+  name: string;
+  workspaceId: string;
+  scopes: McpScope[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  active: boolean;
 }
 
 export interface WorkspaceSummaryDto {
@@ -683,6 +740,7 @@ export interface ReorderSubtasksRequest {
 
 export type PushScope = "personal" | "team";
 export type PushPlatform = "telegram" | "feishu" | "wecom" | "dingtalk";
+export type PushChannelPlatform = PushPlatform | "webhook";
 export type PushEvent = "reminder" | "creation" | "statusChange" | "deletion" | "assignment" | "mention" | "comment";
 export type PushMode = "private" | "brief" | "detail";
 
@@ -705,9 +763,9 @@ export interface PushChallengeDto {
 export interface PersonalPushOverview { channels: PushChannelDto[]; platforms: PushPlatform[] }
 
 export interface PushChannelDto extends Record<PushEvent, boolean> {
-  destination: "direct" | "manual" | "group" | "rebind";
+  destination: "direct" | "manual" | "group" | "rebind" | "webhook";
   id: string;
-  platform: PushPlatform;
+  platform: PushChannelPlatform;
   name: string;
   mode: PushMode;
   timeZone: string;
@@ -729,12 +787,27 @@ export interface SavePushChannel extends Omit<PushChannelDto, "id" | "timeZone" 
 }
 
 export interface PushLogDto {
-  platform: PushPlatform;
+  platform: PushChannelPlatform;
+  channelId: string;
+  channelName: string;
   kind: PushEvent | "test";
   createdAt: string;
   state: "pending" | "sent" | "failed" | "skipped";
   attempts: number;
-  failure: "limited" | "network" | "rejected" | "credentials" | null;
+  failure: "limited" | "network" | "rejected" | "credentials" | "blocked" | null;
+}
+
+export interface PushLogQuery {
+  page: number;
+  pageSize: number;
+  channelId?: string;
+  state?: PushLogDto["state"];
+  kind?: PushLogDto["kind"];
+}
+
+export interface PushLogPage {
+  items: PushLogDto[];
+  total: number;
 }
 
 export interface NotificationDto {

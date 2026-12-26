@@ -391,6 +391,108 @@ describe("Personal task views", () => {
     expect(screen.queryByRole("button", { name: /拖拽排序项目/ })).toBeNull();
   });
 
+  it("reopens a saved priority board in the same grouping for a team member", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(`nexttodo_display_mode_${ADMIN_WORKSPACE.id}`, "board");
+    const app = render(workspace());
+    await screen.findByText(ownTask.title);
+    await user.click(screen.getByRole("combobox", { name: "看板分组" }));
+    await user.click(screen.getByRole("option", { name: "优先级" }));
+    await user.click(screen.getByRole("button", { name: "保存视图" }));
+    const form = within(screen.getByRole("dialog", { name: "保存视图" }));
+    await user.type(form.getByRole("textbox"), "每日优先级");
+    await user.selectOptions(form.getByRole("combobox"), "team");
+    await user.click(form.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(shared).toMatchObject([{ shared: true, data: { presentation: "board", groupBy: "priority" } }]));
+    app.unmount();
+    localStorage.removeItem(`nexttodo_display_mode_${ADMIN_WORKSPACE.id}`);
+    render(workspace(MEMBER_USER, MEMBER_WORKSPACE));
+    await user.click(await screen.findByRole("button", { name: /每日优先级/ }));
+    expect(await screen.findByRole("combobox", { name: "看板分组" })).toHaveTextContent("优先级");
+  });
+
+  it("creates a custom board, edits columns and moves cards without changing the task", async () => {
+    const user = userEvent.setup();
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    const column = { id: "review", name: "待验收", color: "primary" };
+    const cards = [{ taskId: ownTask.id, columnId: column.id }];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith("/board")) return okJson({ columns: [], cards: [] });
+      if (path.endsWith("/columns")) {
+        const body = JSON.parse(String(init?.body));
+        return okJson({ columns: body.remove ? [] : [column], cards: [] });
+      }
+      if (path.endsWith("/cards")) return okJson({ columns: [column], cards });
+      return fallback(input, init);
+    });
+    render(workspace());
+    await screen.findByText(ownTask.title);
+    const trigger = screen.getByRole("button", { name: "新建看板" });
+    await user.click(trigger);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await user.click(trigger);
+    await user.type(screen.getByLabelText("看板名称"), "产品研发");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByRole("button", { name: "产品研发" })).toHaveAttribute("aria-current", "page");
+    expect(shared).toMatchObject([{ shared: false, data: { presentation: "board", groupBy: "custom", scope: { view: "all" } } }]);
+    await user.click(await screen.findByRole("button", { name: "添加列" }));
+    await user.type(screen.getByLabelText("列名称"), column.name);
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await user.click(await screen.findByRole("button", { name: "更改「自己的待办」所在列" }));
+    await user.click(screen.getByRole("menuitem", { name: "移至待验收" }));
+    expect(await within(screen.getByRole("region", { name: "待验收列" })).findByText(ownTask.title)).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/remote-1/cards"),
+      expect.objectContaining({ body: JSON.stringify({ taskId: ownTask.id, columnId: column.id, orderedTaskIds: [ownTask.id] }) }));
+    expect(fetch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "PATCH" }));
+    expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/tasks/reorder"), expect.anything());
+    await user.click(screen.getByRole("button", { name: "编辑列「待验收」" }));
+    await user.click(screen.getByRole("button", { name: "删除" }));
+    await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "删除" }));
+    expect(await within(screen.getByRole("region", { name: "未分组列" })).findByText(ownTask.title)).toBeInTheDocument();
+  });
+
+  it("keeps a delayed shared board response out of a manually populated board", async () => {
+    const user = userEvent.setup();
+    const data = { presentation: "board", groupBy: "custom", scope: { kind: "view", view: "all" },
+      includeCompleted: true, filters: { status: "", assigneeId: "", tagId: "", priority: "" } };
+    shared = [
+      { id: "a", name: "团队研发", ownerId: MEMBER_USER.id, shared: true, data },
+      { id: "b", name: "手选任务", ownerId: ADMIN_USER.id, shared: false, data: { ...data, manual: true } },
+    ];
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    let resolve!: (response: Response) => void;
+    const delayed = new Promise<Response>(ok => { resolve = ok; });
+    let fail = true;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/a/board")) return delayed;
+      if (String(input).endsWith("/b/board")) return okJson({ columns: [], cards: [{ taskId: ownTask.id, columnId: null }] });
+      if (String(input).endsWith("/b/cards")) {
+        if (fail) return new Response(null, { status: 500 });
+        return okJson({ columns: [], cards: [ownTask, otherTask].map(task => ({ taskId: task.id, columnId: null })) });
+      }
+      return fallback(input, init);
+    });
+    render(workspace());
+    await user.click(await screen.findByRole("button", { name: /团队研发/ }));
+    await user.click(screen.getByRole("button", { name: "手选任务" }));
+    await screen.findByRole("button", { name: "管理卡片" });
+    await act(async () => resolve(okJson({ columns: [{ id: "c", name: "过期列", color: "primary" }], cards: [] })));
+    expect(screen.queryByText("过期列")).toBeNull();
+    expect(screen.getByText(ownTask.title)).toBeInTheDocument();
+    expect(screen.queryByText(otherTask.title)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "管理卡片" }));
+    const dialog = within(screen.getByRole("dialog", { name: "管理卡片" }));
+    await user.click(dialog.getByRole("button", { name: "加入看板" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("未能同步看板");
+    fail = false;
+    await user.click(dialog.getByRole("button", { name: "加入看板" }));
+    await waitFor(() => expect(dialog.getAllByRole("button", { name: "移出看板" })).toHaveLength(2));
+    await user.keyboard("{Escape}");
+    expect(within(screen.getByRole("region", { name: "未分组列" })).getByText(otherTask.title)).toBeInTheDocument();
+  });
+
   it("patches only the status when moving a sorted board card", async () => {
     const user = userEvent.setup();
     const fallback = vi.mocked(fetch).getMockImplementation()!;
@@ -641,7 +743,9 @@ describe("Personal task views", () => {
     const user = userEvent.setup();
     render(workspace());
     await user.click(await screen.findByText(ownTask.title));
-    await user.click(await screen.findByRole("button", { name: "复制任务" }));
+    const inspector = within(await screen.findByRole("dialog", { name: "任务详情面板" }));
+    await user.click(inspector.getByRole("button", { name: /的更多操作$/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "复制任务" }));
     await waitFor(() => expect(created).toHaveLength(1));
     expect(created[0]).toMatchObject({ title: ownTask.title, priority: "high", subtaskTitles: ownTask.subtasks.map(s => s.title) });
     expect(created[0]).not.toHaveProperty("assigneeId");
@@ -1437,12 +1541,16 @@ describe("Workspace task list, recurrence toast, and RBAC", () => {
         RECURRING_TASK.title,
       );
 
-      const complete = details.getByRole("button", { name: "标记完成" });
-      complete.focus();
+      const project = details.getByRole("combobox", { name: "项目" });
+      project.focus();
       await user.tab({ shift: true });
-      expect(details.getByRole("button", { name: /的更多操作$/ })).toHaveFocus();
+      const lastControl = document.activeElement;
+      expect(dialog.contains(lastControl)).toBe(true);
+      expect(lastControl).not.toBe(project);
       await user.tab();
-      expect(complete).toHaveFocus();
+      expect(project).toHaveFocus();
+      await user.tab();
+      expect(details.getByRole("button", { name: "标记完成" })).toHaveFocus();
 
       await user.keyboard("v{Control>}k{/Control}");
       expect(screen.getAllByRole("dialog")).toHaveLength(1);

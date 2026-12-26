@@ -3,6 +3,7 @@ import { ArrowDownWideNarrow, CalendarDays, ChevronDown, RotateCcw, X } from "lu
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useI18n } from "@/lib/i18n";
 import { useIsDesktop, useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { filterChipClass, FilterToolbar, MobileFilters } from "@/components/FilterToolbar";
@@ -28,7 +29,7 @@ function ClearFilter({ label, trigger, clear }: {
   trigger: RefObject<HTMLButtonElement | null>;
   clear: () => void;
 }) {
-  const { t } = useAdmin();
+  const { t } = useI18n();
   return (
     <button
       type="button"
@@ -114,7 +115,7 @@ type AdminFilterProps<F> = {
 export function AdminFilters<F extends Record<string, string>>({
   filters, empty, fields, onChange, dateFilter,
 }: AdminFilterProps<F>) {
-  const { t } = useAdmin();
+  const { t } = useI18n();
   const desktop = useIsDesktop();
   const trigger = useRef<HTMLButtonElement>(null);
 

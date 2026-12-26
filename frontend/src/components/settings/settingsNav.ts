@@ -3,6 +3,7 @@ export type SettingsSectionId =
   | "appearance"
   | "preferences"
   | "notifications"
+  | "mcp"
   | "shortcuts"
   | "workspaces"
   | "about";
@@ -12,6 +13,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionId[] = [
   "appearance",
   "preferences",
   "notifications",
+  "mcp",
   "shortcuts",
   "workspaces",
   "about",

@@ -28,6 +28,8 @@ public sealed class WorkspaceLibraryTests
             await connection.OpenAsync();
             await using var command = connection.CreateCommand();
             command.CommandText = """
+                DROP TABLE BoardTaskPositions;
+                DROP TABLE BoardColumns;
                 DROP TABLE LibraryEntries;
                 DROP TABLE TaskEntries;
                 DROP TABLE CommentPreferences;
@@ -54,6 +56,8 @@ public sealed class WorkspaceLibraryTests
         Assert.Equal(existing.Title, after.Title);
         Assert.Equal(existing.RecurrenceRule, after.RecurrenceRule);
         Assert.False(after.EmailReminder);
+        var board = await CreateBoard(upgraded, path, "Upgraded");
+        (await upgraded.PostJsonAsync(board + "/columns", new { name = "Ready", color = "primary", index = 0 })).EnsureSuccessStatusCode();
         (await upgraded.PostJsonAsync($"{path}/library/templates", new { name = "Saved", taskId = existing.Id })).EnsureSuccessStatusCode();
         (await upgraded.PostJsonAsync($"{taskPath}/discussion", new { text = "Upgraded" })).EnsureSuccessStatusCode();
         (await upgraded.DeleteAsync(taskPath)).EnsureSuccessStatusCode();
@@ -91,6 +95,76 @@ public sealed class WorkspaceLibraryTests
         Assert.Equal(HttpStatusCode.NotFound, (await reader.DeleteAsync($"/api/workspaces/{other.Id}/library/views/{item.Id}")).StatusCode);
         (await owner.DeleteAsync(url)).EnsureSuccessStatusCode();
         Assert.Empty(await Read(reader));
+    }
+
+    private static async Task<string> CreateBoard(TestApiClient client, string root, string name, bool shared = false, bool manual = false)
+    {
+        var path = root + "/library/views";
+        var view = new
+        {
+            scope = new { kind = "view", view = "all" }, presentation = "board", includeCompleted = true,
+            groupBy = "custom", manual, filters = new { assigneeId = "", priority = "", status = "", tagId = "" }
+        };
+        var item = await TestApiClient.ReadJsonAsync<LibraryItem>(await client.PostJsonAsync(path, new { name, shared, view }));
+        return $"{path}/{item.Id}";
+    }
+
+    [Fact]
+    public async Task Boards_IsolatePositionsAndPermissions_AndKeepTasksWhenRemovingColumnsAndBoards()
+    {
+        await using var factory = new TestWebApplicationFactory();
+        var owner = factory.CreateApiClient();
+        var member = factory.CreateApiClient();
+        var ws = (await owner.RegisterAsync("owner@board.test", Guid.NewGuid().ToString(), "Owner")).Workspaces[0];
+        var other = (await member.RegisterAsync("member@board.test", Guid.NewGuid().ToString(), "Member")).Workspaces[0];
+        var root = $"/api/workspaces/{ws.Id}";
+        var team = await CreateBoard(owner, root, "Team", shared: true);
+        var mine = await CreateBoard(owner, root, "Mine", manual: true);
+        Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync(team + "/board")).StatusCode);
+        (await member.PostJsonAsync("/api/workspaces/join", new { ws.InviteCode })).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(mine + "/board")).StatusCode);
+        var column = new { name = "Review", color = "success", index = 0 };
+        Assert.Equal(HttpStatusCode.NotFound, (await member.PostJsonAsync(team + "/columns", column)).StatusCode);
+        var layout = await TestApiClient.ReadJsonAsync<BoardLayout>(await owner.PostJsonAsync(team + "/columns", column));
+        var columnId = Assert.Single(layout.Columns).Id;
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostJsonAsync(team + "/columns", column)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostJsonAsync(team + "/columns", new { name = "Spam", color = "url()", index = 0 })).StatusCode);
+        async Task<TaskDto> Create(string title) => await TestApiClient.ReadJsonAsync<TaskDto>(
+            await owner.PostJsonAsync(root + "/tasks", new { title, recurrenceRule = "weekly" }));
+        var a = await Create("A");
+        var b = await Create("B");
+        var foreign = await TestApiClient.ReadJsonAsync<TaskDto>(await member.PostJsonAsync(
+            $"/api/workspaces/{other.Id}/tasks", new { title = "Other" }));
+        object Move(Guid taskId, params Guid[] orderedTaskIds) => new { taskId, columnId, orderedTaskIds };
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.PostJsonAsync(team + "/cards", Move(foreign.Id, foreign.Id))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostJsonAsync(mine + "/cards", Move(a.Id, a.Id))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostJsonAsync(team + "/cards", Move(a.Id, a.Id, a.Id))).StatusCode);
+        (await member.PostJsonAsync(team + "/cards", Move(a.Id, a.Id))).EnsureSuccessStatusCode();
+        (await owner.PostJsonAsync(team + "/cards", Move(b.Id, a.Id, b.Id))).EnsureSuccessStatusCode();
+        (await member.PostJsonAsync(team + "/cards", Move(b.Id, b.Id, a.Id))).EnsureSuccessStatusCode();
+        var read = await TestApiClient.ReadJsonAsync<BoardLayout>(await owner.GetAsync(team + "/board"));
+        Assert.Equal(new[] { b.Id, a.Id }, read.Cards.Select(c => c.TaskId));
+        var c = await Create("C");
+        (await owner.PostJsonAsync(team + "/cards", Move(c.Id, b.Id, a.Id, c.Id))).EnsureSuccessStatusCode();
+        var filtered = await TestApiClient.ReadJsonAsync<BoardLayout>(await member.PostJsonAsync(team + "/cards", Move(c.Id, c.Id, b.Id)));
+        Assert.Equal(new[] { c.Id, a.Id, b.Id }, filtered.Cards.Select(card => card.TaskId));
+        var renamed = await TestApiClient.ReadJsonAsync<BoardLayout>(await owner.PostJsonAsync(team + "/columns",
+            new { id = columnId, name = "Testing", color = "warning", index = 0 }));
+        Assert.Equal(new BoardColumnDto(columnId, "Testing", "warning"), Assert.Single(renamed.Columns));
+        Assert.All(renamed.Cards, card => Assert.Equal(columnId, card.ColumnId));
+        Assert.Empty((await TestApiClient.ReadJsonAsync<BoardLayout>(await owner.GetAsync(mine + "/board"))).Cards);
+        (await owner.PostJsonAsync(mine + "/cards", new { taskId = a.Id, orderedTaskIds = new[] { a.Id } })).EnsureSuccessStatusCode();
+        (await owner.PostJsonAsync(mine + "/cards", new { taskId = a.Id, remove = true })).EnsureSuccessStatusCode();
+        var removed = await TestApiClient.ReadJsonAsync<BoardLayout>(await owner.PostJsonAsync(team + "/columns", new { id = columnId, remove = true }));
+        Assert.Empty(removed.Columns);
+        Assert.Equal(3, removed.Cards.Length);
+        Assert.All(removed.Cards, c => Assert.Null(c.ColumnId));
+        (await owner.DeleteAsync(team)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync(team + "/board")).StatusCode);
+        var task = await TestApiClient.ReadJsonAsync<TaskDto>(await owner.GetAsync($"{root}/tasks/{a.Id}"));
+        Assert.Equal(a.Status, task.Status);
+        Assert.Equal(a.Position, task.Position);
+        Assert.Null(task.RecurrenceSpawnedTaskId);
     }
 
     [Fact]

@@ -56,6 +56,7 @@ internal sealed class PushDelivery
     public required string Kind { get; set; }
     public TodoTaskStatus? PreviousStatus { get; set; }
     public TodoTaskStatus? NewStatus { get; set; }
+    public string? WebhookPayload { get; set; }
     public string State { get; set; } = "pending";
     public int Attempts { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -122,7 +123,7 @@ internal static class PushQueue
         channels.HasOne<WorkspaceMember>().WithMany().HasForeignKey(c => new { c.WorkspaceId, c.UserId }).OnDelete(DeleteBehavior.Cascade);
         channels.HasOne<Project>().WithMany().HasForeignKey(c => c.ProjectId).OnDelete(DeleteBehavior.Cascade);
         channels.HasIndex(c => new { c.WorkspaceId, c.UserId, c.Platform }).IsUnique();
-        channels.HasIndex(c => new { c.WorkspaceId, c.Platform }).IsUnique().HasFilter("UserId IS NULL");
+        channels.HasIndex(c => new { c.WorkspaceId, c.Platform }).IsUnique().HasFilter("UserId IS NULL AND Platform <> 'webhook'");
         var extra = model.Entity<PushChannelProject>();
         extra.ToTable("PushChannelProjects");
         extra.HasKey(p => new { p.ChannelId, p.ProjectId });
@@ -146,18 +147,32 @@ internal static class PushQueue
             .Where(c => c.Enabled && workspaces.Contains(c.WorkspaceId) &&
                 (c.UserId == null || users.Contains(c.UserId.Value))).ToListAsync(ct);
         foreach (var item in events)
-        foreach (var channel in channels)
         {
-            if (channel.WorkspaceId != item.WorkspaceId || !channel.IncludesProject(item.ProjectId)) continue;
-            var kind = channel.UserId is Guid user ? item.Personal.GetValueOrDefault(user) : item.TeamKind;
-            if (kind == null || !channel.Subscribes(kind)) continue;
-            db.Add(new PushDelivery
+            // Creation uses the task ID for legacy notifications. Keep it out of private Webhook payloads.
+            var webhookEventId = item.TeamKind == "creation" ? Guid.NewGuid() : item.Id;
+            Dictionary<string, string>? snapshots = null;
+            foreach (var channel in channels)
             {
-                ChannelId = channel.Id, EventId = item.Id, TaskId = item.TaskId, Kind = kind,
-                PreviousStatus = item.PreviousStatus, NewStatus = item.NewStatus,
-                RecipientId = kind is "assignment" or "reminder" ? item.Personal.Keys.Single() : channel.UserId,
-                CreatedAt = item.At, NextAttemptAt = item.At
-            });
+                if (channel.WorkspaceId != item.WorkspaceId || !channel.IncludesProject(item.ProjectId)) continue;
+                var kind = channel.UserId is Guid user ? item.Personal.GetValueOrDefault(user) : item.TeamKind;
+                if (kind == null || !channel.Subscribes(kind)) continue;
+                string? payload = null;
+                if (channel.Platform == "webhook")
+                {
+                    if (channel.UserId != null) continue;
+                    snapshots ??= [];
+                    if (!snapshots.TryGetValue(channel.Mode, out payload))
+                        snapshots[channel.Mode] = payload = await WebhookPayload.CreateAsync(db, item, webhookEventId, channel.Mode, ct);
+                }
+                db.Add(new PushDelivery
+                {
+                    ChannelId = channel.Id, EventId = payload == null ? item.Id : webhookEventId, TaskId = item.TaskId, Kind = kind,
+                    WebhookPayload = payload,
+                    PreviousStatus = item.PreviousStatus, NewStatus = item.NewStatus,
+                    RecipientId = kind is "assignment" or "reminder" ? item.Personal.Keys.Single() : channel.UserId,
+                    CreatedAt = item.At, NextAttemptAt = item.At
+                });
+            }
         }
     }
 }

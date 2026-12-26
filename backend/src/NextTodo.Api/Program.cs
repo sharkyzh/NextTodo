@@ -8,8 +8,10 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using ModelContextProtocol.AspNetCore;
 using NextTodo.Api.Contracts;
 using NextTodo.Api.Infrastructure;
+using NextTodo.Api.Mcp;
 using NextTodo.Application.Accounts;
 using NextTodo.Application.Common;
 using NextTodo.Application.Contracts;
@@ -31,6 +33,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddNextTodoInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<AuthCookieService>();
+builder.Services.AddSingleton<McpOAuth>();
 builder.Services.AddSingleton(sp =>
 {
     var configuration = sp.GetRequiredService<IConfiguration>();
@@ -131,7 +134,13 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, McpAuthenticationHandler>(
+        McpAuthenticationHandler.SchemeName, _ => { })
     .AddJwtBearer();
+
+builder.Services.AddMcpServer()
+    .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
+    .WithTools<NextTodoTools>();
 
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<IOptions<JwtOptions>, TimeProvider>((options, jwtOptsAccessor, timeProvider) =>
@@ -141,6 +150,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
 
         options.TimeProvider = timeProvider;
         options.MapInboundClaims = false;
+        options.ForwardDefaultSelector = context => McpEndpoint.Matches(context) ? McpAuthenticationHandler.SchemeName : null;
         var clockSkew = TimeSpan.FromMinutes(1);
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -244,6 +254,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("invite-preview", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
+    options.AddPolicy("mcp-oauth", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1) }));
 });
 
 var app = builder.Build();
@@ -251,6 +264,7 @@ var app = builder.Build();
 var resolvedJwtOptions = app.Services.GetRequiredService<IOptions<JwtOptions>>().Value;
 resolvedJwtOptions.ValidateOrThrow(app.Environment.IsDevelopment());
 _ = app.Services.GetRequiredService<SiteDefaults>();
+_ = app.Services.GetRequiredService<McpOAuth>();
 
 var resolvedConnectionString = DatabaseInitializer.ResolveConnectionString(
     app.Configuration.GetConnectionString("Default"),
@@ -292,7 +306,9 @@ app.UseStatusCodePages(async statusContext =>
 app.UseRouting();
 app.UseCors("NextTodoCors");
 app.UseRateLimiter();
-app.UseMiddleware<CsrfHeaderMiddleware>();
+app.UseWhen(context => !McpEndpoint.Matches(context)
+    && context.GetEndpoint()?.Metadata.GetMetadata<McpProtocolAttribute>() is null,
+    branch => branch.UseMiddleware<CsrfHeaderMiddleware>());
 app.UseAuthentication();
 app.UseAuthorization();
 app.Use(async (context, next) =>
@@ -308,6 +324,7 @@ app.Use(async (context, next) =>
     await next(context);
 });
 app.MapControllers();
+app.MapMcp("/api/mcp").WithMetadata(new McpEndpoint()).RequireAuthorization();
 
 app.Run();
 

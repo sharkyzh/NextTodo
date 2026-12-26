@@ -7,6 +7,7 @@ import {
   API_LOCALE_HEADER,
   DEFAULT_LOCALE,
   type AuthResponse,
+  type McpOAuthPreview,
 } from "@contracts/api";
 import { I18nProvider } from "@/lib/i18n";
 import { THEME_PALETTE_STORAGE_KEY, ThemeProvider } from "@/lib/theme";
@@ -143,6 +144,88 @@ describe("Team invitation links", () => {
     await act(async () => resolveFirst(preview));
     expect(screen.queryByText("邀请你加入「Design」")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("邮箱")).not.toBeInTheDocument();
+  });
+});
+
+describe("MCP OAuth authorization", () => {
+  const preview: McpOAuthPreview = {
+    userId: MOCK_AUTH_RESPONSE.user.id, ticket: "ticket", clientName: "Test client",
+    redirectUri: "http://127.0.0.1:6789/callback", refreshEnabled: true, scopes: ["tasks:read", "tasks:create"],
+  };
+
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/mcp/authorize#request=first");
+    vi.spyOn(api.auth, "me").mockResolvedValue(MOCK_AUTH_RESPONSE);
+    vi.spyOn(api.mcpOAuth, "preview").mockResolvedValue(preview);
+    vi.spyOn(api.mcpOAuth, "decide").mockRejectedValue(new Error("Expired"));
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the request through login and sends only explicitly approved permissions", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.auth.me).mockRejectedValue(new Error("Signed out"));
+    vi.spyOn(api.auth, "config").mockResolvedValue({ registrationMode: "open" });
+    vi.spyOn(api.auth, "login").mockResolvedValue(MOCK_AUTH_RESPONSE);
+    render(<App />);
+    await user.type(await screen.findByLabelText("邮箱或用户名"), "alex");
+    await user.type(screen.getByLabelText("密码"), "fixture-only");
+    expect(api.mcpOAuth.preview).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "登录" }));
+    expect(await screen.findByText(preview.redirectUri)).toBeVisible();
+    expect(api.mcpOAuth.preview).toHaveBeenCalledWith("first", expect.any(AbortSignal));
+    expect(screen.getByText(MOCK_AUTH_RESPONSE.user.email)).toBeVisible();
+    expect(screen.getByText(preview.clientName)).toBeVisible();
+    expect(screen.getByText(/30 天内自动续期/)).toBeVisible();
+    expect(screen.queryByLabelText("修改任务")).toBeNull();
+    expect(screen.getByLabelText("读取任务、项目和标签")).toBeDisabled();
+    const write = screen.getByLabelText("创建任务");
+    const allow = screen.getByRole("button", { name: "允许访问" });
+    expect(write).not.toBeChecked();
+    expect(allow).toBeDisabled();
+    await user.click(screen.getByRole("combobox"));
+    await user.click(screen.getByRole("option", { name: "NextTodo Team" }));
+    await user.click(screen.getByLabelText(/我同意/));
+    expect(allow).toBeEnabled();
+    await user.click(write);
+    expect(allow).toBeDisabled();
+    await user.click(screen.getByLabelText(/我同意/));
+    await user.click(allow);
+    expect(api.mcpOAuth.decide).toHaveBeenCalledWith({
+      ticket: "ticket", approve: true, workspaceId: "w-1", scopes: ["tasks:read", "tasks:create"], consent: true,
+    }, expect.any(AbortSignal));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Expired");
+  });
+
+  it("can deny without a workspace and rejects a redirect to a different client", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.auth.me).mockResolvedValue({ ...MOCK_AUTH_RESPONSE, workspaces: [] });
+    vi.mocked(api.mcpOAuth.preview).mockResolvedValue({ ...preview, refreshEnabled: false });
+    vi.mocked(api.mcpOAuth.decide).mockResolvedValue({ redirectUri: "https://unexpected.example/callback" });
+    render(<App />);
+    expect(await screen.findByText(/授权有效期为 1 小时/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "拒绝" }));
+    expect(api.mcpOAuth.decide).toHaveBeenCalledWith({ ticket: "ticket", approve: false }, expect.any(AbortSignal));
+    expect(await screen.findByText(/无法确认此授权请求/)).toBeVisible();
+  });
+
+  it("discards superseded requests and refuses a ticket for a different account", async () => {
+    let resolveFirst!: (value: McpOAuthPreview) => void;
+    vi.mocked(api.mcpOAuth.preview).mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve; }))
+      .mockResolvedValueOnce({ ...preview, userId: "other-user" });
+    render(<App />);
+    await waitFor(() => expect(api.mcpOAuth.preview).toHaveBeenCalledOnce());
+    act(() => {
+      window.history.pushState(null, "", "/mcp/authorize#request=second");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(/无法确认此授权请求/);
+    await act(async () => resolveFirst(preview));
+    expect(screen.queryByText(preview.clientName)).toBeNull();
+    expect(screen.queryByRole("button", { name: "允许访问" })).toBeNull();
   });
 });
 

@@ -11,7 +11,7 @@ namespace NextTodo.Infrastructure.Persistence;
 
 public static class DatabaseInitializer
 {
-    public const int SchemaVersion = 12;
+    public const int SchemaVersion = 15;
 
     public static string ResolveConnectionString(string? configuredConnectionString, string contentRootPath)
     {
@@ -234,6 +234,26 @@ public static class DatabaseInitializer
         if (await command.ExecuteScalarAsync(ct) is not string storageId || !Guid.TryParseExact(storageId, "N", out _))
         {
             throw new InvalidOperationException("Missing or invalid attachment storage identity.");
+        }
+
+        if (version < 13)
+        {
+            await db.Database.ExecuteSqlRawAsync(WorkspaceLibrary.BoardSchemaSql, ct);
+        }
+
+        if (version < 14)
+        {
+            await AddColumnsAsync(db, ct, "PushDeliveries", "WebhookPayload TEXT");
+            await db.Database.ExecuteSqlRawAsync("""
+                DROP INDEX IF EXISTS IX_PushChannels_WorkspaceId_Platform;
+                CREATE UNIQUE INDEX IX_PushChannels_WorkspaceId_Platform ON PushChannels (WorkspaceId, Platform)
+                    WHERE UserId IS NULL AND Platform <> 'webhook';
+                """, ct);
+        }
+
+        if (version < 15)
+        {
+            await db.Database.ExecuteSqlRawAsync(McpAccessToken.SchemaSql, ct);
         }
 
         if (version < SchemaVersion)

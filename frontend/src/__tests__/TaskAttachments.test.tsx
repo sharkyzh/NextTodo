@@ -34,6 +34,11 @@ function json(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 }
 
+function mockAttachments(handler: (path: string, options: RequestInit) => Promise<Response>) {
+  vi.stubGlobal("fetch", (path: string, options: RequestInit) =>
+    path.endsWith("/discussion") ? Promise.resolve(json({ entries: [], notification: "auto" })) : handler(path, options));
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -41,9 +46,9 @@ afterEach(() => {
 
 describe("task attachments", () => {
   it("shows the current file limit and blocks uploads when storage is full", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => json({
+    mockAttachments(async () => json({
       items: [photo], upload: { enabled: true, fileMb: 2, limited: true, nearLimit: true, full: true },
-    })));
+    }));
     render(inspector("right"));
     expect(await screen.findByText(/存储空间已用完/)).toBeVisible();
     expect(screen.getByRole("button", { name: "上传附件" })).toBeDisabled();
@@ -51,9 +56,9 @@ describe("task attachments", () => {
   });
 
   it("warns at the configured threshold without blocking uploads", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => json({
+    mockAttachments(async () => json({
       items: [], upload: { enabled: true, fileMb: 2, limited: true, nearLimit: true, full: false },
-    })));
+    }));
     render(inspector("right"));
     expect(await screen.findByText(/每个不超过 2 MB.*预警/)).toBeVisible();
     expect(screen.getByRole("button", { name: "上传附件" })).toBeEnabled();
@@ -73,7 +78,7 @@ describe("task attachments", () => {
       if (path === firstRoute) return json({ items: [] });
       throw new Error(`Unexpected request: ${path}`);
     });
-    vi.stubGlobal("fetch", fetchMock);
+    mockAttachments(fetchMock);
     const NativeURL = URL;
     vi.stubGlobal("URL", class extends NativeURL {
       static createObjectURL = vi.fn(() => "blob:test-attachment");
@@ -124,7 +129,7 @@ describe("task attachments", () => {
     const fetchMock = vi.fn(async (path: string, _options: RequestInit) => path === firstRoute
       ? previous
       : json({ items: [{ ...photo, id: "report", fileName: "second.pdf", canPreview: false }] }));
-    vi.stubGlobal("fetch", fetchMock);
+    mockAttachments(fetchMock);
 
     const { rerender } = render(inspector("right"));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -143,7 +148,7 @@ describe("task attachments", () => {
 
   it("lets users retry a malformed attachment list without closing task details", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn()
+    mockAttachments(vi.fn()
       .mockResolvedValueOnce(json({ title: "Unexpected task response" }))
       .mockResolvedValueOnce(json({ items: [photo] })));
 

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { PushChannelDto, WorkspaceSummaryDto } from "@contracts/api";
+import type { PushChannelDto, PushLogDto, WorkspaceSummaryDto } from "@contracts/api";
 import { NotificationTabs } from "@/components/settings/sections/PushNotifications";
 import { TeamPageFixture } from "@/test/TeamPageFixture";
 import { PushApps } from "@/components/admin/PushApps";
@@ -127,6 +127,7 @@ it("keeps team credentials out of personal settings and hides group controls aft
   expect(screen.queryByRole("tab", { name: "团队推送" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("tab", { name: "个人推送" }));
   expect(await screen.findByRole("button", { name: "绑定账号 Telegram" })).toBeDisabled();
+  expect(screen.queryByText("Webhook")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^连接 / })).not.toBeInTheDocument();
   view.rerender(teamSettings(workspace));
   expect(screen.queryByRole("button", { name: "团队推送" })).not.toBeInTheDocument();
@@ -215,6 +216,145 @@ it("resets credentials on platform change and sends a team project only to its w
   expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toMatchObject({
     platform: "wecom", projectId: "p1", projectIds: ["p1"], credentials: { address: "https://example.invalid/" }, mode: "detail",
   });
+});
+
+it("previews filtered JSON, generates a signing key and manages team webhooks independently", async () => {
+  const user = userEvent.setup();
+  const first = { ...channel, destination: "webhook", platform: "webhook", name: "Alpha" };
+  const second = { ...first, id: "second", name: "Beta", mode: "detail" };
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json([first]))
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockResolvedValueOnce(Response.json(second))
+    .mockResolvedValueOnce(Response.json({ ...first, creation: true }))
+    .mockResolvedValueOnce(Response.json({ total: 1, items: [{ channelName: "Beta", channelId: "second", platform: "webhook",
+      kind: "test", createdAt: workspace.createdAt, attempts: 1, state: "failed", failure: "blocked" }] }));
+  render(teamSettings({ ...workspace, role: "admin" }));
+  await user.click(screen.getByRole("button", { name: "团队推送" }));
+  const add = await screen.findByRole("button", { name: "连接 Webhook" });
+  await user.click(add);
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("heading", { name: "添加推送渠道" })).toHaveFocus();
+  expect(dialog.getByText(/task.status_changed/)).not.toHaveTextContent("taskId");
+  await user.click(dialog.getByRole("radio", { name: "简要内容" }));
+  expect(dialog.getByText(/task.status_changed/)).toHaveTextContent("newStatus");
+  expect(dialog.getByText(/task.status_changed/)).not.toHaveTextContent("assignee");
+  await user.click(dialog.getByRole("radio", { name: "详细内容" }));
+  expect(dialog.getByText(/task.status_changed/)).toHaveTextContent("assignee");
+  await user.type(dialog.getByLabelText("渠道名称"), "Beta");
+  await user.type(dialog.getByLabelText("Webhook 地址"), "https://receiver.test/beta");
+  const secret = dialog.getByLabelText("签名密钥");
+  expect(secret).toBeRequired();
+  expect(secret).toHaveAttribute("type", "password");
+  await user.click(dialog.getByRole("button", { name: "生成密钥" }));
+  expect(secret).toHaveDisplayValue(/^[0-9a-f]{64}$/);
+  await user.click(dialog.getByRole("button", { name: "保存渠道" }));
+  await screen.findByRole("button", { name: "编辑渠道 Webhook · Beta" });
+  expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toMatchObject({
+    platform: "webhook", mode: "detail", credentials: { address: "https://receiver.test/beta", secret: expect.stringMatching(/^[0-9a-f]{64}$/) },
+  });
+  const alpha = screen.getByRole("checkbox", { name: "Webhook · Alpha · 任务创建" });
+  await user.click(alpha);
+  await waitFor(() => expect(alpha).toBeChecked());
+  expect(screen.getByRole("checkbox", { name: "Webhook · Beta · 任务创建" })).not.toBeChecked();
+  const edit = JSON.parse(String(fetch.mock.calls[3][1]?.body));
+  expect(edit).toMatchObject({ id: "first", creation: true });
+  expect(edit).not.toHaveProperty("credentials");
+  const button = screen.getByRole("button", { name: "编辑渠道 Webhook · Beta" });
+  await user.click(button);
+  expect(screen.queryByLabelText("签名密钥")).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(button).toHaveFocus());
+  await user.click(screen.getByRole("button", { name: "推送记录" }));
+  const row = within(await screen.findByRole("row", { name: /Webhook · Beta/ }));
+  expect(row.getByText("测试推送")).toBeVisible();
+  expect(row.getByText("发送失败")).toBeVisible();
+  expect(row.getByText(/目标地址受限/)).toBeVisible();
+  expect(String(fetch.mock.calls[4][0])).toContain("/workspaces/design/push/team/history/search");
+});
+
+const log: PushLogDto = {
+  channelName: channel.name, channelId: channel.id, platform: channel.platform,
+  kind: "reminder", createdAt: workspace.createdAt, attempts: 1, state: "sent", failure: null,
+};
+
+it("pages personal deliveries, applies a mobile filter draft and ignores a late unfiltered page", async () => {
+  const user = userEvent.setup();
+  const filtered: PushLogDto = { ...log, kind: "test", state: "failed", failure: "network" };
+  let finish!: (response: Response) => void;
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected request"))
+    .mockResolvedValueOnce(Response.json({ channels: [channel], platforms: [] }))
+    .mockResolvedValueOnce(Response.json({ total: 51, items: [log] }))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(Response.json({ total: 26, items: [filtered] }))
+    .mockResolvedValueOnce(Response.json({ total: 26, items: [{ ...filtered, failure: "limited" }] }))
+    .mockResolvedValueOnce(Response.json({ total: 26, items: [filtered] }));
+  const request = () => JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body));
+  render(page());
+  await user.click(screen.getByRole("tab", { name: "个人推送" }));
+  await user.click(await screen.findByRole("button", { name: "推送记录" }));
+  expect(await screen.findByRole("heading", { name: "推送记录" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(await screen.findByText("第 1 / 3 页")).toBeVisible();
+  expect(String(fetch.mock.calls[1][0])).toContain("/workspaces/design/push/personal/history/search");
+  expect(fetch.mock.calls[1][1]?.method).toBe("POST");
+  expect(request()).toEqual({ page: 1, pageSize: 25 });
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(request()).toEqual({ page: 2, pageSize: 25 });
+
+  await user.click(screen.getByRole("button", { name: "筛选" }));
+  for (const [label, option] of [["推送渠道", "Telegram"], ["状态", "发送失败"], ["通知事件", "测试推送"]]) {
+    await user.click(screen.getByRole("combobox", { name: label }));
+    await user.click(await screen.findByRole("option", { name: option }));
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
+  await user.click(screen.getByRole("button", { name: "应用筛选" }));
+  const query = { page: 1, pageSize: 25, channelId: channel.id, state: "failed", kind: "test" };
+  expect(await screen.findByText("网络异常或平台暂不可用")).toBeVisible();
+  expect(request()).toEqual(query);
+  await act(async () => finish(Response.json({ total: 51, items: [log] })));
+  expect(screen.getByText("第 1 / 2 页")).toBeVisible();
+  expect(screen.queryByText("已发送")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByText("平台限流")).toBeVisible();
+  expect(request()).toEqual({ ...query, page: 2 });
+  await user.click(screen.getByRole("button", { name: "刷新" }));
+  expect(await screen.findByText("网络异常或平台暂不可用")).toBeVisible();
+  expect(request()).toEqual({ ...query, page: 2 });
+  await user.click(screen.getByRole("button", { name: "返回" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "推送记录" })).toHaveFocus());
+});
+
+it("retries a history error in place without reloading the push configuration", async () => {
+  const user = userEvent.setup();
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected request"))
+    .mockResolvedValueOnce(Response.json({ channels: [channel], platforms: [] }))
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce(Response.json({ total: 0, items: [] }));
+  render(page());
+  await user.click(screen.getByRole("tab", { name: "个人推送" }));
+  await user.click(await screen.findByRole("button", { name: "推送记录" }));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByText("暂无推送记录")).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(fetch.mock.calls[2][0]).toEqual(fetch.mock.calls[1][0]);
+});
+
+it("returns to the last available history page when older deliveries expire", async () => {
+  const user = userEvent.setup();
+  const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected request"))
+    .mockResolvedValueOnce(Response.json({ channels: [channel], platforms: [] }))
+    .mockResolvedValueOnce(Response.json({ total: 26, items: [log] }))
+    .mockResolvedValueOnce(Response.json({ total: 25, items: [] }))
+    .mockResolvedValueOnce(Response.json({ total: 25, items: [log] }));
+  render(page());
+  await user.click(screen.getByRole("tab", { name: "个人推送" }));
+  await user.click(await screen.findByRole("button", { name: "推送记录" }));
+  await user.click(await screen.findByRole("button", { name: "下一页" }));
+  expect(await screen.findByText("共 25 条")).toBeVisible();
+  expect(screen.getByText("已发送")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "下一页" })).not.toBeInTheDocument();
+  expect(fetch.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init?.body)).page)).toEqual([1, 2, 1]);
 });
 
 it("searches and edits a team selection without widening an empty or manually complete scope", async () => {

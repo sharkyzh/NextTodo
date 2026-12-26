@@ -1169,6 +1169,7 @@ describe("Full-stack frontend i18n (zh-CN default + en)", () => {
       </I18nProvider>,
     );
     await screen.findByText("No attachments yet");
+    await userEvent.click(screen.getByRole("button", { name: "Recurrence" }));
     expect(screen.getByText("day")).toBeInTheDocument();
 
     rerender(

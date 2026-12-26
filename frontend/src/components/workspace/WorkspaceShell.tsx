@@ -44,7 +44,9 @@ import { AlertCircle, RefreshCw, Search } from "lucide-react";
 import { api } from "@/api/endpoints";
 import { ApiError, apiRequest, getErrorMessage, isAbortError } from "@/api/client";
 import { filterTasks, hasRules } from "@/lib/taskRules";
-import type { ViewStorage } from "@/components/tasks/SavedTaskViewDialog";
+import type { NewBoardOptions, ViewStorage } from "@/components/tasks/SavedTaskViewDialog";
+import { useCustomBoard } from "@/lib/useCustomBoard";
+import type { BoardGrouping } from "@contracts/api";
 import { WorkspaceTools } from "@/components/tasks/WorkspaceTools";
 import { TrashPanel } from "@/components/tasks/TrashPanel";
 import {
@@ -457,6 +459,9 @@ export function WorkspaceShell({
   const [personalViewId, setPersonalViewId] = useState<string | null>(null);
   const [personalPresentation, setPersonalPresentation] = useState<SavedTaskViewPresentation>("list");
   const [savedViewDialogOpen, setSavedViewDialogOpen] = useState(false);
+  const [creatingBoard, setCreatingBoard] = useState(false);
+  const [boardGrouping, setBoardGrouping] = useState<Exclude<BoardGrouping, "custom">>("status");
+  const viewWrite = useRef(0);
   const savedViewTriggerRef = useRef<HTMLElement | null>(null);
   const [trashRefreshSeq, setTrashRefreshSeq] = useState(0);
   const [synced, setSynced] = useState<{ key: string; views: SavedTaskView[] }>();
@@ -468,6 +473,7 @@ export function WorkspaceShell({
   const savedViews = [...localViews, ...remoteViews];
   useEffect(() => {
     const controller = new AbortController();
+    const revision = viewWrite.current;
     apiRequest<{taskSorts?: Record<string, TaskSortRule[]>; items: (Pick<SavedTaskView, "id" | "ownerId" | "name" | "shared"> & { data: SavedTaskView })[]}>(
       viewsPath, { signal: controller.signal },
     ).then(({ items, taskSorts }) => {
@@ -475,7 +481,13 @@ export function WorkspaceShell({
       receiveSorts(taskSorts);
       const views = items.map(({ data, id, ownerId, name, shared }) =>
         ({ ...data, id, ownerId, name, shared })).filter(isSavedTaskView);
-      setSynced({ key: savedViewsKey, views });
+      setSynced(prev => {
+        if (prev?.key === savedViewsKey && revision !== viewWrite.current) {
+          const ids = new Set(prev.views.map(v => v.id));
+          return { key: savedViewsKey, views: [...views.filter(v => !ids.has(v.id)), ...prev.views] };
+        }
+        return { key: savedViewsKey, views };
+      });
     }).catch(err => {
       if (!controller.signal.aborted && !isAbortError(err)) {
         pushToast({ title: tRef.current("savedViews.syncError"), tone: "error" });
@@ -485,7 +497,9 @@ export function WorkspaceShell({
   }, [viewsPath, savedViewsKey, pushToast, receiveSorts]);
   const isMyTasks = savedViewState.key === savedViewsKey && personalViewId === MY_TASKS_VIEW_ID;
   const selectedSavedView = savedViews.find((view) => view.id === personalViewId);
+  const customBoard = useCustomBoard(workspaceId, user.id, selectedSavedView);
   const editableView = selectedSavedView?.ownerId && selectedSavedView.ownerId !== user.id ? undefined : selectedSavedView;
+  const editingView = creatingBoard ? undefined : editableView;
   const isPersonalView = isMyTasks || Boolean(selectedSavedView);
   const navigation = isMyTasks ? ALL_TASKS_SCOPE : selectedSavedView?.scope ?? workspaceNavigation;
   const sortScope = isMyTasks ? MY_TASKS_VIEW_ID : navigation.kind === "project" ? navigation.projectId
@@ -494,6 +508,8 @@ export function WorkspaceShell({
 
   useEffect(() => {
     if (savedViewState.key === savedViewsKey) return;
+    viewWrite.current++;
+    setCreatingBoard(false);
     setSavedViewState({ key: savedViewsKey, views: readSavedTaskViews(savedViewsKey) });
     setPersonalViewId(null);
     setSavedViewDialogOpen(false);
@@ -1887,7 +1903,8 @@ export function WorkspaceShell({
   const isDoneView =
     isArchivedView ||
     (navigation.kind === "view" && navigation.view === "completed");
-  const effectiveDisplayMode = readOnlyView || isPersonalView ? "list" : displayMode;
+  const effectiveDisplayMode = readOnlyView ? "list" : isPersonalView
+    ? personalPresentation === "board" ? "board" : "list" : displayMode;
   const activeArchiveSearch = isArchivedView ? archiveSearchTerm : "";
   const includeCompleted = isPersonalView
     ? Boolean(selectedSavedView?.includeCompleted)
@@ -1903,6 +1920,7 @@ export function WorkspaceShell({
 
   const handleSelectNavigation = useCallback((nextNav: NavigationSelection) => {
     selectionSeqRef.current++;
+    setBoardGrouping("status");
     setBoardAddRequested(false);
     setCalendarComposerDay(null);
     setPersonalViewId(null);
@@ -2036,12 +2054,14 @@ export function WorkspaceShell({
     setPersonalFilters(saved?.filters ?? { ...EMPTY_TASK_FILTERS, assigneeId: "me" });
     setSavedSort(saved?.sort ?? []);
     setPersonalPresentation(saved?.presentation ?? "list");
+    setBoardGrouping(saved?.groupBy && saved.groupBy !== "custom" ? saved.groupBy : "status");
     setPersonalViewId(id);
     setCalendarDate(new Date());
     setCalendarMode("month");
   };
 
-  const openSavedViewDialog = () => {
+  const openSavedViewDialog = (newBoard = false) => {
+    setCreatingBoard(newBoard);
     const active = document.activeElement;
     savedViewTriggerRef.current = isFocusableLiveElement(active) ? active : null;
     setSavedViewDialogOpen(true);
@@ -2057,44 +2077,62 @@ export function WorkspaceShell({
     }
   };
 
-  const saveCurrentView = async (name: string, storage: ViewStorage) => {
+  const saveCurrentView = async (name: string, storage: ViewStorage, board?: NewBoardOptions) => {
     const normalized = name.toLowerCase();
     if (normalized === t("savedViews.mine").toLowerCase() || savedViews.some((view) => (
-      view.id !== editableView?.id && view.name.toLowerCase() === normalized
+      view.id !== editingView?.id && view.name.toLowerCase() === normalized
     ))) {
       return "savedViews.duplicate" as const;
     }
+    const useCurrent = !board || board.source === "current";
+    const presentation = board ? "board" : isCalendarView ? "calendar" : effectiveDisplayMode;
+    const groupBy = board?.groupBy ?? (customBoard ? "custom" : boardGrouping);
     const saved: SavedTaskView = {
-      id: editableView?.id ?? crypto.getRandomValues(new Uint32Array(2)).join("-"),
+      id: editingView?.id ?? crypto.getRandomValues(new Uint32Array(2)).join("-"),
       name,
-      scope: navigation.kind === "view" || navigation.kind === "project" ? navigation : ALL_TASKS_SCOPE,
-      filters: effectiveDisplayMode === "board" && !isCalendarView ? { ...filters, status: "" } : filters,
-      presentation: isCalendarView ? "calendar" : "list",
-      sort: taskSort,
-      includeCompleted,
+      scope: useCurrent ? navigation.kind === "view" || navigation.kind === "project" ? navigation : ALL_TASKS_SCOPE
+        : board.source === "all" || board.source === "manual" ? ALL_TASKS_SCOPE : { kind: "project", projectId: board.source },
+      filters: !useCurrent ? EMPTY_TASK_FILTERS : presentation === "board" ? { ...filters, status: "" } : filters,
+      presentation,
+      groupBy: presentation === "board" ? groupBy : undefined,
+      manual: board ? board.source === "manual" : selectedSavedView?.manual,
+      sort: !useCurrent || groupBy === "custom" ? [] : taskSort,
+      includeCompleted: presentation === "board" || includeCompleted,
     };
     let error = null;
     if (storage === "browser") {
-      error = persistSavedViews(editableView
+      error = persistSavedViews(editingView
         ? localViews.map((view) => view.id === saved.id ? saved : view)
         : [...localViews, saved]);
     } else {
-      const path = editableView?.ownerId ? viewsPath + "/" + editableView.id : viewsPath;
+      const path = editingView?.ownerId ? viewsPath + "/" + editingView.id : viewsPath;
+      const revision = ++viewWrite.current;
+      const selection = selectionSeqRef.current;
       const result = await apiRequest<{ id: string }>(path, {
         method: "POST", body: { name, shared: storage === "team", view: {
           scope: saved.scope, filters: saved.filters, presentation: saved.presentation, includeCompleted: saved.includeCompleted,
           sort: saved.sort,
+          groupBy: saved.groupBy, manual: saved.manual,
         } },
       });
+      if (!isMountedRef.current || revision !== viewWrite.current || prevWorkspaceIdRef.current !== workspaceId) return null;
       saved.id = result.id;
       saved.ownerId = user.id;
       saved.shared = storage === "team";
-      setSynced({ key: savedViewsKey, views: [...remoteViews.filter(v => v.id !== saved.id), saved] });
-      if (editableView && !editableView.ownerId && persistSavedViews(localViews.filter(v => v.id !== editableView.id))) {
+      setSynced(prev => ({ key: savedViewsKey, views: [...(prev?.key === savedViewsKey ? prev.views : []).filter(v => v.id !== saved.id), saved] }));
+      if (selection !== selectionSeqRef.current) {
+        setCreatingBoard(false);
+        setSavedViewDialogOpen(false);
+        return null;
+      }
+      if (editingView && !editingView.ownerId && persistSavedViews(localViews.filter(v => v.id !== editingView.id))) {
         pushToast({ title: t("savedViews.storageError"), tone: "error" });
       }
     }
     if (!error) {
+      if (board) showTaskPage();
+      setCreatingBoard(false);
+      setBoardGrouping(groupBy === "custom" ? "status" : groupBy);
       setPersonalFilters(saved.filters);
       setSavedSort(saved.sort ?? []);
       setPersonalPresentation(saved.presentation);
@@ -2107,7 +2145,9 @@ export function WorkspaceShell({
   const deleteCurrentSavedView = async () => {
     let error = null;
     if (editableView?.ownerId) {
+      const revision = ++viewWrite.current;
       await apiRequest(viewsPath + "/" + editableView.id, { method: "DELETE" });
+      if (!isMountedRef.current || revision !== viewWrite.current || prevWorkspaceIdRef.current !== workspaceId) return null;
       setSynced({ key: savedViewsKey, views: remoteViews.filter(v => v.id !== editableView.id) });
     } else {
       error = persistSavedViews(localViews.filter(view => view.id !== editableView?.id));
@@ -2337,6 +2377,7 @@ export function WorkspaceShell({
     notificationsAbortRef.current?.abort();
     setNavigation({ kind: "view", view: defaultViewRef.current });
     setDisplayMode(readStoredDisplayMode(displayModeStorageKey));
+    setBoardGrouping("status");
     setBoardAddRequested(false);
     setWorkspaceFilters(EMPTY_TASK_FILTERS);
     setPersonalViewId(null);
@@ -2528,8 +2569,11 @@ export function WorkspaceShell({
   const filteredTasks = loadedTaskQuery === displayedView.query
     ? filterTasks(tasks, displayedView.filters.advanced, user.id)
     : [];
-  const visibleTasks = useMemo(() => isCalendarView ? filteredTasks : sortTasks(filteredTasks, taskSort, locale),
-    [filteredTasks, isCalendarView, taskSort, locale]);
+  const visibleTasks = useMemo(() => {
+    if (customBoard) return customBoard.manual
+      ? filteredTasks.filter(task => customBoard.positions.has(task.id)) : filteredTasks;
+    return isCalendarView ? filteredTasks : sortTasks(filteredTasks, taskSort, locale);
+  }, [filteredTasks, isCalendarView, taskSort, locale, customBoard]);
   const resultsRef = useRef<HTMLDivElement>(null);
   const resultsProps = {
     ref: resultsRef,
@@ -3558,7 +3602,7 @@ export function WorkspaceShell({
   );
 
   const handleCreateTask = useCallback(
-    async (req: CreateTaskRequest) => {
+    async (req: CreateTaskRequest, afterCreate?: (id: string) => Promise<void>) => {
       const seq = ++mutationSeqRef.current;
       try {
         const created = reconcileTaskWithCurrentUser(
@@ -3569,11 +3613,13 @@ export function WorkspaceShell({
         taskConfirmedSeqRef.current.set(created.id, seq);
         bumpTaskVersion(created.id);
         createdTaskId.current = created.id;
-        setTasks((prev) => [...prev, created]);
+        const newestFirst = created.status === "todo" && taskViewRef.current.query.view !== "upcoming";
+        setTasks((prev) => newestFirst ? [created, ...prev] : [...prev, created]);
         recordSettledTaskUpdates([created], { seq, created: true });
         bumpDashboardRefresh();
         void refreshCountsAndProjects();
         void refreshTasks({ silent: true });
+        await afterCreate?.(created.id);
       } catch (err) {
         if (isMountedRef.current) {
           pushToast({
@@ -5511,6 +5557,7 @@ export function WorkspaceShell({
         tags={tags}
         navigation={navigation}
         savedViews={savedViews}
+        onCreateBoard={() => { showTaskPage(); openSavedViewDialog(true); }}
         activePersonalViewId={isPersonalView ? personalViewId : null}
         onSelectPersonalView={selectPersonalView}
         selectedTagFilterId={filters.tagId || null}
@@ -5630,7 +5677,7 @@ export function WorkspaceShell({
                 onSelect={handleSelectListSourceTask}
                 templateTarget={templateTarget}
               >
-                {!isCalendarView && sortScope && <TaskSortMenu
+                {!isCalendarView && !customBoard && sortScope && <TaskSortMenu
                   key={personalViewId ?? sortScope}
                   savedView={Boolean(selectedSavedView)}
                   chronological={isDoneView || (navigation.kind === "view" && navigation.view === "upcoming")}
@@ -5643,7 +5690,7 @@ export function WorkspaceShell({
                 {controls}
               </WorkspaceTools>
             )}
-            onSaveView={isDoneView || isDashboardView ? undefined : openSavedViewDialog}
+            onSaveView={isDoneView || isDashboardView || (customBoard && !customBoard.owner) ? undefined : () => openSavedViewDialog()}
             editingSavedView={Boolean(editableView)}
             filters={filters}
             members={members}
@@ -5793,7 +5840,7 @@ export function WorkspaceShell({
                 </div>
               </div>
             ) : (
-              <>
+              <div className="lg:flex lg:h-full lg:flex-col">
                 {tasksError && (
                   <div
                     role="alert"
@@ -5814,8 +5861,14 @@ export function WorkspaceShell({
                     </Button>
                   </div>
                 )}
-                <div {...resultsProps}>
+                <div {...resultsProps} className="lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
                   <KanbanBoardView
+                    key={personalViewId ?? sortScope}
+                    customBoard={customBoard}
+                    onRefresh={reloadWorkspaceTasks}
+                    availableTasks={customBoard?.manual ? filteredTasks.filter(task => !customBoard.positions.has(task.id)) : undefined}
+                    groupBy={boardGrouping}
+                    onGroupChange={setBoardGrouping}
                     automaticSort={taskSort.length > 0}
                     groupTarget={boardGroupTarget}
                     tasks={visibleTasks}
@@ -5839,7 +5892,7 @@ export function WorkspaceShell({
                     }
                   />
                 </div>
-              </>
+              </div>
             ))}
           </div>}
         </AppMain>
@@ -5993,11 +6046,15 @@ export function WorkspaceShell({
 
       {savedViewDialogOpen && !settingsPageOpen && (
         <SavedTaskViewDialog
-          initialName={editableView?.name ?? ""}
-          initialStorage={editableView?.ownerId ? editableView.shared ? "team" : "account" : "browser"}
+          key={savedViewsKey}
+          boardProjects={creatingBoard ? projects : undefined}
+          allowCurrent={!isDashboardView && !isDoneView && !isTrashView && !isCalendarView && !customBoard?.manual}
+          custom={Boolean(customBoard && !creatingBoard)}
+          initialName={editingView?.name ?? ""}
+          initialStorage={creatingBoard ? "account" : editingView?.ownerId ? editingView.shared ? "team" : "account" : "browser"}
           onSave={saveCurrentView}
-          onDelete={editableView ? deleteCurrentSavedView : undefined}
-          onClose={() => setSavedViewDialogOpen(false)}
+          onDelete={editingView ? deleteCurrentSavedView : undefined}
+          onClose={() => { setSavedViewDialogOpen(false); setCreatingBoard(false); }}
           onRestoreFocus={() => restoreFocusIfLost([savedViewTriggerRef.current, getLiveMobileMenuTrigger])}
         />
       )}

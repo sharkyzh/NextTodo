@@ -42,7 +42,7 @@ internal sealed partial class EfNextTodoStore
         {
             unread = unread.Where(n => n.TaskId == taskId && n.Type == NotificationType.ReminderDue);
             await PendingForTask(workspaceId, taskId).Where(d => d.Kind == "reminder")
-                .ExecuteUpdateAsync(s => s.SetProperty(d => d.State, "skipped"), cancellationToken);
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.State, "skipped").SetProperty(d => d.WebhookPayload, (string?)null), cancellationToken);
         }
 
         await unread.ExecuteUpdateAsync(setters => setters
@@ -65,8 +65,8 @@ internal sealed partial class EfNextTodoStore
 
     public async Task UnlinkTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken)
     {
-        await PendingForTask(workspaceId, taskId)
-            .ExecuteUpdateAsync(s => s.SetProperty(d => d.State, "skipped"), cancellationToken);
+        await PendingForTask(workspaceId, taskId).Where(d => d.WebhookPayload == null || d.Kind == "reminder")
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.State, "skipped").SetProperty(d => d.WebhookPayload, (string?)null), cancellationToken);
         await _db.Notifications.Where(n => n.WorkspaceId == workspaceId && n.TaskId == taskId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(n => n.TaskId, (Guid?)null), cancellationToken);
     }

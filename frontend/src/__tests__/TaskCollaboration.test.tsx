@@ -35,7 +35,7 @@ it("sends a selected mention with a reply and preserves the draft on a rejected 
     return Response.json({ entries, notification: "auto" });
   });
   render(<TaskDiscussion task={task} members={[member]} />);
-  await user.click(screen.getByRole("button", { name: "讨论与动态" }));
+  expect(screen.getByRole("tab", { name: "讨论" })).toHaveAttribute("aria-selected", "true");
   await user.click(await screen.findByRole("button", { name: "回复" }));
   const text = screen.getByRole("textbox", { name: "填写评论" });
   await user.type(text, "@小");
@@ -45,8 +45,27 @@ it("sends a selected mention with a reply and preserves the draft on a rejected 
   expect(post).toHaveBeenCalledWith({ text: "收到", mentions: ["u2"], replyTo: 2 });
   expect(await screen.findByRole("alert")).toHaveTextContent("成员已退出");
   expect(text).toHaveValue("收到");
-  await user.click(screen.getByRole("button", { name: "动态" }));
+  await user.click(screen.getByRole("tab", { name: "动态" }));
   expect(screen.getByText("优先级 · 无 → 高")).toBeVisible();
+  await user.keyboard("{ArrowLeft}");
+  expect(screen.getByRole("textbox", { name: "填写评论" })).toHaveValue("收到");
+});
+
+it("dismisses the mention menu with Escape and lets the keyboard select a member", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("fetch", async () => Response.json({ entries: [], notification: "auto" }));
+  render(<TaskDiscussion task={task} members={[member]} />);
+  const trigger = screen.getByRole("button", { name: "提及成员" });
+  await user.click(trigger);
+  expect(await screen.findByRole("menuitem", { name: /小李.*li@example.test/ })).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  await user.keyboard("{ArrowDown}");
+  await waitFor(() => expect(screen.getByRole("menuitem")).toHaveFocus());
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("button", { name: "@小李" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "填写评论" })).toHaveFocus();
 });
 
 it("saves comment notification preferences independently and keeps the previous mode on failure", async () => {
@@ -59,14 +78,20 @@ it("saves comment notification preferences independently and keeps the previous 
     return Response.json({ entries: [], notification: "auto" });
   });
   render(<TaskDiscussion task={task} members={[member]} />);
-  await user.click(screen.getByRole("button", { name: "讨论与动态" }));
+  expect(screen.getByRole("textbox", { name: "填写评论" })).toBeVisible();
   const mode = await screen.findByRole("combobox", { name: "评论通知" });
-  await user.selectOptions(mode, "watch");
-  await waitFor(() => expect(mode).toHaveValue("watch"));
+  await user.click(mode);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(mode).toHaveFocus());
+  expect(save).not.toHaveBeenCalled();
+  await user.click(mode);
+  await user.click(await screen.findByRole("option", { name: "关注全部评论" }));
+  await waitFor(() => expect(mode).toHaveTextContent("关注全部评论"));
   expect(save).toHaveBeenCalledWith("/api/workspaces/w1/tasks/t1/discussion/notification", { mode: "watch" });
-  await user.selectOptions(mode, "mute");
+  await user.click(mode);
+  await user.click(await screen.findByRole("option", { name: "静音（含提及）" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("保存失败");
-  expect(mode).toHaveValue("watch");
+  expect(mode).toHaveTextContent("关注全部评论");
 });
 
 function trashPage(onRestored = vi.fn()) {

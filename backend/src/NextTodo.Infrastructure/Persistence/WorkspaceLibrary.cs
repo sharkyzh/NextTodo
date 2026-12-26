@@ -23,7 +23,7 @@ internal sealed class LibraryEntry
     public LibraryItem ToItem() => new(Id, OwnerId, Name, Shared, JsonSerializer.Deserialize<JsonElement>(Data));
 }
 
-public sealed class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessService access, ITaskStore tasks, IUnitOfWork unit)
+public sealed partial class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessService access, ITaskStore tasks, IUnitOfWork unit)
 {
     internal const string SchemaSql = """
         CREATE TABLE IF NOT EXISTS LibraryEntries (
@@ -38,6 +38,7 @@ public sealed class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessServic
     {
         var entity = modelBuilder.Entity<LibraryEntry>();
         entity.ToTable("LibraryEntries");
+        ConfigureBoards(modelBuilder);
         entity.HasOne<WorkspaceMember>().WithMany().HasForeignKey(x => new { x.WorkspaceId, x.OwnerId })
             .OnDelete(DeleteBehavior.Cascade);
     }
@@ -124,7 +125,7 @@ public sealed class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessServic
     private static string ViewData(JsonElement? input)
     {
         if (input is not { ValueKind: JsonValueKind.Object } view ||
-            Field(view, "presentation") is not ("list" or "calendar") ||
+            Field(view, "presentation") is not ("list" or "calendar" or "board") ||
             !view.TryGetProperty("includeCompleted", out var done) || done.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
             !view.TryGetProperty("scope", out var scope) ||
             !(Field(scope, "kind") == "project" && Guid.TryParse(Field(scope, "projectId"), out _) ||
@@ -135,6 +136,17 @@ public sealed class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessServic
             (Field(filters, "assigneeId") is not ("" or "me" or "unassigned") && !Guid.TryParse(Field(filters, "assigneeId"), out _)) ||
             (Field(filters, "tagId") != "" && !Guid.TryParse(Field(filters, "tagId"), out _)))
             throw Invalid();
+        if (Field(view, "presentation") == "board")
+        {
+            if (Field(view, "groupBy") is not ("status" or "assignee" or "priority" or "custom") ||
+                Field(filters, "status") != "" ||
+                (view.TryGetProperty("manual", out var manual) &&
+                 (manual.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                  (manual.GetBoolean() && (Field(view, "groupBy") != "custom" ||
+                    Field(scope, "kind") != "view" || Field(scope, "view") != "all")))))
+                throw Invalid();
+        }
+        else if (view.TryGetProperty("groupBy", out _) || view.TryGetProperty("manual", out _)) throw Invalid();
         if (view.TryGetProperty("sort", out var sort)) ValidateSort(sort);
         var json = view.GetRawText();
         if (json.Length > 8192) throw Invalid();
@@ -156,7 +168,16 @@ public sealed class WorkspaceLibrary(NextTodoDbContext db, WorkspaceAccessServic
         item.Shared = input.Shared;
         if (kind == "views")
         {
-            item.Data = ViewData(input.View);
+            var data = ViewData(input.View);
+            var view = input.View!.Value;
+            if (id.HasValue)
+            {
+                var existing = item.ToItem().Data;
+                if (IsCustomBoard(existing) && (!IsCustomBoard(view) || IsManual(view) != IsManual(existing))) throw Invalid();
+            }
+            if (Field(view, "presentation") == "board" && Field(view.GetProperty("scope"), "kind") == "project")
+                await access.ValidateProjectInWorkspaceAsync(wid, Guid.Parse(Field(view.GetProperty("scope"), "projectId")!), ct);
+            item.Data = data;
         }
         else
         {

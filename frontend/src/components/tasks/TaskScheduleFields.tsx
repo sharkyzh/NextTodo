@@ -19,7 +19,7 @@ export function PlannedTime({ task, busy, patch }: Props) {
   const valid = start && end && Date.parse(end) > Date.parse(start);
   const changed = start !== (task.plannedStartAt ?? null) || end !== (task.plannedEndAt ?? null);
   return (
-    <div className="space-y-2 border-t border-border pt-2 text-xs">
+    <div className="space-y-2 text-xs">
       <div className="flex items-center justify-between">
         <span className="font-medium text-text-secondary">{zh ? "计划时段" : "Planned time"}</span>
         {task.plannedStartAt && (
@@ -61,6 +61,16 @@ export function PlannedTime({ task, busy, patch }: Props) {
   );
 }
 
+export function useReminderOffsetLabel() {
+  const { t } = useI18n();
+  return (count: number) => {
+    if (count === 0) return t("inspector.atDeadline");
+    if (count === 60) return t("inspector.hourBefore");
+    if (count === 1440) return t("inspector.dayBefore");
+    return t("inspector.minutesBefore", { count });
+  };
+}
+
 export function ReminderOptions({ task, busy, patch, userId }: Props & { userId: string }) {
   const { locale, t } = useI18n();
   const zh = locale === "zh-CN";
@@ -68,12 +78,7 @@ export function ReminderOptions({ task, busy, patch, userId }: Props & { userId:
   const offsets = task.reminderOffsets ?? [];
   const presets = [0, 15, 60, 1440];
   const minutes = Number(custom);
-  const offsetLabel = (n: number) => {
-    if (n === 0) return zh ? "截止时" : "At deadline";
-    if (n === 60) return zh ? "提前 1 小时" : "1h before";
-    if (n === 1440) return zh ? "提前 1 天" : "1d before";
-    return zh ? `提前 ${n} 分钟` : `${n}m before`;
-  };
+  const offsetLabel = useReminderOffsetLabel();
   const canEditMail = (task.assigneeId ?? task.createdByUserId) === userId;
   return (
     <div className="space-y-2 border-t border-border pt-2 text-xs">

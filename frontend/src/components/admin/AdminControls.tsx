@@ -132,7 +132,7 @@ export function Table({
   rows: { key: string | number; cells: ReactNode[]; selected?: boolean; onClick?: () => void }[];
   empty?: ReactNode;
 }) {
-  const { t } = useAdmin();
+  const { t } = useI18n();
   const normalized = headers.map<TableHeaderConfig>((h) =>
     typeof h === "string" ? { label: h } : h,
   );

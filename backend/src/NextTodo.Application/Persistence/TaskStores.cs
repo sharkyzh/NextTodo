@@ -27,7 +27,7 @@ public interface ITaskStore
     Task<TodoTask> GetSavedTaskAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken);
     Task<TodoTask?> FindTaskForUpdateAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken);
     Task<TodoTask?> FindTaskGraphForUpdateAsync(Guid workspaceId, Guid taskId, CancellationToken cancellationToken);
-    Task<int?> GetMaxTaskPositionAsync(Guid workspaceId, TodoTaskStatus status, Guid? excludedTaskId, CancellationToken cancellationToken);
+    Task<int> GetInitialTaskPositionAsync(Guid workspaceId, TodoTaskStatus status, Guid? excludedTaskId, CancellationToken cancellationToken);
     Task<List<TodoTask>> ListTasksByIdAsync(Guid workspaceId, IReadOnlyCollection<Guid> taskIds, CancellationToken cancellationToken);
     Task<List<TodoTask>> ListTasksByIdForUpdateAsync(Guid workspaceId, IReadOnlyCollection<Guid> taskIds, CancellationToken cancellationToken);
     Task<List<TodoTask>> ListRemainingTasksForUpdateAsync(

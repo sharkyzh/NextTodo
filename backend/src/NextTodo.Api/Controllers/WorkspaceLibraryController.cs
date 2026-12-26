@@ -27,6 +27,18 @@ public sealed class WorkspaceLibraryController(WorkspaceLibrary library) : Contr
         return NoContent();
     }
 
+    [HttpGet("{id:guid}/board")]
+    public Task<BoardLayout> Board(Guid wid, string kind, Guid id, CancellationToken ct)
+        => library.ReadBoardAsync(CurrentUser.RequireId(User), wid, kind, id, ct);
+
+    [HttpPost("{id:guid}/columns")]
+    public Task<BoardLayout> Column(Guid wid, string kind, Guid id, BoardColumnRequest request, CancellationToken ct)
+        => library.ChangeColumnAsync(CurrentUser.RequireId(User), wid, kind, id, request, ct);
+
+    [HttpPost("{id:guid}/cards")]
+    public Task<BoardLayout> Move(Guid wid, string kind, Guid id, BoardMoveRequest request, CancellationToken ct)
+        => library.MoveCardAsync(CurrentUser.RequireId(User), wid, kind, id, request, ct);
+
     [HttpPost]
     [HttpPost("{id:guid}")]
     public async Task<IActionResult> Save(Guid wid, string kind, [FromRoute] Guid? id, [FromBody] LibraryRequest request, CancellationToken ct)

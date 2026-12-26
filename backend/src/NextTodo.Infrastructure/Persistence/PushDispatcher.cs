@@ -24,8 +24,17 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
                              select new { Delivery = d, Channel = c }).SingleOrDefaultAsync(ct);
             if (job == null) continue;
             var delivery = job.Delivery;
-            var message = await MessageAsync(job.Channel, delivery, ct);
-            var result = message == null ? null : await sender.SendAsync(job.Channel, message.Text, ct, entities: message.Entities);
+            PushResult? result = null;
+            if (job.Channel.Platform == "webhook")
+            {
+                if (await CanSendWebhookAsync(job.Channel, delivery, ct))
+                    result = await sender.SendWebhookAsync(job.Channel, delivery, ct);
+            }
+            else
+            {
+                var message = await MessageAsync(job.Channel, delivery, ct);
+                if (message != null) result = await sender.SendAsync(job.Channel, message.Text, ct, entities: message.Entities);
+            }
             var attempts = delivery.Attempts + (result == null ? 0 : 1);
             var failure = result?.Failure;
             var retry = attempts <= 3 && failure is "network" or "limited";
@@ -35,6 +44,7 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
             var next = clock.GetUtcNow().UtcDateTime.Add(delay > TimeSpan.FromDays(30) ? TimeSpan.FromDays(30) : delay);
             await pending.Where(d => d.NextAttemptAt == until).ExecuteUpdateAsync(s => s
                 .SetProperty(d => d.State, state).SetProperty(d => d.Failure, failure)
+                .SetProperty(d => d.WebhookPayload, d => retry ? d.WebhookPayload : null)
                 .SetProperty(d => d.Attempts, attempts).SetProperty(d => d.NextAttemptAt, next), ct);
         }
     }
@@ -43,6 +53,20 @@ public sealed class PushDispatcher(NextTodoDbContext db, PushSender sender, Time
     {
         var cutoff = clock.GetUtcNow().UtcDateTime.AddDays(-30);
         return db.Set<PushDelivery>().Where(d => d.CreatedAt < cutoff).ExecuteDeleteAsync(ct);
+    }
+
+    private async Task<bool> CanSendWebhookAsync(PushChannel channel, PushDelivery delivery, CancellationToken ct)
+    {
+        if (channel.UserId != null || !channel.Subscribes(delivery.Kind) || delivery.WebhookPayload == null) return false;
+        // Recheck access without rewriting the event. A later move to or from Trash is a separate action.
+        var task = await db.Tasks.IgnoreQueryFilters().Where(t => t.Id == delivery.TaskId &&
+                t.WorkspaceId == channel.WorkspaceId && !t.Workspace.Disabled)
+            .Select(t => new { t.ProjectId, t.DeletedAt, t.Status, t.AssigneeId, t.CreatedByUserId }).SingleOrDefaultAsync(ct);
+        if (task == null || !channel.IncludesProject(task.ProjectId)) return false;
+        if (delivery.Kind == "reminder" && (task.DeletedAt != null || task.Status == TodoTaskStatus.Done ||
+            (task.AssigneeId ?? task.CreatedByUserId) != delivery.RecipientId)) return false;
+        return delivery.RecipientId == null || await db.WorkspaceMembers.AnyAsync(m => m.WorkspaceId == channel.WorkspaceId &&
+            m.UserId == delivery.RecipientId && m.User.Status == "active", ct);
     }
 
     private sealed record TaskMessage(string Text, IReadOnlyList<TelegramEntity>? Entities);

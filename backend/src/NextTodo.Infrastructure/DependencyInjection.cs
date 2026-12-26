@@ -54,6 +54,8 @@ public static class DependencyInjection
             client.MaxResponseContentBufferSize = 65536;
         }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
             new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ActivityHeadersPropagator = null });
+        services.AddHttpClient("webhook", client => client.Timeout = TimeSpan.FromSeconds(10))
+            .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(WebhookTarget.Handler);
         services.AddScoped<PushSettings>();
         services.AddScoped<PushBindings>();
         services.AddScoped<DirectPushClient>();

@@ -82,6 +82,39 @@ location / {
 
 用 `docker compose logs --tail=100` 排查启动问题。环境文件含密钥，避免公开 `docker compose config` 的完整输出。
 
+## MCP 接入检查
+
+MCP 使用现有 HTTPS 入口的 `/api/mcp`，无需另开端口。systemd 部署由宿主机 Nginx 的 `site.inc` 转发。Compose 部署还要检查宿主机 HTTPS 入口和容器内 Nginx 两层代理，容器读取挂载的 `site.inc`。
+
+包内 `site.inc` 的 API 规则已覆盖该路径。请保留原路径、`Authorization`、`Accept`、`Content-Type` 和客户端传入的 `Origin`。禁止缓存授权响应、记录认证头或在 URL 中传递令牌。
+
+**可选的 OAuth 浏览器授权**　将 `Mcp__PublicOrigin=https://todo.example.com` 加入 `/etc/nexttodo/nexttodo.env`。使用前端的实际 HTTPS 来源，含非默认端口，不加路径和末尾斜杠。重启 systemd 服务，或在包目录执行 `docker compose up -d` 使配置生效。保留 Data Protection 密钥环，丢失密钥后客户端需要重新注册和授权。未配置公开来源时仍可使用个人访问令牌。
+
+- 通过公开域名访问 `/.well-known/oauth-protected-resource/api/mcp` 和 `/.well-known/oauth-protected-resource`，确认返回 JSON，`resource` 为完整的 HTTPS 服务地址，以 `/api/mcp` 结尾。访问 `/.well-known/oauth-authorization-server`，确认 `issuer` 与公开来源一致。检查外层代理的隐藏目录拦截规则，只放行这三条发现路径，保留原有的证书验证规则。
+- `/api/mcp-oauth/` 下的接口走原 API 代理。保留 401 响应中的 `WWW-Authenticate`。`/mcp/authorize` 应返回前端页面并包含 `Content-Security-Policy: frame-ancestors 'none'`。该位置单独设置了响应头，若上级配置了其他 `add_header`，请核对并保留原有安全响应头。
+- 用支持动态注册和 PKCE S256 的 MCP 客户端添加服务地址并发起登录，选择只读权限，验证后在「设置 → MCP 访问令牌」撤销该授权。
+
+**个人访问令牌与代理检查**
+
+若代理覆盖了认证头或流式响应迟迟不返回，可在出现问题的 Nginx `server` 块内仅为 MCP 添加以下规则。精确匹配会优先于原有的 API 规则，请同步保留原规则中的访问控制。以下示例适用于已定义 `$nexttodo_api` 的 `site.inc`。若用于 Compose 外层 HTTPS 入口，将转发指令改为 `proxy_pass http://127.0.0.1:15181;`。
+
+```nginx
+location = /api/mcp {
+    proxy_pass http://$nexttodo_api;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Authorization $http_authorization;
+    proxy_buffering off;
+    proxy_cache off;
+}
+```
+
+修改后在对应的 Nginx 实例执行 `nginx -t`，检查通过再重载。使用 Compose 时，注意升级包会替换应用目录中的 `site.inc`，升级后需核对自定义规则。
+
+1. 在「设置 → MCP 访问令牌」创建短期只读令牌。通过 Streamable HTTP 客户端连接设置页的 HTTPS 地址，使用 Bearer 认证调用 `nexttodo_list_workspaces`，应只返回授权的工作区。
+2. 若首次调用就返回 401，检查令牌和各层认证头转发。若返回 403，检查维护状态及客户端发送的 `Origin` 是否在 `Cors:AllowedOrigins` 的可信来源中。
+3. 验证后撤销测试令牌，再次调用应返回 HTTP 401。
+
 ## 验收、升级与回退
 
 - 访问 `https://todo.example.com/api/health`，核对状态和包内 `version.json` 的版本。通过 HTTPS 登录，刷新 `/admin`，确认可以上传和下载附件。生产登录 Cookie 要求 HTTPS。

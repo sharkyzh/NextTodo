@@ -12,7 +12,8 @@ NextTodo 是一款可自行部署的团队待办应用。你可以在同一个�
 | --- | --- | --- |
 | [任务、视图与排期](docs/guide/tasks.md) | 快速录入、列表、看板、日历、重复任务、模板、批量操作 | [保存常用筛选](docs/guide/tasks.md#保存常用筛选) · [找回任务](docs/guide/tasks.md#归档与找回) |
 | [账号与团队协作](docs/guide/workspaces.md) | 注册登录、工作区、邀请码、成员权限、评论、附件和个人偏好 | [邀请同事](docs/guide/workspaces.md#创建工作区并邀请同事) · [查看权限](docs/guide/workspaces.md#谁能做什么) |
-| [通知与提醒](docs/guide/notifications.md) | 站内、桌面、邮件及 Telegram、飞书、企业微信、钉钉推送 | [绑定个人账号](docs/guide/notifications.md#绑定个人账号) · [配置群推送](docs/guide/notifications.md#配置团队群推送) · [排查未送达](docs/guide/notifications.md#没收到消息时) |
+| [通知与提醒](docs/guide/notifications.md) | 站内、桌面、邮件、Telegram、飞书、企业微信、钉钉及 Webhook | [绑定个人账号](docs/guide/notifications.md#绑定个人账号) · [配置群推送](docs/guide/notifications.md#配置团队群推送) · [接入 Webhook](docs/guide/notifications.md#配置团队-webhook) · [排查未送达](docs/guide/notifications.md#没收到消息时) |
+| [MCP 授权](docs/guide/mcp.md) | 用 OAuth 或个人访问令牌授权外部 AI 客户端在指定工作区查询、创建、修改和完成任务 | [OAuth 浏览器授权](docs/guide/mcp.md#oauth-浏览器授权) · [个人访问令牌](docs/guide/mcp.md#个人访问令牌) · [验证连接](docs/guide/mcp.md#验证连接) · [撤销授权](docs/guide/mcp.md#撤销授权) |
 | [系统管理](docs/guide/administration.md) | 注册审核、账号恢复、角色、团队配额、邮件、公告和维护 | [管理配额](docs/guide/administration.md#管理团队与配额) · [配置通知服务](docs/guide/notifications.md#启用全站私聊应用) |
 
 历史功能对比与规划见[与滴答清单的差异及补齐清单](docs/dida-gap-backlog.md)。
@@ -132,6 +133,7 @@ GitHub Actions 在发布前校验两个平台的 ZIP 摘要，并在 Ubuntu 上�
 2. 设置 `Seed__EnableDemoData=false`，关闭演示数据初始化。
 3. 通过 `Cors__AllowedOrigins__0=https://your-domain.example` 设置允许访问 API 的前端来源，并使用 HTTPS，使登录 Cookie 带有 `Secure` 属性。
 4. 发布到新目录时，将 `ConnectionStrings__Default` 指向持久化的 SQLite 数据库，例如 `Data Source=D:/NextTodo/data/nexttodo.db`，同时将 `Attachments__RootPath` 指向配套的附件目录。相对路径会随应用内容根目录变化。
+5. 如需[启用 MCP 的 OAuth 浏览器授权](docs/guide/mcp.md#启用-oauth)，设置 `Mcp__PublicOrigin=https://your-domain.example` 并重启后端。填写用户访问的前端站点来源，不加 `/api/mcp`。按 [Windows](Deploy/README.md#mcp-接入检查) 或 [Linux](Deploy/linux/DEPLOY-LINUX.md#mcp-接入检查) 指南更新 OAuth 发现路径的代理规则。未配置时生产环境仍可使用个人访问令牌。
 
 ### 系统管理中心
 
@@ -158,14 +160,18 @@ GitHub Actions 在发布前校验两个平台的 ZIP 摘要，并在 Ubuntu 上�
 | 角色 | 操作入口 | 配置范围 |
 | --- | --- | --- |
 | 系统管理员 | 系统管理 → 系统设置 → 通知服务 | [全站私聊应用与连接测试](docs/guide/notifications.md#启用全站私聊应用) |
-| 工作区管理员 | 团队设置 → 团队推送 | [群机器人、项目范围和事件订阅](docs/guide/notifications.md#配置团队群推送) |
+| 工作区管理员 | 团队设置 → 团队推送 | [群机器人、项目范围和事件订阅](docs/guide/notifications.md#配置团队群推送) · [出站 Webhook、签名和内网配置](docs/guide/notifications.md#配置团队-webhook) |
 | 每位成员 | 设置 → 通知提醒 → 个人推送 | [验证本人账号和设置接收偏好](docs/guide/notifications.md#绑定个人账号) |
 
 个人绑定按工作区保存。现有手动 Telegram 私聊和旧版群机器人可继续使用。更换个人接收目标需要完成私聊验证，操作前请查看[旧版渠道迁移说明](docs/guide/notifications.md#迁移旧版渠道)。
 
 ### 版本升级
 
-首次升级前，停止旧进程并备份数据库、整个附件目录和 Data Protection 密钥环。首次启动时，后端在事务内通过 SQLite 的 `PRAGMA user_version` 将历史库升级至版本 12。版本 7 新增 `PushChannels` 和 `PushDeliveries`，版本 8 新增 `PushApps` 和 `PushChallenges` 用于加密应用配置和临时绑定验证。版本 9 为 `PushChannels` 新增默认关闭的 `Creation` 字段，用于订阅任务创建事件。版本 10 新增默认关闭的 `PushChannels.StatusChange`，并在 `PushDeliveries` 中保存变更前后的任务状态。版本 11 新增 `PushChannelProjects` 表，保存团队渠道额外选择的项目，原有全部项目和单项目范围保持不变。版本 12 新增默认关闭的 `PushChannels.Deletion`，用于订阅任务移入回收站时的「删除任务」通知。已有渠道、订阅和记录保留，不自动启用应用或补发历史通知。遇到高于当前支持版本的数据库会停止启动。需要回退时，停止新进程，恢复旧版程序及升级前同一时点的备份。
+首次升级前，停止旧进程并备份数据库、整个附件目录和 Data Protection 密钥环。首次启动时，后端在事务内通过 SQLite 的 `PRAGMA user_version` 将历史库升级至版本 15。版本 7 新增 `PushChannels` 和 `PushDeliveries`，版本 8 新增 `PushApps` 和 `PushChallenges` 用于加密应用配置和临时绑定验证。版本 9 为 `PushChannels` 新增默认关闭的 `Creation` 字段，用于订阅任务创建事件。版本 10 新增默认关闭的 `PushChannels.StatusChange`，并在 `PushDeliveries` 中保存变更前后的任务状态。版本 11 新增 `PushChannelProjects` 表，保存团队渠道额外选择的项目，原有全部项目和单项目范围保持不变。版本 12 新增默认关闭的 `PushChannels.Deletion`，用于订阅任务移入回收站时的「删除任务」通知。
+
+版本 13 新增看板布局数据。版本 14 在 `PushDeliveries` 中增加可空的 `WebhookPayload`，并调整团队渠道唯一索引，仅 Webhook 支持同一工作区配置多个目标。已有渠道、订阅和记录保留，不自动启用应用或补发历史通知。
+
+版本 15 新增 `McpAccessTokens` 和 `McpCreateRequests`，分别保存个人授权及防止重复创建任务的请求编号。升级不会自动签发令牌。遇到高于当前支持版本的数据库会停止启动。需要回退时，停止新进程，恢复旧版程序及升级前同一时点的备份。
 
 版本 6 新增用户名和唯一索引。内置 `admin` 仍可按原方式登录，未设置用户名的旧账号继续使用邮箱登录。
 

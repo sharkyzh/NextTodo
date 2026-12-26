@@ -142,7 +142,7 @@ public sealed class TaskUseCases(
         await access.ValidateAssigneeInWorkspaceAsync(wid, request.AssigneeId, cancellationToken);
         var validTagIds = await access.ValidateTagsInWorkspaceAsync(wid, request.TagIds, cancellationToken);
 
-        var maxPosition = await tasks.GetMaxTaskPositionAsync(wid, status, excludedTaskId: null, cancellationToken);
+        var position = await tasks.GetInitialTaskPositionAsync(wid, status, excludedTaskId: null, cancellationToken);
 
         var task = new TodoTask
         {
@@ -153,7 +153,7 @@ public sealed class TaskUseCases(
             Description = description,
             Status = status,
             Priority = priority,
-            Position = (maxPosition ?? -1) + 1,
+            Position = position,
             DueAt = request.DueAt?.UtcDateTime,
             PlannedStartAt = request.PlannedStartAt?.UtcDateTime,
             PlannedEndAt = request.PlannedEndAt?.UtcDateTime,
@@ -363,9 +363,8 @@ public sealed class TaskUseCases(
         if (request.Status.HasValue && request.Status.Value != task.Status)
         {
             var targetStatus = request.Status.Value;
-            var maxTargetPosition = await tasks.GetMaxTaskPositionAsync(wid, targetStatus, task.Id, cancellationToken);
+            task.Position = await tasks.GetInitialTaskPositionAsync(wid, targetStatus, task.Id, cancellationToken);
             becameCompleted = ChangeStatusAndNotify(task, targetStatus, now);
-            task.Position = (maxTargetPosition ?? -1) + 1;
         }
 
         if (task.AssigneeId != previousAssigneeId

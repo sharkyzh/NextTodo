@@ -46,7 +46,7 @@ public sealed class RecurrenceService(ITaskStore tasks)
             return null;
         }
 
-        var maxTodoPosition = await tasks.GetMaxTaskPositionAsync(
+        var position = await tasks.GetInitialTaskPositionAsync(
             completedTask.WorkspaceId, TodoTaskStatus.Todo, excludedTaskId: null, cancellationToken);
 
         var spawned = new TodoTask
@@ -58,7 +58,7 @@ public sealed class RecurrenceService(ITaskStore tasks)
             Description = completedTask.Description,
             Status = TodoTaskStatus.Todo,
             Priority = completedTask.Priority,
-            Position = (maxTodoPosition ?? -1) + 1,
+            Position = position,
             RecurrenceWeekdays = completedTask.RecurrenceWeekdays,
             RecurrenceTimeZone = completedTask.RecurrenceTimeZone,
             RepeatFromCompletion = completedTask.RepeatFromCompletion,
